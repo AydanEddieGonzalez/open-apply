@@ -1,6 +1,6 @@
 // Full job view shared by Matches and Jobs (same layout as a posting page):
 // header + chips, About the Job (Summary / Full posting), and a sidebar with
-// Requirements at a Glance, Skills, Improve Your Resume, and AI tools.
+// Requirements at a glance, Skills, Improve your resume, and AI tools.
 
 import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64 } from "../ui.js";
 import { store } from "../app.js";
@@ -161,7 +161,7 @@ export function renderJobDetail(job, { onHide } = {}) {
           h("div", {}, h("strong", {}, "Let Autopilot fill this one"), h("div", { class: "muted" }, "Queue it and OpenApply opens it, tailors your resume, and fills the form for your review.")),
           h("button", { class: "btn", onclick: () => addToAutopilot(job) }, "Add to Autopilot")
         ),
-        h("div", { class: "about-head" }, h("h2", {}, "About the Job"), seg),
+        h("div", { class: "about-head" }, h("h2", {}, "About the job"), seg),
         about
       ),
       side
@@ -222,15 +222,15 @@ function sidebar(job, text) {
   const sponsor = job.sponsorship || sponsorshipFromText(text);
   out.push(
     h("section", { class: "side-sec" },
-      h("h2", {}, "Requirements at a Glance"),
-      glance("Experience Level", level, levelOk),
+      h("h2", {}, "Requirements at a glance"),
+      glance("Experience level", level, levelOk),
       degrees.length ? glance("Education", degrees.join(", "), degOk) : null,
-      glance("Work Authorization", sponsor || "Not stated in the posting", sponsor && profile.needsSponsorship === "Yes" ? /offers/i.test(sponsor) : null)
+      glance("Work authorization", sponsor || "Not stated in the posting", sponsor && profile.needsSponsorship === "Yes" ? /offers/i.test(sponsor) : null)
     )
   );
 
   if (!text) {
-    out.push(h("section", { class: "side-sec" }, h("h2", {}, "Improve Your Resume"), h("p", { class: "muted" }, "Keyword matching needs the job description. Open the posting once with the OpenApply side panel and it'll be saved here.")));
+    out.push(h("section", { class: "side-sec" }, h("h2", {}, "Improve your resume"), h("p", { class: "muted" }, "Keyword matching needs the job description. Open the posting once with the OpenApply side panel and it'll be saved here.")));
     return out;
   }
 
@@ -260,7 +260,7 @@ function sidebar(job, text) {
     });
   out.push(
     h("section", { class: "side-sec" },
-      h("h2", {}, "Improve Your Resume"),
+      h("h2", {}, "Improve your resume"),
       km.total
         ? h("div", { class: "chips-wrap" }, first.map((s) => skillChip(s.name, s.have)), shown.length > 6 ? h("span", { class: "chip-sk" }, `+${shown.length - 6} more`) : null)
         : null,

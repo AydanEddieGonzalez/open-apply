@@ -148,7 +148,8 @@ export function toast(text, kind = "", ms) {
   el.textContent = text;
   el.className = "show " + kind;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.className = ""), ms || (kind === "err" ? 6000 : 2800));
+  // Drop only "show" so the toast keeps its color while it slides back out.
+  toastTimer = setTimeout(() => el.classList.remove("show"), ms || (kind === "err" ? 6000 : 2800));
 }
 
 export async function busy(btn, label, fn) {
@@ -177,8 +178,11 @@ export function menu(anchor, items) {
   );
   document.body.append(m);
   const r = anchor.getBoundingClientRect();
+  const left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8));
   m.style.top = `${r.bottom + window.scrollY + 6}px`;
-  m.style.left = `${Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8)) + window.scrollX}px`;
+  m.style.left = `${left + window.scrollX}px`;
+  m.style.transformOrigin = `${r.left + r.width / 2 - left}px top`; // grow out of the trigger
+
   m.querySelector("button")?.focus();
   const close = (e) => {
     if (!m.contains(e.target) && e.target !== anchor) {

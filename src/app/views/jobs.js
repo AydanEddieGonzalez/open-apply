@@ -129,9 +129,9 @@ export async function render() {
     const anyFilter = state.locations.length || state.types.length || state.categories.length || state.date !== "any" || state.savedOnly || state.q;
     filtersBar.replaceChildren(
       pill("Location", state.locations.length, (b) => checklist(b, [["Remote", "Remote"], ...topLocations(), ...state.locations.filter((l) => l !== "Remote").map((l) => [l, l])].filter((x, i, a) => a.findIndex((y) => y[0] === x[0]) === i), state.locations, changed, locInput)),
-      pill("Job Type", state.types.length, (b) => checklist(b, JOB_TYPES.map((x) => [x, x]), state.types, changed)),
+      pill("Job type", state.types.length, (b) => checklist(b, JOB_TYPES.map((x) => [x, x]), state.types, changed)),
       pill("Category", state.categories.length, (b) => checklist(b, CATEGORIES.map((x) => [x, x]), state.categories, changed)),
-      pill("Date Posted", state.date === "any" ? 0 : 1, (b) => menu(b, DATE_OPTS.map(([v, l]) => ({ label: l, onClick: () => ((state.date = v), changed()) })))),
+      pill("Date posted", state.date === "any" ? 0 : 1, (b) => menu(b, DATE_OPTS.map(([v, l]) => ({ label: l, onClick: () => ((state.date = v), changed()) })))),
       h("span", { class: "divider-v" }),
       h("button", { class: "icon-btn lg " + (state.savedOnly ? "on" : ""), title: "Saved jobs only", "aria-pressed": String(state.savedOnly), onclick: () => ((state.savedOnly = !state.savedOnly), changed()) }, icon("bookmark")),
       h("button", { class: "icon-btn lg", title: "Clear filters", "aria-label": "Clear filters", disabled: !anyFilter, onclick: () => {

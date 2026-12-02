@@ -7,6 +7,14 @@ import { relevance, matchesPrefs } from "../../lib/jobs.js";
 import { renderJobDetail } from "./job-detail.js";
 
 const state = { mode: "foryou", index: 0 };
+let nav = null;
+
+document.addEventListener("keydown", (e) => {
+  if (!nav || !location.hash.startsWith("#matches") || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable], dialog, .menu")) return;
+  if (e.key === "ArrowLeft") nav.prev();
+  else if (e.key === "ArrowRight") nav.next();
+});
 
 function list() {
   const prefs = store.profile.preferences || {};
@@ -30,26 +38,36 @@ export async function render() {
     state.index = Math.max(0, Math.min(state.index, items.length - 1));
     const job = items[state.index];
 
-    const modeBtn = h("button", { class: "mode-btn" }, state.mode === "foryou" ? "For You" : "Saved", icon("down", "sm"));
+    const modeBtn = h("button", { class: "mode-btn" }, state.mode === "foryou" ? "For you" : "Saved", icon("down", "sm"));
     modeBtn.onclick = () =>
       menu(modeBtn, [
-        { label: "For You", onClick: () => ((state.mode = "foryou"), (state.index = 0), draw()) },
+        { label: "For you", onClick: () => ((state.mode = "foryou"), (state.index = 0), draw()) },
         { label: "Saved jobs", onClick: () => ((state.mode = "saved"), (state.index = 0), draw()) },
       ]);
 
-    const prev = () => ((state.index = Math.max(0, state.index - 1)), draw(), scrollTo(0, 0));
-    const next = () => ((state.index = Math.min(items.length - 1, state.index + 1)), draw(), scrollTo(0, 0));
-    const pager = (cls) =>
-      h("div", { class: "pager " + cls },
-        h("button", { class: "btn ghost", disabled: state.index === 0, onclick: prev }, icon("left", "sm"), "Previous"),
-        h("button", { class: "btn", disabled: state.index >= items.length - 1, onclick: next }, "Next", icon("right", "sm"))
+    const step = (d) => {
+      const i = Math.max(0, Math.min(items.length - 1, state.index + d));
+      if (i === state.index) return;
+      state.index = i;
+      draw();
+      scrollTo(0, 0);
+    };
+    const prev = () => step(-1);
+    const next = () => step(1);
+    nav = { prev, next };
+    // A single floating pager; the left/right arrow keys do the same thing.
+    const pager = () =>
+      h("div", { class: "pager floating" },
+        h("button", { class: "btn ghost", disabled: state.index === 0, onclick: prev, "aria-keyshortcuts": "ArrowLeft" }, icon("left", "sm"), "Previous"),
+        h("span", { class: "pager-hint", "aria-hidden": "true" }, `${state.index + 1} / ${items.length}`),
+        h("button", { class: "btn", disabled: state.index >= items.length - 1, onclick: next, "aria-keyshortcuts": "ArrowRight" }, "Next", icon("right", "sm"))
       );
 
     const prefs = store.profile.preferences || {};
     const noPrefs = !prefs.roles?.length && !prefs.jobTypes?.length && !prefs.categories?.length;
 
     page.replaceChildren(
-      h("div", { class: "page-head" }, modeBtn, items.length ? h("span", { class: "muted count" }, `${state.index + 1} of ${items.length}`) : null, h("div", { class: "grow" }), items.length ? pager("") : null),
+      h("div", { class: "page-head" }, modeBtn, items.length ? h("span", { class: "muted count" }, `${state.index + 1} of ${items.length}`) : null),
       noPrefs && state.mode === "foryou"
         ? h("div", { class: "hint-bar" }, icon("target", "sm"), "Tell OpenApply what you're looking for to sharpen these matches.", h("a", { href: "#profile/preferences" }, "Set job preferences"))
         : null,
@@ -61,7 +79,7 @@ export async function render() {
             h("p", {}, state.mode === "saved" ? "Bookmark jobs from Matches or Jobs and they'll show up here." : "Widen your job preferences or follow more companies to see more."),
             h("button", { class: "btn primary", onclick: () => go(state.mode === "saved" ? "#jobs" : "#profile/preferences") }, state.mode === "saved" ? "Browse jobs" : "Edit preferences")
           ),
-      job ? pager("floating") : null
+      job && items.length > 1 ? pager() : null
     );
 
     if (job && state.mode === "foryou") {

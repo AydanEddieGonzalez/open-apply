@@ -10,8 +10,8 @@ import { uploadDocument, importResume, providerName } from "./documents.js";
 
 const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
-  ["personal", "Personal Info", "Edit demographic data", "chart"],
-  ["preferences", "Job Preferences", "Refine your job search", "briefcase"],
+  ["personal", "Personal info", "Edit demographic data", "chart"],
+  ["preferences", "Job preferences", "Refine your job search", "briefcase"],
   ["settings", "Settings", "AI provider and behavior", "gear"],
 ];
 
@@ -38,9 +38,9 @@ export async function render(ctx, params) {
       h("div", { class: "hub-avatar" }, ((p.firstName[0] || "") + (p.lastName[0] || "")).toUpperCase() || icon("user")),
       h("div", { class: "profile-name" }, name),
       h("div", { class: "hub-headline" }, headline),
-      h("div", { class: "hub-status" }, h("div", { class: "muted small strong" }, "Job Search Status"), status),
+      h("div", { class: "hub-status" }, h("div", { class: "muted small strong" }, "Job search status"), status),
       h("hr"),
-      h("h3", {}, "My Career Hub"),
+      h("h3", {}, "Career hub"),
       h("nav", { class: "hub-nav", "aria-label": "Profile sections" },
         SECTIONS.map(([id, title, desc, ic]) =>
           h("a", { href: "#profile/" + id, class: id === section ? "on" : "", "aria-current": id === section ? "page" : null },
@@ -84,7 +84,7 @@ function profileSection(ctx) {
 
   return [
     h("div", { class: "card" },
-      h("h2", { class: "big" }, "Your OpenApply profile is used directly to autofill your job applications!"),
+      h("h2", { class: "big" }, "This profile is what OpenApply uses to fill your applications"),
       h("div", { class: "duo" },
         h("div", { class: "panel" },
           h("div", { class: "panel-head" }, icon("sparkle"), h("strong", { class: "grow" }, "Answer questions with AI"), toggleSwitch(s.answerCustomQuestions, async (v) => {
@@ -95,7 +95,7 @@ function profileSection(ctx) {
           h("div", { class: "panel-line" }, icon("shield", "sm"), "Never invents experience or skills")
         ),
         h("div", { class: "panel" },
-          h("div", { class: "panel-head" }, icon("upload"), h("strong", { class: "grow" }, "Fill your profile from a resume"), h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload Resume")),
+          h("div", { class: "panel-head" }, icon("upload"), h("strong", { class: "grow" }, "Fill your profile from a resume"), h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload resume")),
           h("p", { class: "muted" }, "Upload a PDF and your AI reads it into the sections below. You can edit everything after.")
         )
       )
@@ -103,14 +103,14 @@ function profileSection(ctx) {
     h("div", { class: "card" },
       cardHead("Resume", () => go("#documents")),
       resume
-        ? docRow("resume", resume.name, `Last uploaded: ${fmtDate(resume.createdAt)}`, h("button", { class: "btn primary", onclick: () => window.open(base64ToBlobUrl(resume.base64), "_blank") }, "Preview Resume"), true)
-        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload Resume"))
+        ? docRow("resume", resume.name, `Last uploaded: ${fmtDate(resume.createdAt)}`, h("button", { class: "btn", onclick: () => window.open(base64ToBlobUrl(resume.base64), "_blank") }, "Preview resume"), true)
+        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload resume"))
     ),
     h("div", { class: "card" },
-      cardHead("Cover Letter", () => go("#documents/cover")),
-      docRow("cover", `${covers} uploaded cover letter${covers === 1 ? "" : "s"}`, "OpenApply also writes one per job from the job page", h("a", { class: "btn primary", href: "#documents/cover" }, "View Cover Letters")),
+      cardHead("Cover letter", () => go("#documents/cover")),
+      docRow("cover", `${covers} uploaded cover letter${covers === 1 ? "" : "s"}`, "OpenApply also writes one per job from the job page", h("a", { class: "btn", href: "#documents/cover" }, "View cover letters")),
       h("hr"),
-      h("h2", {}, "Extra Context for AI"),
+      h("h2", {}, "Extra context for AI"),
       h("p", { class: "muted" }, "Anything that helps answer custom questions. The AI won't claim anything that isn't here or on your resume."),
       extra,
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => updateProfile({ extraContext: extra.value }) }, "Save context"))
@@ -127,7 +127,7 @@ function profileSection(ctx) {
         kv("Website", p.website)
       )
     ),
-    entriesCard(ctx, "Work Experience", "experience", (e) => [e.title, e.company, [e.start, e.end].filter(Boolean).join(" - "), e.location], EXP_FIELDS),
+    entriesCard(ctx, "Work experience", "experience", (e) => [e.title, e.company, [e.start, e.end].filter(Boolean).join(" - "), e.location], EXP_FIELDS),
     entriesCard(ctx, "Education", "education", (e) => [e.school, [e.degree, e.major].filter(Boolean).join(", "), [e.start, e.end].filter(Boolean).join(" - "), e.gpa && `GPA ${e.gpa}`], EDU_FIELDS),
     entriesCard(ctx, "Projects", "projects", (e) => [e.name, e.tech, [e.start, e.end].filter(Boolean).join(" - ")], PROJ_FIELDS),
     skillsCard(ctx),
@@ -269,7 +269,7 @@ function editSkills(ctx) {
 function otherCard(ctx) {
   const other = store.profile.other || [];
   return h("div", { class: "card" },
-    cardHead("Other Sections", () => {
+    cardHead("Other sections", () => {
       const ta = h("textarea", { rows: 12, value: other.map((s) => `${s.heading}\n${s.items.map((i) => "- " + i).join("\n")}`).join("\n\n") });
       modal("Edit other sections", h("div", {}, h("p", { class: "muted small" }, "One section per block: a heading line, then bullet lines starting with \"-\"."), ta), [
         { label: "Cancel" },
@@ -354,7 +354,7 @@ function personalSection(ctx) {
   const form = profileForm(PERSONAL);
   return [
     h("div", { class: "card" },
-      h("h2", {}, "Personal Info"),
+      h("h2", {}, "Personal info"),
       h("p", { class: "muted" }, "Used for eligibility and voluntary self-identification questions. Declining is always an option."),
       form,
       h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: () => saveForm(form, ctx) }, "Save personal info"))
@@ -417,7 +417,7 @@ function preferencesSection(ctx) {
 
   return [
     h("div", { class: "card" },
-      h("h2", {}, "Job Preferences"),
+      h("h2", {}, "Job preferences"),
       h("p", { class: "muted" }, "These shape your Matches and the relevance order on Jobs."),
       h("div", { class: "pref" }, h("h3", {}, "Roles you want"), chipsInput(prefs.roles, (v) => (prefs.roles = v), "e.g. Software Engineer, Data Science")),
       h("div", { class: "pref" }, h("h3", {}, "Job types"), toggles(JOB_TYPES, prefs.jobTypes)),

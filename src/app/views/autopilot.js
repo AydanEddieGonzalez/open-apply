@@ -37,7 +37,9 @@ export async function render(ctx) {
             h("button", { class: "btn", onclick: () => send("queueNext", { skip: true }) }, "Skip current"),
             h("button", { class: "btn", onclick: () => send("queueStop") }, "Pause")
           )
-        : h("button", { class: "btn primary lg", disabled: !counts.pending, onclick: () => send("queueStart") }, icon("autopilot", "sm"), counts.pending ? `Start Autopilot (${counts.pending})` : "Start Autopilot")
+        : counts.pending
+          ? h("button", { class: "btn primary lg", onclick: () => send("queueStart") }, icon("autopilot", "sm"), `Start Autopilot (${counts.pending})`)
+          : h("button", { class: "btn lg", disabled: true, title: "Add jobs to the queue first" }, icon("autopilot", "sm"), "Add jobs to start")
     ),
     h("div", { class: "ap-grid" },
       h("div", { class: "card" },

@@ -119,7 +119,7 @@ export async function render(ctx, params) {
     return [
       h("button", { class: "doc-card new", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) },
         h("div", { class: "paper new" }, icon("plus", "xxl")),
-        h("div", { class: "doc-name" }, state.kind === "resume" ? "New Resume" : "New Cover Letter")
+        h("div", { class: "doc-name" }, state.kind === "resume" ? "New resume" : "New cover letter")
       ),
       ...docs.filter((d) => !qq || d.name.toLowerCase().includes(qq)).map((d) => docCard(d, ctx)),
     ];
@@ -129,7 +129,7 @@ export async function render(ctx, params) {
   return h("div", { class: "page wide" },
     h("div", { class: "docs-top" },
       h("label", { class: "search grow" }, icon("jobs", "sm"), search),
-      segmented(["Resumes", "Cover Letters"], state.kind === "resume" ? 0 : 1, (i) => {
+      segmented(["Resumes", "Cover letters"], state.kind === "resume" ? 0 : 1, (i) => {
         state.kind = i === 0 ? "resume" : "cover";
         ctx.refresh();
       }),

@@ -28,10 +28,10 @@ export async function render() {
 
   const streakCard = h("div", { class: "card streak-card" },
     h("div", { class: "streak-top" },
-      h("div", { class: "streak-count " + (st.todayDone ? "lit" : "") }, icon("flame", "flame"), h("span", {}, `${st.streak} Day Streak`)),
+      h("div", { class: "streak-count " + (st.todayDone ? "lit" : "") }, icon("flame", "flame"), h("span", {}, `${st.streak} day streak`)),
       h("div", { class: "grow" }),
-      h("a", { class: "btn", href: "#profile/preferences" }, icon("gear", "sm"), "Match Preferences"),
-      h("a", { class: "btn primary", href: "#matches" }, "Browse Matches")
+      h("a", { class: "btn", href: "#profile/preferences" }, icon("gear", "sm"), "Match preferences"),
+      h("a", { class: "btn primary", href: "#matches" }, "Browse matches")
     ),
     h("div", { class: "streak-bottom" },
       h("div", { class: "streak-goal" }, icon("flame", "sm"),
@@ -45,8 +45,9 @@ export async function render() {
     )
   );
 
-  const scroller = h("div", { class: "steps" },
-    [...list].sort((a, b) => a.done - b.done).map((x) =>
+  // Keep the natural order (done steps stay in place, checked off) so the list doesn't reshuffle as you go.
+  const stepGrid = h("div", { class: "steps" },
+    list.map((x) =>
       h("a", { class: "step " + (x.done ? "done" : ""), href: x.href },
         h("span", { class: "step-ic" }, icon(x.ic)),
         h("span", { class: "step-text" }, h("strong", {}, x.title), h("span", {}, x.desc)),
@@ -54,7 +55,6 @@ export async function render() {
       )
     )
   );
-  const scrollBtn = h("button", { class: "scroll-next", "aria-label": "More steps", onclick: () => scroller.scrollBy({ left: scroller.clientWidth * 0.8, behavior: "smooth" }) }, icon("right"));
 
   const recent = store.tracker.slice(0, 5);
   const queued = (store.queue?.items || []).filter((i) => i.status === "pending").length;
@@ -70,7 +70,7 @@ export async function render() {
               h("div", { class: "progress" }, h("i", { style: { width: `${(doneCount / list.length) * 100}%` } })),
               h("span", { class: "progress-label" }, `${doneCount}/${list.length}`)
             ),
-            h("div", { class: "steps-wrap" }, scroller, scrollBtn)
+            stepGrid
           )
         : null,
       h("div", { class: "card split-card" },
