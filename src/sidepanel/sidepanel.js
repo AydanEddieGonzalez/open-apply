@@ -1,3 +1,6 @@
+import { quickFit } from "../lib/fit.js";
+import { typeFromTitle } from "../lib/jobs.js";
+
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
   chrome.runtime.sendMessage({ type, ...payload }).then((res) => {
@@ -176,7 +179,7 @@ async function refresh() {
   paintAvatar($("job-avatar"), info.job?.company || info.job?.title);
   $("actions").hidden = false;
   $("btn-fill").querySelector(".label").textContent = info.isApplicationPage ? "Autofill & stop for review" : "Go to application & autofill";
-  await loadArtifacts();
+  autoFit(await loadArtifacts()).catch(() => {});
 }
 
 async function loadArtifacts() {
@@ -191,20 +194,68 @@ async function loadArtifacts() {
     $("cover-text").value = art.coverLetter;
   } else $("cover").hidden = true;
   if (art.match) renderMatch(art.match);
+  return art;
 }
 
-function renderMatch(m) {
+// ---------- Fit score (automatic) ----------
+// The free local estimate shows at once; the AI score (one call per job, cached) replaces it.
+async function autoFit(art) {
+  const url = current.url;
+  const j = job();
+  const [settings, profile] = await Promise.all([send("getSettings"), send("getProfile")]);
+  const saved = art.job?.description || "";
+  const text = (j.description || "").length >= saved.length ? j.description || "" : saved;
+  const quick = quickFit({ title: j.title || "", type: typeFromTitle(j.title || "") }, text, profile);
+  const aiOn = !!(settings.autoFitScore && settings.keys[settings.provider] && profile.resumeText && (text || "").length >= 200);
+  if (!art.match) {
+    if (quick) renderMatch(quick, { refining: aiOn });
+    else if (aiOn) renderMatch(null);
+  }
+  if (!aiOn) return;
+  try {
+    const m = await send("matchScore", { url, job: j });
+    if (current.url === url) renderMatch(m);
+  } catch (e) {
+    if (current.url !== url) return;
+    if (art.match) renderMatch(art.match);
+    else if (quick) renderMatch(quick, { note: "AI score unavailable right now" });
+    else $("match").hidden = true;
+  }
+}
+
+const VERDICTS = { apply: "Good fit, apply", stretch: "Stretch", skip: "Probably skip" };
+
+// m = null shows a pending ring. An existing ring stays in the DOM and only its --p changes,
+// so it sweeps from the old score to the new one instead of refilling from zero.
+function renderMatch(m, { refining = false, note = "" } = {}) {
   const el = $("match");
   el.hidden = false;
-  el.innerHTML = `<div class="match-top"><div class="ring"><span></span></div><div><div class="verdict"></div><div class="match-sub">Fit score out of 100</div></div></div>`;
+  let ring = el.querySelector(".ring:not(.pending)");
+  if (!m || !ring) {
+    el.innerHTML = `<div class="match-top"><div class="ring"><span></span></div><div class="match-info"></div></div>`;
+    ring = el.querySelector(".ring");
+  } else el.querySelectorAll(":scope > h4, :scope > ul").forEach((n) => n.remove());
+  const info = el.querySelector(".match-info");
+  const line = (cls, text) => info.appendChild(Object.assign(document.createElement("div"), { className: cls, textContent: text }));
+  info.replaceChildren();
+  if (!m) {
+    ring.classList.add("pending");
+    line("verdict", "Scoring your fit…");
+    return;
+  }
   const score = Number(m.score);
   const known = m.score != null && Number.isFinite(score);
-  const ring = el.querySelector(".ring");
+  ring.className = "ring" + (known && score < 50 ? " low" : known && score < 75 ? " mid" : "");
   ring.style.setProperty("--p", known ? Math.max(0, Math.min(100, score)) : 0);
-  if (known && score < 50) ring.classList.add("low");
-  else if (known && score < 75) ring.classList.add("mid");
   ring.querySelector("span").textContent = known ? score : "?";
-  el.querySelector(".verdict").textContent = m.verdict || "Fit score";
+  line("verdict", VERDICTS[m.verdict] || "Fit score");
+  line("match-sub", m.source === "quick" ? "Quick estimate from your resume" : "AI fit score out of 100");
+  if (refining) {
+    const r = line("refining", "");
+    r.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8L4.5 10.8 10.2 9z"/></svg>`;
+    r.append("Refining with AI…");
+  }
+  if (note) line("match-sub", note);
   for (const [label, arr, cls] of [["Strengths", m.strengths, ""], ["Gaps", m.gaps, "gap"]]) {
     if (!arr?.length) continue;
     const h = document.createElement("h4");
@@ -227,12 +278,6 @@ $("btn-fill").onclick = () =>
     if (res.navigating) setStatus("Opening the application form. Click Autofill again once it loads.");
     else renderTally(res.summary || {});
     await loadArtifacts();
-  });
-
-$("btn-match").onclick = () =>
-  busy($("btn-match"), "Scoring…", async () => {
-    renderMatch(await send("matchScore", { url: current.url, job: job() }));
-    setStatus("");
   });
 
 $("btn-tailor").onclick = () =>

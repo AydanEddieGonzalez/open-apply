@@ -447,12 +447,14 @@ function settingsSection(ctx) {
   );
   const keyInputs = {};
   const modelInputs = {};
+  const fastInputs = {};
   const providers = [["anthropic", "Anthropic", "sk-ant-..."], ["openai", "OpenAI", "sk-..."], ["gemini", "Google Gemini", "AIza..."]];
   const keysGrid = h("div", { class: "form-grid" },
     providers.map(([id, label, ph]) => {
       keyInputs[id] = h("input", { id: "key-" + id, type: "password", placeholder: ph, autocomplete: "off", value: s.keys[id] || "" });
       modelInputs[id] = h("input", { id: "model-" + id, value: s.models[id] || "" });
-      return [h("h3", { class: "full" }, label), field("API key", keyInputs[id]), field("Model", modelInputs[id])];
+      fastInputs[id] = h("input", { id: "fast-model-" + id, value: s.fastModels?.[id] || "", placeholder: "Same as model" });
+      return [h("h3", { class: "full" }, label), field("API key", keyInputs[id]), field("Model", modelInputs[id]), field("Quick model (fit scores)", fastInputs[id])];
     })
   );
   const saveAi = async () => {
@@ -460,6 +462,7 @@ function settingsSection(ctx) {
     for (const [id] of providers) {
       s.keys[id] = keyInputs[id].value.trim();
       s.models[id] = modelInputs[id].value.trim();
+      s.fastModels = { ...s.fastModels, [id]: fastInputs[id].value.trim() };
     }
     store.settings = s;
     await saveSettings(s);
@@ -476,6 +479,7 @@ function settingsSection(ctx) {
     });
 
   const behaviors = [
+    ["autoFitScore", "Score my fit with AI automatically", "When you open a job, the quick model scores it once and saves the result. Off shows only the free instant estimate."],
     ["autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume for this posting and upload it as a PDF."],
     ["autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field."],
     ["answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."],
@@ -496,7 +500,7 @@ function settingsSection(ctx) {
     ),
     h("div", { class: "card" },
       h("h2", {}, "Behavior"),
-      h("p", { class: "muted" }, "What OpenApply does on its own while it fills a form."),
+      h("p", { class: "muted" }, "What OpenApply does on its own."),
       behaviors.map(([k, title, desc]) =>
         h("div", { class: "setting-row " + (k === "autoSubmit" && s[k] ? "warn" : "") }, h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)),
           toggleSwitch(s[k], async (v) => {

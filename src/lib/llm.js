@@ -4,16 +4,17 @@
 export class LLMError extends Error {}
 
 // files: optional [{ base64, mime: "application/pdf", name }] sent alongside the prompt.
-export async function complete({ settings, system, prompt, maxTokens = 4000, json = false, files = [] }) {
+// fast: short, latency-sensitive calls. Uses settings.fastModels and turns off extended reasoning.
+export async function complete({ settings, system, prompt, maxTokens = 4000, json = false, files = [], fast = false }) {
   const provider = settings.provider;
   const key = settings.keys?.[provider];
-  const model = settings.models?.[provider];
+  const model = (fast && settings.fastModels?.[provider]) || settings.models?.[provider];
   if (!key) throw new LLMError(`No API key set for ${provider}. Add one in OpenApply settings.`);
   if (!model) throw new LLMError(`No model set for ${provider}.`);
 
   if (provider === "anthropic") return anthropic({ key, model, system, prompt, maxTokens, files });
-  if (provider === "openai") return openai({ key, model, system, prompt, maxTokens, json, files });
-  if (provider === "gemini") return gemini({ key, model, system, prompt, maxTokens, json, files });
+  if (provider === "openai") return openai({ key, model, system, prompt, maxTokens, json, files, fast });
+  if (provider === "gemini") return gemini({ key, model, system, prompt, maxTokens, json, files, fast });
   throw new LLMError(`Unknown provider: ${provider}`);
 }
 
@@ -52,7 +53,7 @@ async function anthropic({ key, model, system, prompt, maxTokens, files }) {
     .join("");
 }
 
-async function openai({ key, model, system, prompt, maxTokens, json, files }) {
+async function openai({ key, model, system, prompt, maxTokens, json, files, fast }) {
   const content = files.length
     ? [
         ...files.map((f) => ({ type: "file", file: { filename: f.name || "file.pdf", file_data: `data:${f.mime};base64,${f.base64}` } })),
@@ -68,6 +69,8 @@ async function openai({ key, model, system, prompt, maxTokens, json, files }) {
     max_completion_tokens: maxTokens,
   };
   if (json) body.response_format = { type: "json_object" };
+  // GPT-5 models reason before answering by default; for quick calls that's most of the wait.
+  if (fast && /^gpt-5/.test(model)) body.reasoning_effort = "minimal";
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
@@ -77,11 +80,13 @@ async function openai({ key, model, system, prompt, maxTokens, json, files }) {
   return data.choices?.[0]?.message?.content || "";
 }
 
-async function gemini({ key, model, system, prompt, maxTokens, json, files }) {
+async function gemini({ key, model, system, prompt, maxTokens, json, files, fast }) {
   const parts = [...files.map((f) => ({ inline_data: { mime_type: f.mime, data: f.base64 } })), { text: prompt }];
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const generationConfig = { maxOutputTokens: maxTokens };
   if (json) generationConfig.responseMimeType = "application/json";
+  // Flash models "think" by default; a zero budget skips it for quick calls (Pro can't turn it off).
+  if (fast && /flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": key },

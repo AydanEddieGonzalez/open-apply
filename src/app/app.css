@@ -321,8 +321,14 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .ring.low { --c: var(--danger); }
 /* Registered so the conic fill can animate: the score sweeps in instead of appearing. */
 @property --p { syntax: "<number>"; inherits: false; initial-value: 0; }
-.ring { animation: ring-fill 900ms var(--ease); }
+.ring { animation: ring-fill 900ms var(--ease); transition: --p 700ms var(--ease); }
 @keyframes ring-fill { from { --p: 0; } }
+/* Waiting on the first score: an empty ring that breathes. */
+.ring.pending { animation: working 1.4s ease-in-out infinite; }
+@keyframes working { 50% { opacity: 0.55; } }
+.fit-refining { display: flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--ai); font-weight: 550; animation: working 1.4s ease-in-out infinite; }
+.fit-refining .ic { width: 13px; height: 13px; }
+.fit-box .fit-list { animation: fade-in 240ms ease-out; }
 .fit-list { margin: 0 0 12px; padding-left: 18px; font-size: 0.875rem; }
 .fit-list.gaps li::marker { color: var(--need); }
 .skeleton { height: 14px; border-radius: 6px; background: var(--sunken); margin-bottom: 12px; animation: pulse 1.2s ease-in-out infinite; }

@@ -7,6 +7,7 @@ import { store } from "../app.js";
 import { jobKey, setHiddenJobs } from "../../lib/storage.js";
 import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
+import { quickFit, degreeOk } from "../../lib/fit.js";
 
 const entryFor = (url) => store.tracker.find((a) => jobKey(a.url) === jobKey(url));
 
@@ -210,15 +211,14 @@ export function renderJobDetail(job, { onHide } = {}) {
 
 function sidebar(job, text) {
   const profile = store.profile;
-  const out = [];
+  const out = [fitSection(job, text)].filter(Boolean);
 
   // Requirements at a Glance
   const level = experienceLevel(job);
   const wantType = profile.preferences?.jobTypes || [];
   const levelOk = !wantType.length || wantType.includes(job.type);
   const degrees = job.degrees?.length ? job.degrees : degreesFromText(text);
-  const myDeg = `${profile.degree} ${(profile.education || []).map((e) => e.degree).join(" ")}`.toLowerCase();
-  const degOk = !myDeg.trim() ? null : degrees.some((d) => (d === "Bachelor's" && /bachelor|b\.?s|b\.?a/.test(myDeg)) || (d === "Master's" && /master|m\.?s/.test(myDeg)) || (d === "PhD" && /ph\.?d|doctor/.test(myDeg)));
+  const degOk = degreeOk(degrees, profile);
   const sponsor = job.sponsorship || sponsorshipFromText(text);
   out.push(
     h("section", { class: "side-sec" },
@@ -269,13 +269,6 @@ function sidebar(job, text) {
   send("getArtifacts", { url: job.url }).then((art) => art.tailoredText && showTailored(tailorBox, art, job)).catch(() => {});
 
   // AI tools
-  const fitBox = h("div");
-  const fitBtn = h("button", { class: "btn block" }, icon("sparkle", "sm"), "Get AI fit score");
-  fitBtn.onclick = () =>
-    busy(fitBtn, "Scoring…", async () => {
-      const m = await send("matchScore", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
-      showFit(fitBox, m);
-    });
   const coverBtn = h("button", { class: "btn block" }, icon("documents", "sm"), "Write a cover letter");
   coverBtn.onclick = () =>
     busy(coverBtn, "Writing…", async () => {
@@ -283,8 +276,7 @@ function sidebar(job, text) {
       toast("Cover letter saved to Documents.");
       if (art.coverLetterPdf) downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`);
     });
-  send("getArtifacts", { url: job.url }).then((art) => art.match && showFit(fitBox, art.match)).catch(() => {});
-  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), fitBox, h("div", { class: "stack" }, fitBtn, coverBtn)));
+  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn)));
   return out;
 }
 
@@ -310,17 +302,74 @@ function showTailored(box, art, job) {
   );
 }
 
-function showFit(box, m) {
+// Fit score: the instant local estimate shows right away, then the AI score (if on) replaces it.
+// The AI call waits for a short dwell so flicking through Matches doesn't spend a call per job.
+const FIT_DWELL_MS = 900;
+
+function fitSection(job, text) {
+  const profile = store.profile;
+  const s = store.settings;
+  const box = h("div", { class: "fit-box", "aria-live": "polite" });
+  const sec = h("section", { class: "side-sec" }, h("h2", {}, "Your fit"), box);
+  const quick = quickFit(job, text, profile);
+  const aiOn = !!(s.autoFitScore && s.keys[s.provider] && text && profile.resumeText);
+
+  if (quick) showFit(box, quick, { refining: aiOn });
+  else if (aiOn) box.replaceChildren(h("div", { class: "fit" }, h("div", { class: "ring pending" }, h("span", {}, "")), h("div", { class: "muted small" }, "Scoring your fit…")));
+  else if (!profile.resumeText) box.replaceChildren(h("p", { class: "muted" }, "Upload your resume to see how well you fit. ", h("a", { class: "link", href: "#documents" }, "Upload")));
+  else return null;
+  if (!aiOn) return sec;
+
+  const run = () =>
+    send("matchScore", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } })
+      .then((m) => box.isConnected && showFit(box, m))
+      .catch((e) => {
+        if (!box.isConnected) return;
+        if (quick) showFit(box, quick, { note: "AI score unavailable right now" });
+        else box.replaceChildren(h("p", { class: "muted small" }, e.message));
+      });
+  // A saved AI score shows immediately; otherwise wait out the dwell, then score.
+  send("getArtifacts", { url: job.url })
+    .then((art) => {
+      if (art.match?.score != null && box.isConnected) {
+        showFit(box, art.match);
+        run(); // cache hit in the background; rescored only if the resume changed
+      } else setTimeout(() => box.isConnected && run(), FIT_DWELL_MS);
+    })
+    .catch(() => setTimeout(() => box.isConnected && run(), FIT_DWELL_MS));
+  return sec;
+}
+
+// An existing ring stays in the DOM and only its --p changes, so it sweeps from the old score
+// to the new one instead of refilling from zero.
+function showFit(box, m, { refining = false, note = "" } = {}) {
   const score = Number(m.score);
-  const cls = score >= 75 ? "" : score >= 50 ? "mid" : "low";
-  const ring = h("div", { class: "ring " + cls, style: { "--p": isFinite(score) ? score : 0 } }, h("span", {}, isFinite(score) ? score : "?"));
-  box.replaceChildren(
-    h("div", { class: "fit" },
-      ring,
-      h("div", {}, h("strong", {}, { apply: "Good fit, apply", stretch: "Stretch", skip: "Probably skip" }[m.verdict] || "Fit score"), h("div", { class: "muted small" }, "AI fit score out of 100"))
-    ),
+  const ok = Number.isFinite(score);
+  const cls = !ok ? "" : score >= 75 ? "" : score >= 50 ? "mid" : "low";
+  const label = m.source === "quick" ? "Quick estimate from your resume" : "AI fit score out of 100";
+  const info = h("div", {},
+    h("strong", {}, { apply: "Good fit, apply", stretch: "Stretch", skip: "Probably skip" }[m.verdict] || "Fit score"),
+    h("div", { class: "muted small" }, label),
+    refining ? h("div", { class: "fit-refining small" }, icon("sparkle", "sm"), "Refining with AI…") : null,
+    note ? h("div", { class: "muted small" }, note) : null
+  );
+  const lists = [
     m.strengths?.length ? h("ul", { class: "fit-list" }, m.strengths.map((s) => h("li", {}, s))) : null,
-    m.gaps?.length ? h("ul", { class: "fit-list gaps" }, m.gaps.map((s) => h("li", {}, s))) : null
+    m.gaps?.length ? h("ul", { class: "fit-list gaps" }, m.gaps.map((s) => h("li", {}, s))) : null,
+  ].filter(Boolean);
+  const ring = box.querySelector(".ring:not(.pending)");
+  if (ring) {
+    ring.className = "ring " + cls;
+    ring.style.setProperty("--p", ok ? score : 0);
+    ring.firstChild.textContent = ok ? score : "?";
+    ring.nextElementSibling.replaceWith(info);
+    box.querySelectorAll(":scope > ul").forEach((n) => n.remove());
+    box.append(...lists);
+    return;
+  }
+  box.replaceChildren(
+    h("div", { class: "fit" }, h("div", { class: "ring " + cls, style: { "--p": ok ? score : 0 } }, h("span", {}, ok ? score : "?")), info),
+    ...lists
   );
 }
 

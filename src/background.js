@@ -15,6 +15,9 @@ import {
 import { completeJSON, complete } from "./lib/llm.js";
 import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt } from "./lib/prompts.js";
 import { resumeToPdf, letterToPdf, bytesToBase64 } from "./lib/pdf.js";
+import { resumeHash } from "./lib/fit.js";
+
+const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
 
 const CONTENT_FILES = [
   "src/content/core.js",
@@ -116,13 +119,36 @@ const handlers = {
     return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: bytesToBase64(letterToPdf(text)) });
   },
 
-  async matchScore({ url, job }) {
-    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
-    job = await mergeJob(url, job);
-    const { system, prompt } = matchScorePrompt({ profile, job });
-    const match = await completeJSON({ settings, system, prompt, maxTokens: 800 });
-    await saveJobArtifacts(url, { match });
-    return match;
+  // AI fit score. Runs automatically when a job is opened, so: one call per job (cached until the
+  // resume changes), concurrent requests for the same job share one call, and it uses the fast model.
+  async matchScore({ url, job, force = false }) {
+    const key = jobKey(url);
+    if (!force && fitInFlight.has(key)) return fitInFlight.get(key);
+    const run = (async () => {
+      const [settings, profile, art] = await Promise.all([getSettings(), getProfile(), getJobArtifacts(url)]);
+      const hash = resumeHash(profile);
+      if (!force && art.match?.score != null && art.match.resumeHash === hash) return art.match;
+      job = await mergeJob(url, job);
+      const { system, prompt } = matchScorePrompt({ profile, job });
+      const raw = await completeJSON({ settings, system, prompt, maxTokens: 400, fast: true });
+      const match = {
+        score: Math.max(0, Math.min(100, Math.round(Number(raw.score)))),
+        verdict: raw.verdict,
+        strengths: (raw.strengths || []).slice(0, 3),
+        gaps: (raw.gaps || []).slice(0, 3),
+        source: "ai",
+        resumeHash: hash,
+      };
+      if (!Number.isFinite(match.score)) throw new Error("The AI didn't return a score.");
+      await saveJobArtifacts(url, { match });
+      return match;
+    })();
+    fitInFlight.set(key, run);
+    try {
+      return await run;
+    } finally {
+      if (fitInFlight.get(key) === run) fitInFlight.delete(key);
+    }
   },
 
   async answerQuestions({ url, job, questions }) {

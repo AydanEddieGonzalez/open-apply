@@ -123,20 +123,26 @@ ${truncate(resumeText || profile.resumeText, 8000)}`,
   };
 }
 
+// Kept small on purpose: it runs automatically on every job opened, so input size is most of the wait.
 export function matchScorePrompt({ profile, job }) {
+  const facts = [
+    profile.school && `School: ${profile.school}${profile.degree ? `, ${profile.degree}` : ""}${profile.major ? ` in ${profile.major}` : ""}${profile.gradYear ? ` (grad ${profile.gradYear})` : ""}`,
+    profile.currentTitle && `Current role: ${profile.currentTitle}${profile.currentCompany ? ` at ${profile.currentCompany}` : ""}`,
+    `Needs visa sponsorship: ${profile.needsSponsorship || "unknown"}`,
+  ].filter(Boolean);
   return {
-    system: "You are a blunt technical recruiter. Respond with JSON only. " + TRUTH_RULE,
-    prompt: `Score how well this candidate fits this job from 0-100 and explain briefly.
-Return JSON: {"score": <int>, "strengths": [<=3 short strings], "gaps": [<=3 short strings], "verdict": "apply" | "stretch" | "skip"}
+    system: "You are a blunt technical recruiter. Respond with JSON only, no prose. " + TRUTH_RULE,
+    prompt: `Score how well this candidate fits this job from 0-100.
+Return JSON: {"score": <int>, "verdict": "apply" | "stretch" | "skip", "strengths": [up to 3], "gaps": [up to 3]}
+Each strength or gap is at most 12 words. Judge only from what's written below.
 
 JOB
-Title: ${job.title || "Unknown"}
-Company: ${job.company || "Unknown"}
-${truncate(job.description, 7000)}
+${job.title || "Unknown"} at ${job.company || "Unknown"}
+${focusDescription(job.description, 3500)}
 
 CANDIDATE
-${profileSummary(profile)}
-${truncate(profile.resumeText, 8000)}`,
+${facts.join("\n")}
+${truncate(profile.resumeText, 5000)}`,
   };
 }
 
@@ -166,6 +172,32 @@ Rules:
 - "other" holds any remaining sections (awards, leadership, publications, certifications).
 - Links as full URLs when present.`,
   };
+}
+
+// Fit within n chars by keeping the parts that matter for fit (requirements, qualifications,
+// skills) ahead of company boilerplate, in their original order.
+const FOCUS_RE = /require|qualif|you have|you'll need|must|skills|experience|degree|years|proficien|familiar|bonus|preferred|nice to have|sponsor|authoriz/i;
+export function focusDescription(s, n) {
+  if (!s || s.length <= n) return s || "";
+  // A short line is treated as a section heading; everything under a matching heading counts too.
+  let inSection = false;
+  // Lines, and sentences within long lines, so a description with no line breaks still splits.
+  const parts = s.split(/\n+|(?<=[.!?])\s+(?=[A-Z])/).map((raw, i) => {
+    const t = raw.trim();
+    const heading = t.length > 0 && t.length < 60 && !/[.;]$/.test(t) && !/^[-•*]/.test(t);
+    if (heading) inSection = FOCUS_RE.test(t);
+    return { t, i, key: inSection || FOCUS_RE.test(t) };
+  }).filter((p) => p.t);
+  const keep = new Set();
+  let used = 0;
+  for (const pass of [true, false]) {
+    for (const p of parts) {
+      if (p.key !== pass || keep.has(p.i) || used + p.t.length + 1 > n) continue;
+      keep.add(p.i);
+      used += p.t.length + 1;
+    }
+  }
+  return parts.filter((p) => keep.has(p.i)).map((p) => p.t).join("\n") || s.slice(0, n);
 }
 
 function truncate(s, n) {

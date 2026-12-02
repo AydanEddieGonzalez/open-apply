@@ -192,6 +192,10 @@ p { margin: 0 0 10px; }
   display: grid; place-items: center; font-weight: 700; font-size: 0.9375rem; letter-spacing: -0.02em;
 }
 .ring.mid { --c: var(--need); }
+.ring { transition: --p 700ms var(--ease); }
+.ring.pending { animation: working 1.4s ease-in-out infinite; }
+.refining { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 0.75rem; color: var(--ai); font-weight: 550; animation: working 1.4s ease-in-out infinite; }
+.refining svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .ring.low { --c: var(--danger); }
 .verdict { font-weight: 650; }
 .match-sub { color: var(--muted); font-size: 0.75rem; }
@@ -202,7 +206,7 @@ p { margin: 0 0 10px; }
 .match h4 { margin: 12px 0 0; font-size: 0.6875rem; color: var(--muted); font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; }
 
 /* ---------- Tools ---------- */
-.tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 12px; }
+.tools { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0 12px; }
 .tool {
   font: inherit; font-size: 0.75rem; font-weight: 550; color: var(--ink); background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 4px 9px; cursor: pointer;

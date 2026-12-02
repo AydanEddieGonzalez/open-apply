@@ -66,6 +66,7 @@ PROFILE = {
 SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "autoTailor": True, "autoSubmit": False}
 
 llm_calls = []
+llm_models = []
 
 PARSED_RESUME = {
     "firstName": "Aydan", "lastName": "Gonzalez", "email": "aydan@example.com",
@@ -82,6 +83,7 @@ def mock_anthropic(route):
     has_pdf = isinstance(content, list) and any(c.get("type") == "document" for c in content)
     prompt = content if isinstance(content, str) else next(c["text"] for c in content if c.get("type") == "text")
     llm_calls.append(prompt[:60])
+    llm_models.append((prompt[:40], body.get("model")))
     if "Read the attached resume PDF" in prompt:
         text = json.dumps(PARSED_RESUME) if has_pdf else "{}"
     elif "Tailor this candidate" in prompt:
@@ -98,6 +100,8 @@ def mock_anthropic(route):
             else:
                 answers.append({"id": q["id"], "value": ""})
         text = json.dumps({"answers": answers})
+    elif "Score how well this candidate fits" in prompt:
+        text = json.dumps({"score": 82, "verdict": "apply", "strengths": ["Python and PyTorch match"], "gaps": ["No Docker"]})
     else:
         text = "ok"
     route.fulfill(status=200, content_type="application/json",
@@ -342,6 +346,13 @@ def main():
         kw = app.inner_text(".kw-box")
         check("out of" in kw and "keywords found" in kw, "keyword match shown")
         check(app.locator(".chip-sk.have", has_text="Python").count() >= 1, "resume skills highlighted")
+        # Fit score runs on its own: instant local estimate, then the AI score replaces it.
+        check(app.locator("text=Get AI fit score").count() == 0, "no fit score button")
+        app.wait_for_selector(".fit-box .ring", timeout=5000)
+        app.wait_for_function("() => document.querySelector('.fit-box')?.innerText.includes('AI fit score')", timeout=15000)
+        check(app.inner_text(".fit-box .ring") == "82", "AI fit score shown automatically")
+        fit_models = [m for p, m in llm_models if p.startswith("Score how well")]
+        check(len(fit_models) == 1 and "haiku" in (fit_models[0] or ""), f"fit score used the quick model once ({fit_models})")
         shot("jobs")
 
         check(app.locator(".chip-sk", has_text="PyTorch").count() >= 1 and app.locator(".chip-sk", has_text="Docker").count() >= 1, "keywords found across list items")

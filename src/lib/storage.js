@@ -7,7 +7,14 @@ export const DEFAULT_SETTINGS = {
     openai: "gpt-5-mini",
     gemini: "gemini-2.5-flash",
   },
+  // Small, quick models for short jobs like the fit score. Empty = use the main model.
+  fastModels: {
+    anthropic: "claude-haiku-4-5-20251001",
+    openai: "gpt-5-nano",
+    gemini: "gemini-2.5-flash-lite",
+  },
   keys: { anthropic: "", openai: "", gemini: "" },
+  autoFitScore: true, // score fit with AI automatically when a job is opened (once per job, cached)
   autoTailor: true, // tailor resume automatically before filling
   autoCoverLetter: false, // generate a cover letter when a field asks for one
   autoSubmit: false, // review gate: stop at submit unless this is on

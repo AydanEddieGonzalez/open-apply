@@ -37,12 +37,14 @@ src/content/content.css    field outlines (green filled / purple AI / yellow mis
 src/lib/jobs.js            job sources: community listings.json feeds + followed companies (public Greenhouse/Lever/Ashby
                            APIs), description fetchers (incl. Workday CXS JSON), local relevance ranking
 src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y keywords found on your resume"
+src/lib/fit.js             quickFit(): instant local fit score (no AI); the AI score (matchScore, fast model, cached per job) replaces it
 src/lib/resume.js          structured resume sections -> resumeText (the ## / ### format pdf.js renders); syncDerived()
 src/app/                   full-tab dashboard (Simplify-style layout): app.js hash router + store, ui.js helpers,
                            views/ home, matches, jobs, job-detail (shared), autopilot, tracker, documents, profile
 src/sidepanel/             on-page copilot: Apply / Queue / Tracker tabs
 tests/unit.test.mjs        node:test, covering the PDF writer, jobKey, and JSON parsing
 tests/dashboard.test.mjs   keywords, resume sections, job source parsing, relevance, streak
+tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
 ```
 
