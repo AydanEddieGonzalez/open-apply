@@ -1,0 +1,518 @@
+// Shared helpers for content scripts. Classic script (content scripts can't be ES modules),
+// so everything hangs off a single global namespace.
+(() => {
+  if (window.OA) return;
+  const OA = (window.OA = { adapters: [], version: "0.1.0" });
+
+  OA.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  OA.send = (type, payload = {}) =>
+    new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage({ type, ...payload }, (res) => {
+        if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+        if (!res) return reject(new Error("No response from background"));
+        if (!res.ok) return reject(new Error(res.error));
+        resolve(res.data);
+      });
+    });
+
+  OA.waitFor = async (fn, { timeout = 8000, interval = 150 } = {}) => {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      try {
+        const v = typeof fn === "string" ? document.querySelector(fn) : fn();
+        if (v) return v;
+      } catch {}
+      await OA.sleep(interval);
+    }
+    return null;
+  };
+
+  OA.text = (el) => (el?.innerText || el?.textContent || "").replace(/\s+/g, " ").trim();
+  OA.norm = (s) =>
+    (s || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .replace(/[^a-z0-9+#]+/g, " ")
+      .trim();
+
+  OA.isVisible = (el) => {
+    if (!el || !el.isConnected) return false;
+    if (el.type === "file") return true; // file inputs are usually hidden behind a button
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 || r.height > 0 || el.offsetParent !== null;
+  };
+
+  // ---------------- Label detection ----------------
+
+  OA.labelFor = (el) => {
+    const parts = [];
+    const add = (t) => {
+      t = (t || "").replace(/\s+/g, " ").trim();
+      if (t && !parts.includes(t)) parts.push(t);
+    };
+    if (el.getAttribute("aria-labelledby")) {
+      for (const id of el.getAttribute("aria-labelledby").split(/\s+/)) add(OA.text(document.getElementById(id)));
+    }
+    if (el.id) {
+      try {
+        const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (l) add(OA.text(l));
+      } catch {}
+    }
+    const wrapLabel = el.closest("label");
+    if (wrapLabel && !parts.length) add(OA.text(wrapLabel));
+    add(el.getAttribute("aria-label"));
+    if (!parts.length) {
+      // Walk up a few levels looking for a label-ish element.
+      let node = el.parentElement;
+      for (let i = 0; i < 5 && node && !parts.length; i++, node = node.parentElement) {
+        const lab = node.querySelector(
+          ":scope > label, :scope > legend, :scope > [class*='label' i], :scope > [class*='question' i], :scope > [data-automation-id*='label' i]"
+        );
+        if (lab && !lab.contains(el)) add(OA.text(lab));
+      }
+    }
+    if (!parts.length) add(el.getAttribute("placeholder"));
+    if (!parts.length) add(el.getAttribute("name"));
+    return parts.join(" ").slice(0, 500);
+  };
+
+  OA.isRequired = (el, label) =>
+    !!(el.required || el.getAttribute("aria-required") === "true" || /\*\s*$|\(required\)|\*\s/.test(label || ""));
+
+  // ---------------- Field collection ----------------
+
+  let idCounter = 0;
+  const tag = (el) => {
+    if (!el.dataset.oaId) el.dataset.oaId = "f" + ++idCounter;
+    return el.dataset.oaId;
+  };
+
+  /**
+   * Collect fillable fields under root. Returns descriptors:
+   * { id, kind, label, name, required, options?, el, els?, apply?(value), readOptions?() }
+   * kinds: text | textarea | select | radio | checkbox | file | combobox | custom
+   */
+  OA.collectFields = (root = document) => {
+    const fields = [];
+    const seenGroups = new Set();
+    const inputs = root.querySelectorAll("input, textarea, select");
+    for (const el of inputs) {
+      if (el.closest("[data-oa-ui]") || el.dataset.oaClaimed) continue;
+      const type = (el.type || "").toLowerCase();
+      if (["hidden", "submit", "button", "reset", "image", "search"].includes(type)) continue;
+      if (el.disabled || el.readOnly) {
+        if (type !== "file") continue;
+      }
+      if (!OA.isVisible(el)) continue;
+
+      if (type === "radio" || type === "checkbox") {
+        const groupKey = el.name ? `${type}:${el.name}` : null;
+        const groupEls = groupKey
+          ? [...root.querySelectorAll(`input[type="${type}"][name="${CSS.escape(el.name)}"]`)]
+          : [el];
+        if (groupKey && seenGroups.has(groupKey)) continue;
+        if (groupKey) seenGroups.add(groupKey);
+        const container = commonGroupContainer(groupEls);
+        const groupLabel = groupLabelFor(container, groupEls) || OA.labelFor(el);
+        const options = groupEls.map((g) => optionLabel(g));
+        if (type === "checkbox" && groupEls.length === 1) {
+          fields.push({ id: tag(el), kind: "checkbox", label: OA.labelFor(el), name: el.name, required: OA.isRequired(el, OA.labelFor(el)), options: ["Yes", "No"], el, els: groupEls, single: true });
+        } else {
+          fields.push({ id: tag(el), kind: type, label: groupLabel, name: el.name, required: groupEls.some((g) => g.required) || /\*/.test(groupLabel), options, el, els: groupEls });
+        }
+        continue;
+      }
+
+      const label = OA.labelFor(el);
+      if (el.tagName === "SELECT") {
+        const options = [...el.options].map((o) => o.text.trim()).filter((t) => t && !/^(select|choose|--|please select)/i.test(t));
+        fields.push({ id: tag(el), kind: "select", label, name: el.name, required: OA.isRequired(el, label), options, el });
+      } else if (type === "file") {
+        fields.push({ id: tag(el), kind: "file", label, name: el.name, required: OA.isRequired(el, label), el });
+      } else if (el.getAttribute("role") === "combobox" || el.closest("[class*='select__control']")) {
+        fields.push({ id: tag(el), kind: "combobox", label, name: el.name, required: OA.isRequired(el, label), el });
+      } else if (el.tagName === "TEXTAREA") {
+        fields.push({ id: tag(el), kind: "textarea", label, name: el.name, required: OA.isRequired(el, label), el });
+      } else {
+        fields.push({ id: tag(el), kind: "text", inputType: type || "text", label, name: el.name, required: OA.isRequired(el, label), el });
+      }
+    }
+    return fields;
+  };
+
+  function commonGroupContainer(els) {
+    if (els.length === 1) return els[0].closest("fieldset, [role='radiogroup'], [role='group']") || els[0].parentElement?.parentElement;
+    let node = els[0].parentElement;
+    while (node && !els.every((e) => node.contains(e))) node = node.parentElement;
+    return node;
+  }
+
+  function groupLabelFor(container, els) {
+    if (!container) return "";
+    const legend = container.querySelector("legend");
+    if (legend) return OA.text(legend);
+    const lb = container.getAttribute("aria-labelledby");
+    if (lb) return OA.text(document.getElementById(lb));
+    if (container.getAttribute("aria-label")) return container.getAttribute("aria-label");
+    // Look at the container's previous sibling or parent label.
+    let node = container;
+    for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
+      const lab = node.querySelector(":scope > label, :scope > [class*='label' i], :scope > [class*='question' i]");
+      if (lab && !els.some((e) => lab.contains(e))) return OA.text(lab);
+      const prev = node.previousElementSibling;
+      if (prev && OA.text(prev).length < 400 && !els.some((e) => prev.contains(e))) return OA.text(prev);
+    }
+    return "";
+  }
+
+  function optionLabel(input) {
+    if (input.id) {
+      const l = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
+      if (l) return OA.text(l);
+    }
+    const wrap = input.closest("label");
+    if (wrap) return OA.text(wrap);
+    if (input.getAttribute("aria-label")) return input.getAttribute("aria-label");
+    const next = input.nextElementSibling;
+    if (next) return OA.text(next);
+    return input.value;
+  }
+
+  // ---------------- Option matching ----------------
+
+  const SYNONYMS = {
+    yes: ["yes", "y", "true", "i am", "i do", "i have", "i will"],
+    no: ["no", "n", "false", "i am not", "i do not", "i don t", "i will not", "i have not"],
+    decline: ["decline", "prefer not", "do not wish", "don t wish", "choose not", "not to answer", "do not want", "don t want", "rather not", "not disclose", "i don t want to answer"],
+  };
+
+  OA.matchOption = (options, value) => {
+    if (value == null || value === "" || !options?.length) return -1;
+    const v = OA.norm(String(value));
+    const opts = options.map((o) => OA.norm(o));
+    let i = opts.indexOf(v);
+    if (i >= 0) return i;
+    // Decline-style answers
+    if (SYNONYMS.decline.some((s) => v.includes(s))) {
+      i = opts.findIndex((o) => SYNONYMS.decline.some((s) => o.includes(s)));
+      if (i >= 0) return i;
+    }
+    // Yes / No
+    for (const key of ["yes", "no"]) {
+      if (SYNONYMS[key].some((s) => v === s || v.startsWith(s + " "))) {
+        i = opts.findIndex((o) => o === key || o.startsWith(key + " ") || o.startsWith(key + ","));
+        if (i >= 0) return i;
+      }
+    }
+    // Prefix / containment
+    i = opts.findIndex((o) => o.startsWith(v) || v.startsWith(o));
+    if (i >= 0) return i;
+    i = opts.findIndex((o) => o.includes(v) || (o.length > 3 && v.includes(o)));
+    if (i >= 0) return i;
+    // Token overlap
+    const vt = new Set(v.split(" "));
+    let best = -1;
+    let bestScore = 0;
+    opts.forEach((o, idx) => {
+      const ot = o.split(" ");
+      const overlap = ot.filter((t) => vt.has(t)).length / Math.max(ot.length, vt.size);
+      if (overlap > bestScore) {
+        bestScore = overlap;
+        best = idx;
+      }
+    });
+    return bestScore >= 0.5 ? best : -1;
+  };
+
+  // ---------------- Setting values (React/Vue-safe) ----------------
+
+  OA.setNativeValue = (el, value) => {
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    el.focus({ preventScroll: true });
+    if (setter) setter.call(el, value);
+    else el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+  };
+
+  OA.setChecked = (el, checked) => {
+    if (el.checked === checked) return;
+    el.click();
+    if (el.checked !== checked) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked").set;
+      setter.call(el, checked);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  };
+
+  OA.fillCombobox = async (input, value) => {
+    input.scrollIntoView({ block: "center" });
+    input.focus();
+    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    input.click();
+    OA.setNativeValue(input, String(value));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const optionEl = await OA.waitFor(() => {
+      const opts = visibleOptions();
+      if (!opts.length) return null;
+      const idx = OA.matchOption(opts.map(OA.text), value);
+      return idx >= 0 ? opts[idx] : null;
+    }, { timeout: 3500 });
+    if (optionEl) {
+      optionEl.scrollIntoView({ block: "nearest" });
+      optionEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      optionEl.click();
+      await OA.sleep(200);
+      return true;
+    }
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return false;
+  };
+
+  OA.readComboOptions = async (input) => {
+    input.focus();
+    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    input.click();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    const opts = await OA.waitFor(() => {
+      const o = visibleOptions();
+      return o.length ? o : null;
+    }, { timeout: 1500 });
+    const labels = (opts || []).map(OA.text).filter(Boolean).slice(0, 60);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    input.blur();
+    await OA.sleep(100);
+    return labels;
+  };
+
+  function visibleOptions() {
+    return [...document.querySelectorAll("[role='option'], .select__option, [data-automation-id='promptOption']")].filter(OA.isVisible);
+  }
+
+  OA.uploadFile = async (input, file) => {
+    const bin = atob(file.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const f = new File([bytes], file.name, { type: "application/pdf" });
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    input.files = dt.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    // Some uploaders listen for drop events on a dropzone instead.
+    const zone = input.closest("[class*='drop' i], [data-automation-id*='drop' i]");
+    if (zone) {
+      try {
+        zone.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: dt }));
+      } catch {}
+    }
+    return true;
+  };
+
+  /** Apply a value to a collected field. Returns true if something was set. */
+  OA.applyValue = async (field, value) => {
+    if (value == null || value === "" || (Array.isArray(value) && !value.length)) return false;
+    if (field.apply) return field.apply(value);
+    const el = field.el;
+    switch (field.kind) {
+      case "text":
+      case "textarea":
+        OA.setNativeValue(el, String(value));
+        return true;
+      case "select": {
+        const opts = [...el.options];
+        const idx = OA.matchOption(opts.map((o) => o.text.trim()), value);
+        if (idx < 0) return false;
+        OA.setNativeValue(el, opts[idx].value);
+        return true;
+      }
+      case "radio": {
+        const idx = OA.matchOption(field.options, value);
+        if (idx < 0) return false;
+        OA.setChecked(field.els[idx], true);
+        return true;
+      }
+      case "checkbox": {
+        if (field.single) {
+          const yes = OA.matchOption(["Yes", "No"], Array.isArray(value) ? value[0] : value) === 0 || value === true;
+          OA.setChecked(el, yes);
+          return true;
+        }
+        const values = Array.isArray(value) ? value : [value];
+        let any = false;
+        for (const v of values) {
+          const idx = OA.matchOption(field.options, v);
+          if (idx >= 0) {
+            OA.setChecked(field.els[idx], true);
+            any = true;
+          }
+        }
+        return any;
+      }
+      case "combobox":
+        return OA.fillCombobox(el, value);
+      default:
+        return false;
+    }
+  };
+
+  OA.hasValue = (field) => {
+    if (field.hasValue) return field.hasValue();
+    const el = field.el;
+    switch (field.kind) {
+      case "radio":
+      case "checkbox":
+        return field.els.some((e) => e.checked);
+      case "file":
+        return el.files?.length > 0;
+      case "select":
+      {
+        if (el.selectedIndex < 0 || !el.value) return false;
+        const t = (el.options[el.selectedIndex]?.text || "").trim();
+        return t !== "" && !/^(select|choose|please (select|choose)|--|-$|none selected)/i.test(t);
+      }
+      case "combobox": {
+        const ctl = el.closest("[class*='select__control'], [class*='container' i]");
+        const single = ctl?.querySelector("[class*='single-value'], [class*='singleValue']");
+        return !!(single && OA.text(single)) || !!el.value;
+      }
+      default:
+        return !!el.value?.trim();
+    }
+  };
+
+  // ---------------- Rule-based mapping from profile ----------------
+
+  const RULES = [
+    { re: /preferred.{0,10}name|nick ?name/i, get: (p) => p.preferredName || p.firstName },
+    { re: /\bpronoun/i, get: (p) => p.pronouns },
+    { re: /sponsor/i, get: (p) => p.needsSponsorship },
+    { re: /authori[sz]ed|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i, get: (p) => p.workAuthorized },
+    { re: /hispanic|latin[oax]/i, get: (p) => p.hispanic, eeo: true },
+    { re: /\brace\b|ethnic/i, get: (p) => p.race, eeo: true },
+    { re: /veteran/i, get: (p) => p.veteran, eeo: true },
+    { re: /disabilit/i, get: (p) => p.disability, eeo: true },
+    { re: /\bgender\b|\bsex\b/i, get: (p) => p.gender, eeo: true },
+    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName },
+    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName },
+    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" ") },
+    { re: /e-?mail/i, get: (p) => p.email },
+    { re: /phone|mobile|cell/i, get: (p) => p.phone },
+    { re: /linked\s?in/i, get: (p) => p.linkedin },
+    { re: /github/i, get: (p) => p.github },
+    { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github },
+    { re: /relocat/i, get: (p) => p.willingToRelocate },
+    { re: /how did you (hear|find|learn)|hear about|where did you (hear|find)|referral source|^source\b/i, get: (p) => p.howHeard },
+    { re: /salary|compensation|pay (expectation|requirement)|desired pay/i, get: (p) => p.salaryExpectation },
+    { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p) => p.startDate },
+    { re: /\bgpa\b|grade point/i, get: (p) => p.gpa },
+    { re: /graduation (year)|grad(uation)? year|class of/i, get: (p) => p.gradYear },
+    { re: /graduation|expected grad/i, get: (p) => [p.gradMonth, p.gradYear].filter(Boolean).join(" ") },
+    { re: /school|university|college|institution/i, get: (p) => p.school },
+    { re: /\bdegree\b/i, get: (p) => p.degree },
+    { re: /\bmajor\b|field of study|discipline|area of study/i, get: (p) => p.major },
+    { re: /current (company|employer)|most recent (company|employer)/i, get: (p) => p.currentCompany },
+    { re: /current (job )?title|current role|most recent title/i, get: (p) => p.currentTitle },
+    { re: /zip|postal/i, get: (p) => p.zip },
+    { re: /\bcity\b/i, get: (p) => p.city },
+    { re: /\bstate\b|province|region/i, get: (p) => p.state },
+    { re: /country/i, get: (p) => p.country },
+    { re: /street|address line|^address/i, get: (p) => p.address },
+    { re: /location|where (are you|do you) (located|live|based)|current(ly)? (located|based)/i, get: (p) => [p.city, p.state].filter(Boolean).join(", ") },
+  ];
+
+  OA.ruleValue = (field, profile) => {
+    const label = field.label || "";
+    const name = field.name || "";
+    // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
+    const longLabel = label.length > 160;
+    for (const rule of RULES) {
+      if (longLabel && !rule.eeo && !/sponsor|authori/.test(rule.re.source)) continue;
+      if (rule.re.test(label) || (!label && rule.re.test(name))) {
+        const v = rule.get(profile);
+        if (v) return v;
+        return undefined;
+      }
+    }
+    // name-attribute fallbacks (Lever: name="name", "email", "phone", "org", "urls[LinkedIn]")
+    if (/^name$/i.test(name)) return [profile.firstName, profile.lastName].filter(Boolean).join(" ");
+    if (/^org$/i.test(name)) return profile.currentCompany || profile.school;
+    if (/linkedin/i.test(name)) return profile.linkedin;
+    if (/github/i.test(name)) return profile.github;
+    if (/portfolio|other|website/i.test(name) && /url/i.test(name)) return profile.website;
+    return undefined;
+  };
+
+  OA.isResumeField = (f) => /resume|cv\b|curriculum/i.test(f.label + " " + f.name) && !/cover/i.test(f.label + " " + f.name);
+  OA.isCoverLetterField = (f) => /cover.?letter/i.test(f.label + " " + f.name);
+
+  // ---------------- UI helpers ----------------
+
+  OA.mark = (el, status) => {
+    if (!el) return;
+    const target = el.type === "file" ? el.closest("div") || el : el.type === "radio" || el.type === "checkbox" ? el.closest("fieldset, [role='radiogroup'], div") || el : el;
+    target.classList.remove("oa-filled", "oa-ai", "oa-missing");
+    if (status) target.classList.add("oa-" + status);
+  };
+
+  OA.banner = ({ title, lines = [], actions = [], tally = null }) => {
+    if (window.top !== window && !document.querySelector("form")) return;
+    document.getElementById("oa-banner")?.remove();
+    const div = document.createElement("div");
+    div.id = "oa-banner";
+    div.dataset.oaUi = "1";
+    div.setAttribute("role", "status");
+    div.innerHTML = `<div class="oa-banner-head"><span class="oa-mark"></span><strong></strong><button class="oa-x" title="Dismiss" aria-label="Dismiss">×</button></div><div class="oa-tally"></div><ul></ul><div class="oa-actions"></div>`;
+    div.querySelector("strong").textContent = title;
+    // Fill tally: same green / violet / amber as the field outlines.
+    const t = div.querySelector(".oa-tally");
+    if (tally) {
+      const bar = document.createElement("div");
+      bar.className = "oa-tally-bar";
+      const legend = document.createElement("div");
+      legend.className = "oa-tally-legend";
+      for (const [cls, n, label] of [["oa-t-f", tally.filled, "from profile"], ["oa-t-a", tally.ai, "by AI"], ["oa-t-m", tally.missing, "need you"]]) {
+        if (n) {
+          const i = document.createElement("i");
+          i.className = cls;
+          i.style.flex = String(n);
+          bar.appendChild(i);
+        }
+        const s = document.createElement("span");
+        s.className = cls;
+        const b = document.createElement("b");
+        b.textContent = n || 0;
+        s.append(b, " " + label);
+        legend.appendChild(s);
+      }
+      t.append(bar, legend);
+    } else t.remove();
+    const ul = div.querySelector("ul");
+    for (const l of lines) {
+      const li = document.createElement("li");
+      li.textContent = l;
+      ul.appendChild(li);
+    }
+    const act = div.querySelector(".oa-actions");
+    for (const a of actions) {
+      const b = document.createElement("button");
+      b.textContent = a.label;
+      if (a.primary) b.className = "oa-primary";
+      b.onclick = a.onClick;
+      act.appendChild(b);
+    }
+    div.querySelector(".oa-x").onclick = () => div.remove();
+    document.documentElement.appendChild(div);
+    return div;
+  };
+
+  OA.registerAdapter = (a) => OA.adapters.push(a);
+  OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");
+})();

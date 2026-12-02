@@ -1,0 +1,69 @@
+// Run with: node --test tests/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { resumeToPdf, letterToPdf, parseResume } from "../src/lib/pdf.js";
+import { parseJSONLoose } from "../src/lib/llm.js";
+
+globalThis.chrome = { storage: { local: { get: async () => ({}), set: async () => {} } } };
+const { jobKey } = await import("../src/lib/storage.js");
+
+const SAMPLE = `Aydan Gonzalez
+aydan@example.com | (555) 555-0100 | github.com/AydanEddieGonzalez
+## Education
+### B.A. Data Science | UC Berkeley | Expected May 2030
+## Experience
+### Machine Learning Intern | IPick.AI | Sep 2026 – Present
+- Built an LLM-powered portfolio optimization tool using the Claude and OpenAI APIs.
+- Designed a reinforcement learning stock-ranking system in Python.
+## Skills
+Python, Java, C++, PyTorch, “smart quotes”, café
+=== NOTES ===
+- matched: Python`;
+
+test("parseResume splits header, sections, entries, bullets, and drops notes", () => {
+  const blocks = parseResume(SAMPLE);
+  assert.equal(blocks[0].type, "name");
+  assert.equal(blocks[1].type, "contact");
+  assert.deepEqual(blocks.filter((b) => b.type === "section").map((b) => b.text), ["Education", "Experience", "Skills"]);
+  assert.equal(blocks.filter((b) => b.type === "bullet").length, 2);
+  assert.ok(!blocks.some((b) => /matched/.test(b.text || "")));
+});
+
+test("resumeToPdf produces a valid one-page PDF with a correct xref", () => {
+  const bytes = resumeToPdf(SAMPLE);
+  const s = Buffer.from(bytes).toString("latin1");
+  assert.ok(s.startsWith("%PDF-1.4"));
+  assert.ok(s.trimEnd().endsWith("%%EOF"));
+  assert.match(s, /\/Count 1 /);
+  const startxref = Number(s.match(/startxref\n(\d+)/)[1]);
+  assert.equal(s.slice(startxref, startxref + 4), "xref");
+  // Every xref offset must point at "N 0 obj"
+  const entries = [...s.slice(startxref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
+  entries.forEach((off, i) => assert.equal(s.slice(off, off + `${i + 1} 0 obj`.length), `${i + 1} 0 obj`));
+  assert.ok(s.includes("caf\xe9"), "latin-1 chars kept");
+});
+
+test("long resumes overflow to multiple pages instead of being cut", () => {
+  const long = SAMPLE.split("=== NOTES ===")[0] + "\n## More\n" + Array.from({ length: 120 }, (_, i) => `- Bullet number ${i} with enough words to wrap across the line width of the page.`).join("\n");
+  const s = Buffer.from(resumeToPdf(long)).toString("latin1");
+  assert.ok(Number(s.match(/\/Count (\d+)/)[1]) > 1);
+});
+
+test("letterToPdf works", () => {
+  const s = Buffer.from(letterToPdf("Hi team,\n\nParagraph one.\n\nThanks,\nAydan")).toString("latin1");
+  assert.match(s, /Paragraph one/);
+});
+
+test("jobKey unifies posting and application URLs", () => {
+  assert.equal(jobKey("https://jobs.lever.co/acme/abc-123"), jobKey("https://jobs.lever.co/acme/abc-123/apply"));
+  assert.equal(jobKey("https://jobs.ashbyhq.com/acme/xyz"), jobKey("https://jobs.ashbyhq.com/acme/xyz/application?utm=1"));
+  assert.equal(
+    jobKey("https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/SF/ML-Intern_R123"),
+    jobKey("https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/SF/ML-Intern_R123/apply/applyManually")
+  );
+});
+
+test("parseJSONLoose handles fences and chatter", () => {
+  assert.deepEqual(parseJSONLoose('```json\n{"a":1}\n```'), { a: 1 });
+  assert.deepEqual(parseJSONLoose('Sure! Here you go: {"answers": []} hope that helps'), { answers: [] });
+});

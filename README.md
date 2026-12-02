@@ -1,0 +1,102 @@
+# OpenApply
+
+**An open-source, bring-your-own-API-key job application copilot for Chrome.** Like Simplify, but the AI features run on your own Anthropic, OpenAI, or Gemini key, so you can tailor every resume without a subscription.
+
+- **Autofill** standard fields (name, contact, links, education, work authorization, EEO) from your profile
+- **AI resume tailoring**: rewrites your master resume for each job and uploads it as a clean, ATS-friendly PDF
+- **AI answers** for custom questions ("Why do you want to work here?", dropdowns, yes/no)
+- **Cover letters** generated per job, uploaded or pasted into the form
+- **Match score** with strengths, gaps, and an apply/stretch/skip verdict
+- **Auto-apply queue**: paste a list of job links, and it opens, tailors, and fills each one in turn
+- **Review gate**: it **stops before submit** by default. Nothing gets sent until you click Submit
+- **Tracker** with statuses and CSV export
+
+Built-in support: **Greenhouse, Lever, Ashby, Workday (beta)**. Other sites work in best-effort generic mode once you allow it.
+
+## Install (developer mode)
+
+1. Clone this repo (or download the ZIP and unzip it).
+2. Open `chrome://extensions`, turn on **Developer mode** (top right).
+3. Click **Load unpacked** and pick the `open-apply` folder.
+4. Pin OpenApply and click its icon to open the side panel.
+
+## Setup (about 5 minutes)
+
+1. **AI provider**: paste a key and hit **Test**.
+   - Anthropic: [console.anthropic.com](https://console.anthropic.com)
+   - OpenAI: [platform.openai.com](https://platform.openai.com)
+   - Gemini: [aistudio.google.com](https://aistudio.google.com) (has a free tier)
+   Model names are editable, so you can switch to newer models without waiting for an update.
+2. **Profile**: fill in your info and default EEO answers ("Decline to self-identify" by default).
+3. **Resume**: paste your *master* resume as text (include everything; the AI trims per job). Use this format for the cleanest PDFs:
+   ```
+   Your Name
+   email | phone | linkedin.com/in/you | github.com/you
+   ## Experience
+   ### Title | Company | Sep 2026 - Present
+   - What you built, with what, and the impact
+   ## Skills
+   Python, PyTorch, ...
+   ```
+   Hit **Preview as PDF** to check it.
+4. **Behavior**: pick what runs automatically.
+
+## Using it
+
+**One job:** open a posting, open the side panel, click **Autofill & stop for review**. Green outline = filled from your profile, purple = written by AI, yellow = needs you. Check it, then submit.
+
+**Many jobs:** go to the **Queue** tab, paste links (one per line), and hit **Start**. For each job, OpenApply opens the posting, goes to the form, tailors your resume, fills everything, and waits. When you submit, it logs the application and moves to the next one. Use **Skip** to pass on a job.
+
+**Auto-submit** (Settings → Behavior) lets queue mode submit on its own when no required field is left empty. It's off by default, and "I agree / I certify" checkboxes are never ticked unless you turn that on separately.
+
+## Honesty guardrails
+
+Every prompt tells the model never to invent employers, titles, dates, skills, tools, or metrics. It can reorder, rephrase, and emphasize what's already in your resume and "extra context". Questions it can't answer truthfully are left blank and highlighted for you. Tailoring also returns notes listing which requirements you *don't* appear to meet, so you can decide whether to apply.
+
+## Privacy
+
+- Your profile, resume, keys, and tracker live only in `chrome.storage.local` on your machine.
+- AI requests go **directly** from your browser to the provider you picked. There's no OpenApply server.
+- Export (Settings → Data) leaves your API keys out.
+
+## Site notes
+
+| Site | Status | Notes |
+|---|---|---|
+| Greenhouse | ✅ | Classic, new boards, and embedded iframes |
+| Lever | ✅ | Waits for Lever's resume parser before filling |
+| Ashby | ✅ | Handles Ashby's Yes/No button questions |
+| Workday | 🧪 Beta | You sign in or create the account yourself. Fills each step, can advance in queue mode, always stops on Review. Repeating "Add work experience" sections depend on Workday's own resume parsing |
+| Other sites | ⚙️ | Settings → Data → "Allow on all sites", then "Try OpenApply on this page" |
+
+LinkedIn Easy Apply isn't supported on purpose, since automating it violates LinkedIn's terms and can get accounts restricted.
+
+## Development
+
+```
+src/
+  background.js        service worker: LLM calls, tailoring, queue runner, tracker
+  lib/llm.js           Anthropic / OpenAI / Gemini clients
+  lib/prompts.js       all prompts (tailor, cover letter, questions, match)
+  lib/pdf.js           dependency-free resume/letter PDF writer
+  lib/storage.js       chrome.storage helpers
+  content/core.js      field discovery, label detection, option matching, React-safe setters
+  content/adapters/    one file per site (greenhouse, lever, ashby, workday, generic)
+  content/content.js   fill pipeline, review banner, submit detection, auto-run
+  options/  sidepanel/ UI
+```
+
+No build step and no dependencies. Edit, then hit reload on `chrome://extensions`.
+
+**Tests**
+```bash
+node --test tests/*.test.mjs        # PDF writer, URL keys, JSON parsing
+pip install playwright && python3 -m playwright install chromium
+python3 tests/e2e.py                 # loads the extension in Chromium against mock Greenhouse + Lever pages
+```
+
+Adding a site means writing an adapter in `src/content/adapters/` (see `lever.js` for a small one), registering it in `manifest.json`, and adding its host to `isSupportedHost` in `background.js`.
+
+## License
+
+MIT

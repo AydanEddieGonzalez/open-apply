@@ -1,0 +1,146 @@
+// Prompt builders. Core rule everywhere: never invent experience, skills, or numbers.
+
+const TRUTH_RULE =
+  "Never invent employers, titles, dates, degrees, skills, tools, metrics, or achievements that are not in the candidate's materials. " +
+  "You may reorder, rephrase, emphasize, and trim. If the job wants something the candidate lacks, do not claim it.";
+
+function profileSummary(p) {
+  const lines = [
+    `Name: ${[p.firstName, p.lastName].filter(Boolean).join(" ")}`,
+    p.email && `Email: ${p.email}`,
+    p.phone && `Phone: ${p.phone}`,
+    (p.city || p.state) && `Location: ${[p.city, p.state, p.country].filter(Boolean).join(", ")}`,
+    p.linkedin && `LinkedIn: ${p.linkedin}`,
+    p.github && `GitHub: ${p.github}`,
+    p.website && `Website: ${p.website}`,
+    p.school && `School: ${p.school}${p.degree ? `, ${p.degree}` : ""}${p.major ? ` in ${p.major}` : ""}${p.gradYear ? ` (grad ${p.gradMonth} ${p.gradYear})` : ""}`,
+    p.gpa && `GPA: ${p.gpa}`,
+    p.currentTitle && `Current role: ${p.currentTitle}${p.currentCompany ? ` at ${p.currentCompany}` : ""}`,
+    `Work authorized in the US: ${p.workAuthorized}`,
+    `Needs visa sponsorship: ${p.needsSponsorship}`,
+    `Willing to relocate: ${p.willingToRelocate}`,
+    p.startDate && `Available start: ${p.startDate}`,
+    p.salaryExpectation && `Salary expectation: ${p.salaryExpectation}`,
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+export const RESUME_FORMAT = `Output format (plain text, no markdown other than shown):
+Line 1: the candidate's full name
+Line 2: contact info on one line separated by " | "
+Then sections. Each section header is a line starting with "## " (e.g. "## Education").
+Inside a section, an entry heading line starts with "### " and uses " | " between parts, e.g. "### Machine Learning Intern | Company | Sep 2026 - Present".
+Bullets start with "- ". Plain lines (like a skills list) are allowed.
+Keep it to one page: roughly 450-600 words total.`;
+
+export function tailorResumePrompt({ profile, job }) {
+  return {
+    system:
+      "You are an expert technical recruiter and resume writer. You tailor resumes to specific job postings so they pass ATS keyword screens and read well to humans. " +
+      TRUTH_RULE,
+    prompt: `Tailor this candidate's resume for the job below.
+
+Goals:
+- Mirror the job's language and keywords where the candidate genuinely has the matching experience.
+- Reorder bullets and sections so the most relevant work comes first.
+- Tighten bullets: strong verb, what was built, tools used, impact (only impact that is in the original).
+- Drop or shorten content that is irrelevant to this role.
+
+${RESUME_FORMAT}
+
+After the resume, output a line "=== NOTES ===" and then 2-5 short bullets: which keywords you matched, and any important requirement the candidate does NOT appear to meet (so they can decide whether to apply).
+
+JOB
+Title: ${job.title || "Unknown"}
+Company: ${job.company || "Unknown"}
+Description:
+${truncate(job.description, 9000)}
+
+CANDIDATE PROFILE
+${profileSummary(profile)}
+
+CANDIDATE MASTER RESUME
+${truncate(profile.resumeText, 12000)}`,
+  };
+}
+
+export function coverLetterPrompt({ profile, job, resumeText }) {
+  return {
+    system:
+      "You write short, specific, human-sounding cover letters for tech roles. No clichés like 'I am writing to express my interest' or 'I am thrilled'. " +
+      TRUTH_RULE,
+    prompt: `Write a cover letter for this job. 180-260 words, 3 short paragraphs, plain text, no placeholders, no date or address block.
+Open with something concrete about why this team or product, then 1-2 specific things the candidate built that map to the role, then a brief close.
+Sign off with the candidate's name.
+
+JOB
+Title: ${job.title || "Unknown"}
+Company: ${job.company || "Unknown"}
+Description:
+${truncate(job.description, 7000)}
+
+CANDIDATE PROFILE
+${profileSummary(profile)}
+
+CANDIDATE RESUME
+${truncate(resumeText || profile.resumeText, 10000)}`,
+  };
+}
+
+export function answerQuestionsPrompt({ profile, job, questions, resumeText }) {
+  return {
+    system:
+      "You fill out job application forms on behalf of a candidate. Answer each question truthfully from the candidate's materials. " +
+      TRUTH_RULE +
+      " If a question cannot be answered from the materials, return an empty string for it (the candidate will answer manually). " +
+      "For questions with options, the answer MUST be copied exactly from the provided options. Respond with JSON only.",
+    prompt: `Answer these application questions for the candidate.
+
+Return JSON: {"answers": [{"id": "<question id>", "value": "<answer>"}]}
+- For "select" / "radio" / "combobox" questions with options: value must be exactly one of the options.
+- For "checkbox" questions with options: value is an array of option strings.
+- For "text" questions: concise. One line unless it's clearly an essay question.
+- For "textarea" essay questions: 80-200 words, specific, first person, no fluff.
+- Leave value "" if you genuinely can't answer from the materials.
+
+QUESTIONS
+${JSON.stringify(questions, null, 2)}
+
+JOB
+Title: ${job.title || "Unknown"}
+Company: ${job.company || "Unknown"}
+Description:
+${truncate(job.description, 5000)}
+
+CANDIDATE PROFILE
+${profileSummary(profile)}
+
+ADDITIONAL CONTEXT FROM CANDIDATE
+${truncate(profile.extraContext, 3000) || "(none)"}
+
+CANDIDATE RESUME
+${truncate(resumeText || profile.resumeText, 8000)}`,
+  };
+}
+
+export function matchScorePrompt({ profile, job }) {
+  return {
+    system: "You are a blunt technical recruiter. Respond with JSON only. " + TRUTH_RULE,
+    prompt: `Score how well this candidate fits this job from 0-100 and explain briefly.
+Return JSON: {"score": <int>, "strengths": [<=3 short strings], "gaps": [<=3 short strings], "verdict": "apply" | "stretch" | "skip"}
+
+JOB
+Title: ${job.title || "Unknown"}
+Company: ${job.company || "Unknown"}
+${truncate(job.description, 7000)}
+
+CANDIDATE
+${profileSummary(profile)}
+${truncate(profile.resumeText, 8000)}`,
+  };
+}
+
+function truncate(s, n) {
+  if (!s) return "";
+  return s.length > n ? s.slice(0, n) + "\n[...truncated]" : s;
+}

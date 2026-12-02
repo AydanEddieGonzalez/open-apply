@@ -1,0 +1,113 @@
+// Provider-agnostic LLM client. Calls go straight from the extension to the provider
+// with the user's own key. Nothing is proxied through a third-party server.
+
+export class LLMError extends Error {}
+
+export async function complete({ settings, system, prompt, maxTokens = 4000, json = false }) {
+  const provider = settings.provider;
+  const key = settings.keys?.[provider];
+  const model = settings.models?.[provider];
+  if (!key) throw new LLMError(`No API key set for ${provider}. Add one in OpenApply settings.`);
+  if (!model) throw new LLMError(`No model set for ${provider}.`);
+
+  if (provider === "anthropic") return anthropic({ key, model, system, prompt, maxTokens });
+  if (provider === "openai") return openai({ key, model, system, prompt, maxTokens, json });
+  if (provider === "gemini") return gemini({ key, model, system, prompt, maxTokens, json });
+  throw new LLMError(`Unknown provider: ${provider}`);
+}
+
+export async function completeJSON(opts) {
+  const text = await complete({ ...opts, json: true });
+  return parseJSONLoose(text);
+}
+
+async function anthropic({ key, model, system, prompt, maxTokens }) {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+      // Required for calls made from a browser context.
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: "user", content: prompt }],
+    }),
+  });
+  const data = await readJSON(res, "Anthropic");
+  return (data.content || [])
+    .filter((b) => b.type === "text")
+    .map((b) => b.text)
+    .join("");
+}
+
+async function openai({ key, model, system, prompt, maxTokens, json }) {
+  const body = {
+    model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: prompt },
+    ],
+    max_completion_tokens: maxTokens,
+  };
+  if (json) body.response_format = { type: "json_object" };
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify(body),
+  });
+  const data = await readJSON(res, "OpenAI");
+  return data.choices?.[0]?.message?.content || "";
+}
+
+async function gemini({ key, model, system, prompt, maxTokens, json }) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const generationConfig = { maxOutputTokens: maxTokens };
+  if (json) generationConfig.responseMimeType = "application/json";
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig,
+    }),
+  });
+  const data = await readJSON(res, "Gemini");
+  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+}
+
+async function readJSON(res, name) {
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new LLMError(`${name} returned a non-JSON response (HTTP ${res.status}).`);
+  }
+  if (!res.ok) {
+    const msg = data?.error?.message || data?.error || JSON.stringify(data).slice(0, 300);
+    throw new LLMError(`${name} error (HTTP ${res.status}): ${msg}`);
+  }
+  return data;
+}
+
+export function parseJSONLoose(text) {
+  if (!text) throw new LLMError("Empty response from model.");
+  let t = text.trim();
+  const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fence) t = fence[1].trim();
+  try {
+    return JSON.parse(t);
+  } catch {
+    const start = t.search(/[\[{]/);
+    const end = Math.max(t.lastIndexOf("}"), t.lastIndexOf("]"));
+    if (start >= 0 && end > start) {
+      return JSON.parse(t.slice(start, end + 1));
+    }
+    throw new LLMError("Model did not return valid JSON.");
+  }
+}

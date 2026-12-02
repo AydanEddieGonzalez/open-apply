@@ -1,0 +1,62 @@
+/* Field outlines: green = from your profile, violet = written by AI, amber = needs you. */
+.oa-filled { outline: 2px solid #17804f !important; outline-offset: 2px; }
+.oa-ai { outline: 2px solid #7044dc !important; outline-offset: 2px; }
+.oa-missing { outline: 2px dashed #c98a00 !important; outline-offset: 2px; background-color: rgba(201, 138, 0, 0.07) !important; }
+
+/* Review banner. Reset first so host page styles can't leak in. */
+#oa-banner, #oa-banner * { all: revert; box-sizing: border-box; }
+#oa-banner {
+  --oa-bg: #ffffff; --oa-ink: #15181e; --oa-muted: #5d6572; --oa-line: #dde1e6; --oa-sunken: #eceff2;
+  --oa-brand: #17804f; --oa-on-brand: #ffffff; --oa-ai: #7044dc; --oa-need: #c98a00;
+  position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; width: 340px; max-width: calc(100vw - 32px);
+  max-height: 60vh; overflow: auto; margin: 0;
+  background: var(--oa-bg); color: var(--oa-ink); border: 1px solid var(--oa-line); border-radius: 12px; padding: 14px;
+  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; text-align: left;
+  box-shadow: 0 12px 32px rgba(15, 25, 35, 0.18), 0 2px 6px rgba(15, 25, 35, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-color-scheme: dark) {
+  #oa-banner {
+    --oa-bg: #1b1e24; --oa-ink: #e8eaee; --oa-muted: #9aa2ae; --oa-line: #2b3038; --oa-sunken: #16181d;
+    --oa-brand: #2fa36b; --oa-on-brand: #06140d; --oa-ai: #a184ff; --oa-need: #e2a92b;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+}
+#oa-banner .oa-banner-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+#oa-banner .oa-mark {
+  flex: none; width: 16px; height: 16px; border-radius: 4px; background: var(--oa-brand);
+  box-shadow: inset 0 -5px 0 var(--oa-ai), inset 0 -8px 0 var(--oa-need);
+}
+#oa-banner strong { flex: 1; font-size: 14px; font-weight: 650; color: var(--oa-ink); }
+#oa-banner .oa-x {
+  background: none; border: 0; color: var(--oa-muted); font: inherit; font-size: 18px; line-height: 1;
+  cursor: pointer; padding: 2px 6px; border-radius: 6px;
+}
+#oa-banner .oa-x:hover { background: var(--oa-sunken); color: var(--oa-ink); }
+
+#oa-banner .oa-tally { margin: 0 0 10px; }
+#oa-banner .oa-tally-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--oa-sunken); }
+#oa-banner .oa-tally-bar i { display: block; }
+#oa-banner i.oa-t-f { background: var(--oa-brand); }
+#oa-banner i.oa-t-a { background: var(--oa-ai); }
+#oa-banner i.oa-t-m { background: var(--oa-need); }
+#oa-banner .oa-tally-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 6px; font-size: 12px; color: var(--oa-muted); }
+#oa-banner .oa-tally-legend b { color: var(--oa-ink); font-weight: 650; }
+#oa-banner .oa-tally-legend span::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px;
+}
+#oa-banner span.oa-t-f::before { background: var(--oa-brand); }
+#oa-banner span.oa-t-a::before { background: var(--oa-ai); }
+#oa-banner span.oa-t-m::before { background: var(--oa-need); }
+
+#oa-banner ul { margin: 0; padding: 0; list-style: none; }
+#oa-banner li { margin: 3px 0; padding: 0; color: var(--oa-ink); }
+#oa-banner .oa-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+#oa-banner .oa-actions:empty { display: none; }
+#oa-banner .oa-actions button {
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 7px 12px;
+  background: var(--oa-bg); color: var(--oa-ink); border: 1px solid var(--oa-line);
+}
+#oa-banner .oa-actions button:hover { border-color: var(--oa-muted); }
+#oa-banner .oa-actions button.oa-primary { background: var(--oa-brand); border-color: var(--oa-brand); color: var(--oa-on-brand); }
+#oa-banner button:focus-visible { outline: 2px solid #2f6fe0; outline-offset: 2px; }

@@ -1,0 +1,145 @@
+// Workday: *.myworkdayjobs.com / *.myworkdaysite.com. Multi-step, account-gated, custom widgets.
+// Beta: fills the current step, can advance steps, and always stops on the Review step.
+OA.registerAdapter({
+  name: "workday",
+  multiStep: true,
+  detect: (loc) => /\.myworkday(jobs|site)\.com$/.test(loc.host),
+
+  q(sel) {
+    return document.querySelector(sel);
+  },
+
+  isApplicationPage() {
+    return /\/apply/.test(location.pathname) && !this.needsSignIn();
+  },
+
+  needsSignIn() {
+    return !!document.querySelector("[data-automation-id='signInContent'], [data-automation-id='createAccountLink'], input[type='password']");
+  },
+
+  getJob() {
+    const title = OA.text(this.q("[data-automation-id='jobPostingHeader'], h2[data-automation-id*='title'], h1"));
+    const company = location.host.split(".")[0].replace(/[-_]/g, " ");
+    const description = OA.text(this.q("[data-automation-id='jobPostingDescription']")) || "";
+    const location_ = OA.text(this.q("[data-automation-id='locations']"));
+    return { title, company, description: description.slice(0, 20000), location: location_ };
+  },
+
+  async goToApplication() {
+    if (/\/apply/.test(location.pathname)) return true;
+    const apply = this.q("[data-automation-id='adventureButton'], a[data-automation-id*='apply' i]");
+    if (!apply) return false;
+    apply.click();
+    const manual = await OA.waitFor("[data-automation-id='applyManually']", { timeout: 6000 });
+    if (manual) manual.click();
+    return "navigating";
+  },
+
+  formRoot() {
+    return this.q("[data-automation-id='applyFlowPage'], [data-automation-id='applyFlowContainer'], main") || document;
+  },
+
+  stepName() {
+    const active = this.q("[data-automation-id='progressBarActiveStep']");
+    return OA.text(active) || OA.text(this.q("h2"));
+  },
+
+  isReviewStep() {
+    return /review/i.test(this.stepName()) || !!this.q("[data-automation-id='reviewJobApplicationPage']");
+  },
+
+  // Workday dropdowns are buttons that open a listbox.
+  extraFields(root) {
+    const fields = [];
+    root.querySelectorAll("button[aria-haspopup='listbox']").forEach((btn) => {
+      if (!OA.isVisible(btn)) return;
+      const wrap = btn.closest("[data-automation-id^='formField'], [data-automation-id*='formField']") || btn.parentElement?.parentElement;
+      const label = OA.text(wrap?.querySelector("label, legend")) || btn.getAttribute("aria-label") || "";
+      if (!btn.dataset.oaId) btn.dataset.oaId = "wd" + Math.random().toString(36).slice(2, 8);
+      const current = () => OA.text(btn);
+      fields.push({
+        id: btn.dataset.oaId,
+        kind: "select",
+        label,
+        required: /\*/.test(label) || btn.getAttribute("aria-required") === "true",
+        el: btn,
+        options: null, // read lazily
+        readOptions: async () => {
+          btn.click();
+          const list = await OA.waitFor(() => document.querySelector("[role='listbox'] [role='option']"), { timeout: 2500 });
+          const labels = list ? [...document.querySelectorAll("[role='listbox'] [role='option']")].map(OA.text).filter(Boolean) : [];
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          btn.click();
+          await OA.sleep(150);
+          return labels.slice(0, 80);
+        },
+        apply: async (value) => {
+          btn.scrollIntoView({ block: "center" });
+          btn.click();
+          const ok = await OA.waitFor(() => {
+            const opts = [...document.querySelectorAll("[role='listbox'] [role='option']")].filter(OA.isVisible);
+            if (!opts.length) return null;
+            const idx = OA.matchOption(opts.map(OA.text), value);
+            return idx >= 0 ? opts[idx] : null;
+          }, { timeout: 3000 });
+          if (ok) {
+            ok.click();
+            await OA.sleep(250);
+            return true;
+          }
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          return false;
+        },
+        hasValue: () => !!current() && !/^select( one)?$/i.test(current()),
+      });
+    });
+    // Multi-select prompt inputs (e.g. "How did you hear about us?")
+    root.querySelectorAll("[data-automation-id='multiselectInputContainer'] input, input[data-automation-id='searchBox']").forEach((inp) => {
+      if (!OA.isVisible(inp)) return;
+      const wrap = inp.closest("[data-automation-id^='formField']");
+      const label = OA.text(wrap?.querySelector("label, legend")) || inp.getAttribute("aria-label") || "";
+      if (!inp.dataset.oaId) inp.dataset.oaId = "wm" + Math.random().toString(36).slice(2, 8);
+      inp.dataset.oaClaimed = "1";
+      fields.push({
+        id: inp.dataset.oaId,
+        kind: "combobox",
+        label,
+        required: /\*/.test(label),
+        el: inp,
+        apply: async (value) => {
+          OA.setNativeValue(inp, String(value));
+          inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          const opt = await OA.waitFor(() => {
+            const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
+            const idx = OA.matchOption(opts.map(OA.text), value);
+            return idx >= 0 ? opts[idx] : opts.length === 1 ? opts[0] : null;
+          }, { timeout: 3000 });
+          if (opt) {
+            opt.click();
+            await OA.sleep(250);
+            return true;
+          }
+          return false;
+        },
+        hasValue: () => !!wrap?.querySelector("[data-automation-id='selectedItem']"),
+      });
+    });
+    return fields;
+  },
+
+  // Workday re-parses the uploaded resume on "My Experience".
+  afterResumeUploadDelay: 4000,
+
+  nextButton() {
+    return this.q("[data-automation-id='bottom-navigation-next-button'], button[data-automation-id='pageFooterNextButton']");
+  },
+
+  submitButton() {
+    const b = this.nextButton();
+    return b && /submit/i.test(OA.text(b)) ? b : null;
+  },
+
+  isConfirmation() {
+    return /application submitted|successfully submitted|thank you for applying/i.test(document.body.innerText.slice(0, 4000));
+  },
+});
