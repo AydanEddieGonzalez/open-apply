@@ -47,6 +47,45 @@ OA.registerAdapter({
     return [];
   },
 
+  // Employment and education blocks with "Add another" (new boards use react-select comboboxes;
+  // classic boards use name="...[i]..." inputs). Labels are the fallback when ids differ.
+  sections: [
+    {
+      key: "experience",
+      label: "Work experience",
+      heading: /^(employment|work experience|experience)\*?$/i,
+      container: ".employment--container, #employment_section, fieldset.employment",
+      anchor: "input[id^='company-name'], input[name*='[company_name]'], input[id*='employment_company_name']",
+      add: /^\+?\s*add (another|employment|more)/i,
+      fields: [
+        { value: "company", path: "input[id^='company-name'], input[name*='[company_name]'], input[id*='company_name']", label: /company|employer/i },
+        { value: "title", path: "input[id^='title-'], input[name*='[title]'], input[id*='employment_title']", label: /title/i },
+        { value: "current", path: "input[type='checkbox'][id^='current-role'], input[type='checkbox'][name*='current']", label: /current(ly)? (role|work|employ)/i, method: "check" },
+        { value: "startMonth", path: "[id^='start-date-month'], [name*='[start_date][month]']", label: /start.*month/i },
+        { value: "startYear", path: "[id^='start-date-year'], [name*='[start_date][year]']", label: /start.*year/i },
+        { value: "endMonth", path: "[id^='end-date-month'], [name*='[end_date][month]']", label: /end.*month/i, skipIfCurrent: true },
+        { value: "endYear", path: "[id^='end-date-year'], [name*='[end_date][year]']", label: /end.*year/i, skipIfCurrent: true },
+      ],
+    },
+    {
+      key: "education",
+      label: "Education",
+      heading: /^education\*?$/i,
+      container: ".education--container, #education_section, fieldset.education",
+      anchor: "input[id^='school--'], input[id^='school-'], [id*='education_school_name'], [name*='[school_name_id]']",
+      add: /^\+?\s*add (another|education|more)/i,
+      fields: [
+        { value: "school", path: "input[id^='school--'], input[id^='school-'], [id*='education_school_name'], [name*='[school_name_id]']", label: /school|university|college/i },
+        { value: "degree", path: "input[id^='degree--'], input[id^='degree-'], select[id*='education_degree'], [name*='[degree_id]']", label: /degree/i },
+        { value: "major", path: "input[id^='discipline--'], input[id^='discipline-'], select[id*='education_discipline'], [name*='[discipline_id]']", label: /discipline|major|field of study/i },
+        { value: "startMonth", path: "[id^='start-month'], [id*='start_date_month']", label: /start.*month/i },
+        { value: "startYear", path: "[id^='start-year'], [id*='start_date_year']", label: /start.*year/i },
+        { value: "endMonth", path: "[id^='end-month'], [id*='end_date_month']", label: /end.*month|graduation month/i },
+        { value: "endYear", path: "[id^='end-year'], [id*='end_date_year']", label: /end.*year|graduation year/i },
+      ],
+    },
+  ],
+
   submitButton() {
     const root = this.formRoot();
     return (

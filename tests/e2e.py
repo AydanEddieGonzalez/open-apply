@@ -67,11 +67,24 @@ SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "auto
 
 llm_calls = []
 
+PARSED_RESUME = {
+    "firstName": "Aydan", "lastName": "Gonzalez", "email": "aydan@example.com",
+    "education": [{"school": "UC Berkeley", "degree": "Bachelor of Arts", "major": "Data Science", "start": "Aug 2026", "end": "May 2030", "gpa": "", "bullets": []}],
+    "experience": [{"title": "ML Intern", "company": "IPick.AI", "location": "Remote", "start": "Sep 2026", "end": "Present", "bullets": ["Built an LLM portfolio tool in Python"]}],
+    "projects": [{"name": "Ranker", "tech": "PyTorch", "start": "", "end": "", "bullets": ["Trained a ranking model"]}],
+    "skills": [{"label": "Languages", "items": ["Python", "Java"]}],
+    "other": [],
+}
+
 def mock_anthropic(route):
     body = json.loads(route.request.post_data or "{}")
-    prompt = body["messages"][0]["content"]
+    content = body["messages"][0]["content"]
+    has_pdf = isinstance(content, list) and any(c.get("type") == "document" for c in content)
+    prompt = content if isinstance(content, str) else next(c["text"] for c in content if c.get("type") == "text")
     llm_calls.append(prompt[:60])
-    if "Tailor this candidate" in prompt:
+    if "Read the attached resume PDF" in prompt:
+        text = json.dumps(PARSED_RESUME) if has_pdf else "{}"
+    elif "Tailor this candidate" in prompt:
         text = "Aydan Gonzalez\naydan@example.com | github.com/AydanEddieGonzalez\n## Experience\n### ML Intern | IPick.AI | 2026\n- Built an LLM portfolio tool in Python and PyTorch\n=== NOTES ===\n- matched Python, PyTorch"
     elif "Answer these application questions" in prompt:
         start = prompt.index("QUESTIONS") + len("QUESTIONS")
@@ -94,7 +107,87 @@ def mock_anthropic(route):
 def html(route, body):
     route.fulfill(status=200, content_type="text/html", body=body)
 
+MONTH_OPTS = "<option value=''>Select...</option>" + "".join(
+    f"<option value='{i}'>{m}</option>" for i, m in enumerate(
+        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], 1))
+GH_SECTIONS_PAGE = f"""<!doctype html><html><head><title>Sections</title></head><body>
+<h1 class="app-title">Data Engineer Intern</h1>
+<form id="application-form">
+  <label for="first_name">First Name *</label><input id="first_name" required>
+  <label for="email">Email *</label><input id="email" required>
+  <label for="resume">Resume/CV</label><input type="file" id="resume">
+  <div class="employment--container">
+    <h3>Employment</h3>
+    <div class="entries">
+      <div class="entry">
+        <label for="company-name-0">Company name</label><input id="company-name-0">
+        <label for="title-0">Title</label><input id="title-0">
+        <label for="start-date-month-0">Start date month</label><select id="start-date-month-0">{MONTH_OPTS}</select>
+        <label for="start-date-year-0">Start date year</label><input id="start-date-year-0">
+        <label for="end-date-month-0">End date month</label><select id="end-date-month-0">{MONTH_OPTS}</select>
+        <label for="end-date-year-0">End date year</label><input id="end-date-year-0">
+        <label><input type="checkbox" id="current-role-0_1"> Current role</label>
+      </div>
+    </div>
+    <button type="button" class="add">Add another</button>
+  </div>
+  <div class="education--container">
+    <h3>Education</h3>
+    <div class="entries">
+      <div class="entry">
+        <label for="school--0">School</label><input id="school--0">
+        <label for="degree--0">Degree</label><select id="degree--0"><option value=''>Select...</option>
+          <option>Associate's Degree</option><option>Bachelor's Degree</option><option>Master's Degree</option></select>
+        <label for="discipline--0">Discipline</label><input id="discipline--0">
+        <label for="end-year--0">End date year</label><input id="end-year--0">
+      </div>
+    </div>
+    <button type="button" class="add">Add another</button>
+  </div>
+  <button id="submit_app" type="button">Submit Application</button>
+</form>
+<script>
+document.querySelectorAll(".add").forEach((btn) => btn.addEventListener("click", () => {{
+  const list = btn.parentElement.querySelector(".entries");
+  const n = list.children.length;
+  setTimeout(() => {{
+    const clone = list.children[0].cloneNode(true);
+    clone.querySelectorAll("[id]").forEach((el) => {{ el.id = el.id.replace(/-0(?=$|_)/, "-" + n); el.removeAttribute("data-oa-id"); el.removeAttribute("data-oa-section-done"); }});
+    clone.querySelectorAll("[for]").forEach((el) => el.setAttribute("for", el.getAttribute("for").replace(/-0$/, "-" + n)));
+    clone.removeAttribute("data-oa-section");
+    clone.querySelectorAll("input:not([type=checkbox]), select").forEach((el) => (el.value = ""));
+    clone.querySelectorAll("input[type=checkbox]").forEach((el) => (el.checked = false));
+    clone.querySelectorAll(".oa-filled").forEach((el) => el.classList.remove("oa-filled"));
+    list.appendChild(clone);
+  }}, 150);
+}}));
+</script></body></html>"""
+
+NOW = int(time.time())
+LISTINGS = [
+    {"id": "gx-7", "company_name": "Globex", "title": "Machine Learning Intern", "active": True, "is_visible": True,
+     "date_posted": NOW - 3600, "url": "https://job-boards.greenhouse.io/globex/jobs/7", "locations": ["San Francisco, CA"],
+     "category": "AI/ML/Data", "sponsorship": "Other", "terms": ["Summer 2027"], "degrees": ["Bachelor's"]},
+    {"id": "in-9", "company_name": "Initech", "title": "Software Engineer Intern", "active": True, "is_visible": True,
+     "date_posted": NOW - 86400, "url": "https://initech.example.com/jobs/9", "locations": ["Austin, TX"],
+     "category": "Software", "sponsorship": "Other", "terms": [], "degrees": []},
+    {"id": "old-1", "company_name": "Old Co", "title": "Closed Intern", "active": False, "is_visible": True,
+     "date_posted": NOW - 3600, "url": "https://old.example.com/1", "locations": [], "category": "Software"},
+]
+GLOBEX_JOB = {"id": 7, "title": "Machine Learning Intern",
+              "content": "&lt;h3&gt;What you will do&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Train ranking models&lt;/li&gt;&lt;/ul&gt;"
+                         "&lt;h3&gt;Requirements&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Experience with Python and PyTorch&lt;/li&gt;"
+                         "&lt;li&gt;Familiarity with SQL and Docker&lt;/li&gt;&lt;li&gt;Pursuing a Bachelor degree&lt;/li&gt;&lt;/ul&gt;"
+                         "&lt;script&gt;alert(1)&lt;/script&gt;",
+              "pay_input_ranges": [{"min_cents": 4000, "max_cents": 5000, "currency_type": "USD"}]}
+JSON_PAGES = {
+    "/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json": LISTINGS,
+    "/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json": [],
+    "/v1/boards/globex/jobs/7": GLOBEX_JOB,
+}
+
 PAGES = {
+    "/acme/jobs/2": GH_SECTIONS_PAGE,
     "/acme/jobs/1": GH_PAGE,
     "/acme/jobs/1/submit": GH_CONFIRM,
     "/acme/abc-123": LEVER_JOB,
@@ -104,7 +197,14 @@ PAGES = {
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = PAGES.get(self.path.split("?")[0])
+        path = self.path.split("?")[0]
+        if path in JSON_PAGES:
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(JSON_PAGES[path]).encode())
+            return
+        body = PAGES.get(path)
         self.send_response(200 if body else 404)
         self.send_header("content-type", "text/html")
         self.end_headers()
@@ -132,7 +232,8 @@ def main():
     with sync_playwright() as p, tempfile.TemporaryDirectory() as udd:
         ctx = p.chromium.launch_persistent_context(udd, headless=True, channel="chromium", ignore_https_errors=True, args=[
             f"--disable-extensions-except={ROOT}", f"--load-extension={ROOT}",
-            f"--host-resolver-rules=MAP job-boards.greenhouse.io 127.0.0.1:{port}, MAP jobs.lever.co 127.0.0.1:{port}",
+            f"--host-resolver-rules=MAP job-boards.greenhouse.io 127.0.0.1:{port}, MAP jobs.lever.co 127.0.0.1:{port}, "
+            f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}",
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -214,21 +315,119 @@ def main():
             check(qstate["items"][0]["status"] == "applied", "queue item marked applied after user submit")
             check(qstate["running"] is False, "queue finished")
 
-        # ---------- Pages render ----------
-        opt = ctx.new_page()
+        # ---------- Dashboard ----------
+        app = ctx.new_page()
         errors = []
-        opt.on("pageerror", lambda e: errors.append(str(e)))
-        opt.goto(f"chrome-extension://{ext_id}/src/options/options.html")
-        opt.wait_for_timeout(600)
-        check(opt.eval_on_selector("[name=firstName]", "e => e.value") == "Aydan", "options page loads profile")
-        opt.click("nav button[data-tab=resume]")
-        opt.screenshot(path="/tmp/oa-options.png", full_page=True)
+        app.on("pageerror", lambda e: errors.append(str(e)))
+        app.set_viewport_size({"width": 1440, "height": 1000})
+        base = f"chrome-extension://{ext_id}/src/app/app.html"
+        def shot(name):
+            app.wait_for_timeout(500)
+            app.screenshot(path=f"/tmp/oa-app-{name}.png")
+
+        app.goto(base + "#home"); app.wait_for_selector(".home-band")
+        check("Welcome, Aydan" in app.inner_text(".home-band h1"), "home welcomes user")
+        check(app.locator(".step").count() == 6, "get-started checklist has 6 steps")
+        shot("home")
+
+        app.goto(base + "#jobs"); app.wait_for_selector(".job-row", timeout=15000)
+        titles = app.locator(".jr-title").all_inner_texts()
+        check("Machine Learning Intern" in titles and "Closed Intern" not in titles, "jobs list loads community feed, skips inactive")
+        app.locator(".job-row", has_text="Machine Learning Intern").click()
+        app.wait_for_selector(".kw-box", timeout=15000)
+        summary = app.inner_text(".about-body")
+        check("Experience with Python and PyTorch" in summary, "job summary pulls requirements from Greenhouse API")
+        check("alert(1)" not in app.inner_html(".detail"), "posting HTML is sanitized")
+        check("$40 - $50" in app.inner_text(".chips-row"), "salary chip from pay ranges")
+        kw = app.inner_text(".kw-box")
+        check("out of" in kw and "keywords found" in kw, "keyword match shown")
+        check(app.locator(".chip-sk.have", has_text="Python").count() >= 1, "resume skills highlighted")
+        shot("jobs")
+
+        check(app.locator(".chip-sk", has_text="PyTorch").count() >= 1 and app.locator(".chip-sk", has_text="Docker").count() >= 1, "keywords found across list items")
+
+        app.goto(base + "#matches"); app.wait_for_selector(".jd-title", timeout=15000)
+        check(app.inner_text(".jd-title") in ("Machine Learning Intern", "Software Engineer Intern"), "matches shows a job")
+        shot("matches")
+        app.emulate_media(color_scheme="dark"); shot("matches-dark"); app.emulate_media(color_scheme="light")
+
+        # Upload a resume PDF; the (mocked) AI reads it into the profile.
+        app.goto(base + "#documents"); app.wait_for_selector(".doc-card.new")
+        pdf_path = os.path.join(udd, "Aydan_Resume.pdf")
+        with open(pdf_path, "wb") as f:
+            f.write(b"%PDF-1.4\n% test\n%%EOF\n")
+        with app.expect_file_chooser() as fc:
+            app.click(".doc-card.new")
+        fc.value.set_files(pdf_path)
+        app.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('Profile filled')", timeout=15000)
+        prof = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile")
+        check(prof["experience"][0]["company"] == "IPick.AI" and prof["school"] == "UC Berkeley", "resume PDF parsed into profile sections")
+        check("## Experience" in prof["resumeText"] and "Built an LLM portfolio tool" in prof["resumeText"], "resume text generated from sections")
+        docs = sw.evaluate("async () => (await chrome.storage.local.get('documents')).documents")
+        check(len(docs) == 1 and docs[0]["isDefault"], "uploaded resume is the default document")
+        check(bool(prof.get("resumePdf")) and prof["resumePdf"]["name"] == "Aydan_Resume", "default resume mirrored for autofill uploads")
+        app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
+        check(app.locator(".doc-card").count() >= 3, "documents shows upload + tailored resume")
+        shot("documents")
+
+        app.goto(base + "#profile"); app.wait_for_selector(".profile-name")
+        check("Aydan Gonzalez" in app.inner_text(".profile-name"), "profile page shows name")
+        check("IPick.AI" in app.inner_text(".entries"), "work experience listed")
+        shot("profile")
+        app.goto(base + "#profile/personal"); app.wait_for_selector("[name=needsSponsorship]")
+        check(app.eval_on_selector("[name=needsSponsorship]", "e => e.value") == "No", "personal info loads eligibility")
+        app.goto(base + "#profile/settings"); app.wait_for_selector("#key-anthropic")
+        check(app.eval_on_selector("#key-anthropic", "e => e.value") == "sk-ant-test", "settings loads API key")
+
+        app.goto(base + "#tracker"); app.wait_for_selector(".table")
+        check(app.locator(".table tbody tr").count() >= 2, "tracker lists applications")
+        shot("tracker")
+        app.goto(base + "#autopilot"); app.wait_for_selector(".ap-grid")
+        shot("autopilot")
+
+        # ---------- Repeatable sections: every experience and school gets its own entry ----------
+        sw.evaluate("""async () => {
+            const { profile } = await chrome.storage.local.get('profile');
+            profile.experience = [
+              { title: 'ML Intern', company: 'IPick.AI', start: 'Sep 2026', end: 'Present', bullets: [] },
+              { title: 'Tutor', company: 'Berkeley Tutoring', start: 'Jan 2025', end: 'May 2026', bullets: [] },
+            ];
+            profile.education = [
+              { school: 'UC Berkeley', degree: 'Bachelor of Arts', major: 'Data Science', start: 'Aug 2026', end: 'May 2030' },
+              { school: 'De Anza College', degree: 'Associate of Science', major: 'Math', start: '2024', end: '2026' },
+            ];
+            await chrome.storage.local.set({ profile });
+        }""")
+        sec = ctx.new_page()
+        sec.goto("https://job-boards.greenhouse.io/acme/jobs/2")
+        sec.wait_for_timeout(1200)
+        res = sw.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/acme/jobs/2"});
+            return await chrome.tabs.sendMessage(tab.id, {type: "oa:fill"});
+        }""")
+        check(res and res.get("ok"), "sections form fill returned ok")
+        sv = lambda sel: sec.eval_on_selector(sel, "e => e.value")
+        stext = lambda sel: sec.eval_on_selector(sel, "e => e.options[e.selectedIndex].text")
+        check(sec.locator(".employment--container .entry").count() == 2, "added a second employment entry")
+        check(sv("#company-name-0") == "IPick.AI" and sv("#title-0") == "ML Intern", "experience 1 filled")
+        check(sv("#company-name-1") == "Berkeley Tutoring" and sv("#title-1") == "Tutor", "experience 2 filled")
+        check(stext("#start-date-month-0") == "September" and sv("#start-date-year-0") == "2026", "experience 1 start date")
+        check(sec.eval_on_selector("#current-role-0_1", "e => e.checked") and sv("#end-date-year-0") == "", "current role checked, no end date")
+        check(stext("#end-date-month-1") == "May" and sv("#end-date-year-1") == "2026", "experience 2 end date")
+        check(sec.locator(".education--container .entry").count() == 2, "added a second education entry")
+        check(sv("#school--0") == "UC Berkeley" and sv("#school--1") == "De Anza College", "each school in its own entry")
+        check(stext("#degree--0") == "Bachelor's Degree" and stext("#degree--1") == "Associate's Degree", "degrees matched to dropdown options")
+        check(sv("#discipline--1") == "Math" and sv("#end-year--0") == "2030", "majors and grad years")
+        banner = sec.inner_text("#oa-banner")
+        check("Work experience: 2 of 2 added" in banner and "Education: 2 of 2 added" in banner, "review banner reports sections")
+        sec.screenshot(path="/tmp/oa-sections.png", full_page=True)
+
         ext.reload(); ext.wait_for_timeout(600)
         ext.click("nav button[data-tab=tracker]"); ext.wait_for_timeout(400)
         check("2 applied" in ext.inner_text("#tracker-count"), "side panel tracker shows 2 applied")
         ext.set_viewport_size({"width": 380, "height": 700})
         ext.screenshot(path="/tmp/oa-sidepanel.png")
-        check(not errors, "no page errors on options page: " + "; ".join(errors))
+        check(not errors, "no page errors on dashboard: " + "; ".join(errors))
         ctx.close()
 
     print(f"\n{'ALL PASSED' if not failures else str(len(failures)) + ' FAILED'}")

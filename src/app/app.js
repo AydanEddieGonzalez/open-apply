@@ -1,0 +1,157 @@
+// OpenApply dashboard: Home, Matches, Jobs, Autopilot, Tracker, Documents, Profile.
+// Hash router; each view module exports render(ctx, params) -> Node.
+
+import { getSettings, getProfile, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, computeStreak } from "../lib/storage.js";
+import { loadJobs } from "../lib/jobs.js";
+import { h, icon, logoMark, initials, menu, send } from "./ui.js";
+
+const VIEWS = {
+  home: () => import("./views/home.js"),
+  matches: () => import("./views/matches.js"),
+  jobs: () => import("./views/jobs.js"),
+  autopilot: () => import("./views/autopilot.js"),
+  tracker: () => import("./views/tracker.js"),
+  documents: () => import("./views/documents.js"),
+  profile: () => import("./views/profile.js"),
+};
+
+const NAV = [
+  ["matches", "Matches"],
+  ["jobs", "Jobs"],
+  ["autopilot", "Autopilot"],
+  ["tracker", "Tracker"],
+  ["documents", "Documents"],
+];
+
+// ---------- Shared state ----------
+export const store = {
+  settings: null,
+  profile: null,
+  tracker: [],
+  queue: null,
+  documents: [],
+  activity: {},
+  hidden: [],
+  jobsCache: null,
+  jobsPromise: null,
+};
+
+async function loadAll() {
+  [store.settings, store.profile, store.tracker, store.queue, store.documents, store.activity, store.hidden] = await Promise.all([
+    getSettings(),
+    getProfile(),
+    getTracker(),
+    getQueue(),
+    getDocuments(),
+    getActivity(),
+    getHiddenJobs(),
+  ]);
+}
+
+// Job list is loaded once per session (and cached in storage for 6 hours).
+export function jobs({ force = false } = {}) {
+  if (force || !store.jobsPromise) {
+    store.jobsPromise = loadJobs({ settings: store.settings, profile: store.profile, force }).then((c) => (store.jobsCache = c));
+    store.jobsPromise.catch(() => (store.jobsPromise = null));
+  }
+  return store.jobsPromise;
+}
+
+export const streak = () => computeStreak(store.activity, store.tracker.filter((a) => a.status === "Applied").map((a) => a.appliedAt));
+
+export const trackerEntry = (url, jobKeyFn) => store.tracker.find((a) => jobKeyFn(a.url) === jobKeyFn(url));
+
+// ---------- Router ----------
+let renderSeq = 0;
+
+export function go(hash) {
+  if (location.hash === hash) route();
+  else location.hash = hash;
+}
+
+async function route() {
+  const [name, ...params] = (location.hash.slice(1) || "home").split("/");
+  const view = VIEWS[name] ? name : "home";
+  const seq = ++renderSeq;
+  renderNav(view);
+  const mod = await VIEWS[view]();
+  const root = document.getElementById("view");
+  const changed = root.dataset.view !== view;
+  // Only show a placeholder when a different view is slow to load; same-view refreshes swap in place.
+  const slow = changed ? setTimeout(() => seq === renderSeq && root.replaceChildren(h("div", { class: "loading" }, "Loading…")), 120) : null;
+  let node;
+  try {
+    node = await mod.render({ store, go, refresh: route }, params.map(decodeURIComponent));
+  } catch (e) {
+    console.error(e);
+    node = h("div", { class: "page" }, h("div", { class: "card empty-state" }, h("h2", {}, "Something went wrong"), h("p", {}, e.message)));
+  }
+  clearTimeout(slow);
+  if (seq !== renderSeq) return; // a newer navigation won
+  const y = scrollY;
+  root.replaceChildren(node);
+  root.dataset.view = view;
+  if (changed) scrollTo(0, 0);
+  else scrollTo(0, y);
+  document.title = view === "home" ? "OpenApply" : `${view[0].toUpperCase() + view.slice(1)} | OpenApply`;
+}
+
+function renderNav(active) {
+  const s = streak();
+  const p = store.profile;
+  const avatar = h("button", { class: "avatar-btn", "aria-label": "Account menu" }, h("span", { class: "avatar" }, initials(p).toUpperCase()), icon("down", "sm"));
+  avatar.onclick = () =>
+    menu(avatar, [
+      { label: "Profile", onClick: () => go("#profile") },
+      { label: "Job preferences", onClick: () => go("#profile/preferences") },
+      { label: "Settings", onClick: () => go("#profile/settings") },
+      { label: "Open side panel", onClick: openSidePanel },
+    ]);
+  document.getElementById("topnav").replaceChildren(
+    h("div", { class: "topnav-inner" },
+      h("a", { class: "brand", href: "#home", "aria-label": "OpenApply home" }, logoMark(), h("span", {}, "OpenApply")),
+      h("nav", { class: "mainnav", "aria-label": "Main" },
+        NAV.map(([id, label]) =>
+          h("a", { href: "#" + id, class: active === id ? "active" : "", "aria-current": active === id ? "page" : null }, icon(id), h("span", {}, label))
+        )
+      ),
+      h("div", { class: "nav-right" },
+        h("a", { class: "streak-pill " + (s.todayDone ? "lit" : ""), href: "#home", title: `${s.streak} day streak` }, icon("flame"), h("span", {}, s.streak)),
+        h("a", { class: "icon-btn", href: "#profile/settings", title: "Settings", "aria-label": "Settings" }, icon("gear")),
+        avatar
+      )
+    )
+  );
+}
+
+async function openSidePanel() {
+  try {
+    const win = await chrome.windows.getCurrent();
+    await chrome.sidePanel.open({ windowId: win.id });
+  } catch {}
+}
+
+// ---------- Live updates ----------
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== "local") return;
+  const keys = Object.keys(changes);
+  if (keys.includes("settings")) store.settings = await getSettings();
+  if (keys.includes("profile")) store.profile = await getProfile();
+  if (keys.includes("tracker")) store.tracker = await getTracker();
+  if (keys.includes("queue")) store.queue = await getQueue();
+  if (keys.includes("documents")) store.documents = await getDocuments();
+  if (keys.includes("activity")) store.activity = await getActivity();
+  if (keys.includes("hiddenJobs")) store.hidden = await getHiddenJobs();
+  const view = (location.hash.slice(1) || "home").split("/")[0];
+  renderNav(VIEWS[view] ? view : "home");
+  document.dispatchEvent(new CustomEvent("oa:store", { detail: keys }));
+  // Views that mirror background state re-render themselves when it changes elsewhere.
+  if ((keys.includes("queue") && view === "autopilot") || (keys.includes("tracker") && view === "tracker")) {
+    if (!document.activeElement || document.activeElement === document.body) route();
+  }
+});
+
+window.addEventListener("hashchange", route);
+loadAll().then(route);
+
+export { send };

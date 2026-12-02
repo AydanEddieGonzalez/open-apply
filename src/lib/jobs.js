@@ -1,0 +1,314 @@
+// Job listings without a server:
+//  1. Community job lists (public JSON on GitHub, updated daily).
+//  2. Companies the user follows, read from the public Greenhouse / Lever / Ashby job-board APIs.
+// Job descriptions are fetched on demand from the ATS's public JSON endpoints.
+// Nothing about the user is sent anywhere; these are plain GET requests for public postings.
+
+import { jobKey } from "./storage.js";
+
+const DAY = 86400 * 1000;
+const CACHE_TTL = 6 * 3600 * 1000;
+const MAX_AGE_DAYS = 120;
+
+export const JOB_TYPES = ["Internship", "New grad", "Full-time"];
+export const CATEGORIES = ["Software", "AI/ML/Data", "Hardware", "Product", "Quant", "Other"];
+
+// ---------- Normalizing ----------
+
+function normCategory(c, title = "") {
+  const s = `${c || ""} ${title}`.toLowerCase();
+  if (/quant|trad(er|ing)/.test(s)) return "Quant";
+  if (/\bai\b|ml|machine learning|data|analytics|scien/.test(s)) return "AI/ML/Data";
+  if (/hardware|electrical|embedded|fpga|asic|silicon|mechanical|firmware/.test(s)) return "Hardware";
+  if (/product/.test(s)) return "Product";
+  if (/software|engineer|developer|swe|frontend|backend|full.?stack|infra|platform/.test(s)) return "Software";
+  return "Other";
+}
+
+export function typeFromTitle(title = "") {
+  if (/\bintern(ship)?\b|\bco-?op\b/i.test(title)) return "Internship";
+  if (/new grad|graduate|university|entry|junior|early career|associate/i.test(title)) return "New grad";
+  return "Full-time";
+}
+
+// One row from a community listings.json file.
+export function fromCommunity(x, type) {
+  return {
+    id: "c:" + x.id,
+    url: x.url,
+    title: x.title || "",
+    company: x.company_name || "",
+    locations: x.locations || [],
+    posted: (x.date_posted || x.date_updated || 0) * 1000,
+    type,
+    category: normCategory(x.category, x.title),
+    sponsorship: x.sponsorship && x.sponsorship !== "Other" ? x.sponsorship : "",
+    degrees: x.degrees || [],
+    terms: (x.terms || []).filter((t) => t && t !== "N/A"),
+    source: "list",
+  };
+}
+
+export function fromGreenhouse(j, board, companyName) {
+  return {
+    id: `gh:${board}:${j.id}`,
+    url: j.absolute_url,
+    title: j.title || "",
+    company: companyName || j.company_name || board,
+    locations: j.location?.name ? j.location.name.split(/;\s*|\s+or\s+/) : [],
+    posted: Date.parse(j.first_published || j.updated_at) || 0,
+    type: typeFromTitle(j.title),
+    category: normCategory("", j.title),
+    source: "followed",
+    ats: { kind: "greenhouse", board, id: String(j.id) },
+  };
+}
+
+export function fromLever(j, site, companyName) {
+  return {
+    id: `lv:${site}:${j.id}`,
+    url: j.hostedUrl,
+    title: j.text || "",
+    company: companyName || site,
+    locations: j.categories?.allLocations || (j.categories?.location ? [j.categories.location] : []),
+    posted: j.createdAt || 0,
+    type: /intern/i.test(j.categories?.commitment || "") ? "Internship" : typeFromTitle(j.text),
+    category: normCategory(j.categories?.team, j.text),
+    remote: j.workplaceType === "remote",
+    source: "followed",
+    ats: { kind: "lever", board: site, id: j.id },
+  };
+}
+
+export function fromAshby(j, org, companyName) {
+  return {
+    id: `ab:${org}:${j.id}`,
+    url: j.jobUrl,
+    title: j.title || "",
+    company: companyName || org,
+    locations: [j.location, ...(j.secondaryLocations || []).map((l) => l.location)].filter(Boolean),
+    posted: Date.parse(j.publishedAt) || 0,
+    type: /intern/i.test(j.employmentType || "") ? "Internship" : typeFromTitle(j.title),
+    category: normCategory(j.department, j.title),
+    remote: !!j.isRemote,
+    salary: j.compensation?.compensationTierSummary || "",
+    source: "followed",
+    ats: { kind: "ashby", board: org, id: j.id },
+  };
+}
+
+// Work out which public API (if any) can give us a posting's description.
+export function atsFromUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const parts = u.pathname.split("/").filter(Boolean);
+  if (/(^|\.)greenhouse\.io$/.test(u.host)) {
+    const i = parts.indexOf("jobs");
+    if (i > 0 && parts[i + 1]) return { kind: "greenhouse", board: parts[i - 1], id: parts[i + 1] };
+    if (u.searchParams.get("for") && u.searchParams.get("token")) {
+      return { kind: "greenhouse", board: u.searchParams.get("for"), id: u.searchParams.get("token") };
+    }
+    if (parts[0] && !parts[1]) return { kind: "greenhouse", board: parts[0] };
+    return null;
+  }
+  if (u.host === "jobs.lever.co" && parts[0]) return { kind: "lever", board: parts[0], id: parts[1] };
+  if (u.host === "jobs.ashbyhq.com" && parts[0]) return { kind: "ashby", board: parts[0], id: parts[1] };
+  if (/\.myworkdayjobs\.com$/.test(u.host)) {
+    // https://{tenant}.wd5.myworkdayjobs.com/{locale?}/{site}/job/{...}
+    const j = parts.indexOf("job");
+    if (j < 1) return null;
+    return { kind: "workday", host: u.host, tenant: u.host.split(".")[0], site: parts[j - 1], path: parts.slice(j + 1).join("/") };
+  }
+  if (/\.myworkdaysite\.com$/.test(u.host)) {
+    // https://wd3.myworkdaysite.com/{locale?}/recruiting/{tenant}/{site}/job/{...}
+    const r = parts.indexOf("recruiting");
+    const j = parts.indexOf("job");
+    if (r < 0 || j < r + 3) return null;
+    return { kind: "workday", host: u.host, tenant: parts[r + 1], site: parts[r + 2], path: parts.slice(j + 1).join("/") };
+  }
+  return null;
+}
+
+// A followed company from a careers link like https://jobs.ashbyhq.com/ramp.
+export function companyFromLink(link) {
+  const ats = atsFromUrl(/^https?:/.test(link) ? link : "https://" + link);
+  if (!ats || !["greenhouse", "lever", "ashby"].includes(ats.kind) || !ats.board) return null;
+  return { kind: ats.kind, board: ats.board, name: ats.board.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) };
+}
+
+export function decodeEntities(s) {
+  return String(s || "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+// ---------- Fetching ----------
+
+async function getJSON(url, opts = {}) {
+  const res = await fetch(url, { cache: "no-cache", ...opts });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+  return res.json();
+}
+
+async function fetchFeed(feed) {
+  const rows = await getJSON(feed.url);
+  const cutoff = Date.now() - MAX_AGE_DAYS * DAY;
+  return rows
+    .filter((x) => x.active && x.is_visible !== false && (x.date_posted || 0) * 1000 > cutoff)
+    .map((x) => fromCommunity(x, feed.type));
+}
+
+export async function fetchCompanyJobs(c) {
+  if (c.kind === "greenhouse") {
+    const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(c.board)}/jobs`);
+    return (d.jobs || []).map((j) => fromGreenhouse(j, c.board, c.name));
+  }
+  if (c.kind === "lever") {
+    const d = await getJSON(`https://api.lever.co/v0/postings/${encodeURIComponent(c.board)}?mode=json`);
+    return (d || []).map((j) => fromLever(j, c.board, c.name));
+  }
+  if (c.kind === "ashby") {
+    const d = await getJSON(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(c.board)}?includeCompensation=true`);
+    return (d.jobs || []).filter((j) => j.isListed !== false).map((j) => fromAshby(j, c.board, c.name));
+  }
+  return [];
+}
+
+// Loads every source, dedupes by job key, newest first, and caches the result.
+// Returns { jobs, fetchedAt, errors }.
+export async function loadJobs({ settings, profile, force = false }) {
+  const { jobsCache } = await chrome.storage.local.get("jobsCache");
+  const companies = profile.preferences?.companies || [];
+  const feeds = (settings.jobFeeds || []).filter((f) => f.enabled !== false);
+  const sig = JSON.stringify([feeds.map((f) => f.url), companies.map((c) => c.kind + c.board)]);
+  if (!force && jobsCache && jobsCache.sig === sig && Date.now() - jobsCache.fetchedAt < CACHE_TTL) return jobsCache;
+
+  const errors = [];
+  const results = await Promise.all([
+    ...feeds.map((f) => fetchFeed(f).catch((e) => (errors.push(`${f.name}: ${e.message}`), []))),
+    ...companies.map((c) => fetchCompanyJobs(c).catch((e) => (errors.push(`${c.name}: ${e.message}`), []))),
+  ]);
+  const seen = new Set();
+  const jobs = [];
+  for (const j of results.flat()) {
+    if (!j.url || !j.title) continue;
+    const k = jobKey(j.url);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    jobs.push(j);
+  }
+  jobs.sort((a, b) => b.posted - a.posted);
+  // Offline or rate-limited: keep showing the last good list.
+  if (!jobs.length && jobsCache?.jobs?.length) return { ...jobsCache, errors };
+  const cache = { jobs, fetchedAt: Date.now(), sig, errors };
+  await chrome.storage.local.set({ jobsCache: cache });
+  return cache;
+}
+
+const detailCache = new Map();
+
+// { html, salary?, locations? } or null when the posting isn't on a supported ATS.
+export async function fetchJobDetails(job) {
+  if (detailCache.has(job.id)) return detailCache.get(job.id);
+  const ats = job.ats?.id ? job.ats : atsFromUrl(job.url);
+  let out = null;
+  if (ats?.kind === "greenhouse" && ats.id) {
+    const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${ats.board}/jobs/${ats.id}?pay_transparency=true`);
+    const pay = d.pay_input_ranges?.[0];
+    out = {
+      html: decodeEntities(d.content),
+      salary: pay ? `${money(pay.min_cents / 100, pay.currency_type)} - ${money(pay.max_cents / 100, pay.currency_type)}` : "",
+    };
+  } else if (ats?.kind === "lever" && ats.id) {
+    const d = await getJSON(`https://api.lever.co/v0/postings/${ats.board}/${ats.id}`);
+    const lists = (d.lists || []).map((l) => `<h3>${l.text}</h3><ul>${l.content}</ul>`).join("");
+    const r = d.salaryRange;
+    out = {
+      html: (d.description || "") + lists + (d.additional || ""),
+      salary: r ? `${money(r.min, r.currency)} - ${money(r.max, r.currency)}${r.interval ? " " + r.interval.replace("per-", "/ ") : ""}` : "",
+    };
+  } else if (ats?.kind === "ashby" && ats.id) {
+    const d = await getJSON(`https://api.ashbyhq.com/posting-api/job-board/${ats.board}?includeCompensation=true`);
+    const j = (d.jobs || []).find((x) => x.id === ats.id);
+    if (j) out = { html: j.descriptionHtml || "", salary: j.compensation?.compensationTierSummary || "" };
+  } else if (ats?.kind === "workday") {
+    const d = await getJSON(`https://${ats.host}/wday/cxs/${ats.tenant}/${ats.site}/job/${ats.path}`, { headers: { accept: "application/json" } });
+    const i = d.jobPostingInfo || {};
+    out = { html: i.jobDescription || "", timeType: i.timeType || "" };
+  }
+  detailCache.set(job.id, out);
+  return out;
+}
+
+function money(n, cur = "USD") {
+  if (n == null || isNaN(n)) return "";
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD", maximumFractionDigits: 0 }).format(n);
+  } catch {
+    return "$" + Math.round(n).toLocaleString();
+  }
+}
+
+// ---------- Matching ----------
+
+// Cheap local relevance score (0-100) from title, type, category, location, and recency.
+export function relevance(job, prefs = {}) {
+  let s = 0;
+  const title = job.title.toLowerCase();
+  const roles = (prefs.roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
+  if (roles.length) {
+    if (roles.some((r) => title.includes(r))) s += 40;
+    else if (roles.some((r) => r.split(/\s+/).filter((w) => w.length > 2).some((w) => title.includes(w)))) s += 20;
+  } else s += 15;
+  const types = prefs.jobTypes || [];
+  if (!types.length || types.includes(job.type)) s += 15;
+  const cats = prefs.categories || [];
+  if (!cats.length || cats.includes(job.category)) s += 15;
+  const locs = (prefs.locations || []).map((l) => l.toLowerCase().trim()).filter(Boolean);
+  const jobLocs = job.locations.join(" ").toLowerCase();
+  if (!locs.length) s += 10;
+  else if (locs.some((l) => jobLocs.includes(l))) s += 15;
+  if (prefs.remote && (job.remote || /remote/.test(jobLocs))) s += 5;
+  const ageDays = (Date.now() - job.posted) / DAY;
+  s += Math.max(0, 15 - ageDays / 2);
+  return Math.round(Math.min(100, s));
+}
+
+// Hard filters for the Matches feed: respects job type / category preferences.
+export function matchesPrefs(job, prefs = {}) {
+  if (prefs.jobTypes?.length && !prefs.jobTypes.includes(job.type)) return false;
+  if (prefs.categories?.length && !prefs.categories.includes(job.category)) return false;
+  return true;
+}
+
+// Experience level label for "Requirements at a glance".
+export function experienceLevel(job) {
+  if (job.type === "Internship") return "Internship";
+  if (job.type === "New grad") return "New grad / Entry level";
+  if (/\b(senior|sr\.?|staff|principal|lead)\b/i.test(job.title)) return "Senior";
+  if (/\b(junior|jr\.?|entry)\b/i.test(job.title)) return "Entry level";
+  return "Mid level";
+}
+
+export function degreesFromText(text) {
+  const out = [];
+  if (/bachelor|\bb\.?s\.?\b|\bb\.?a\.?\b|undergraduate/i.test(text)) out.push("Bachelor's");
+  if (/master|\bm\.?s\.?\b(?! office)|\bmba\b/i.test(text)) out.push("Master's");
+  if (/\bph\.?d\b|doctor(ate|al)/i.test(text)) out.push("PhD");
+  return out;
+}
+
+export function sponsorshipFromText(text) {
+  if (/(will not|won't|cannot|unable to|not able to|do(es)? not)\s+(offer\s+|provide\s+)?sponsor/i.test(text)) return "Does not offer sponsorship";
+  if (/u\.?s\.? citizen(ship)? (is )?required|must be a u\.?s\.? citizen/i.test(text)) return "U.S. citizenship required";
+  if (/(will|can) sponsor|sponsorship (is )?available|offers? (visa )?sponsorship/i.test(text)) return "Offers sponsorship";
+  return "";
+}

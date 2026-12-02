@@ -1,0 +1,263 @@
+// Small DOM helpers shared by every view. No framework.
+
+export function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  let value;
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style" && typeof v === "object") for (const [sk, sv] of Object.entries(v)) el.style.setProperty(sk.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()), sv);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === "html") el.innerHTML = v; // only ever used with our own icon strings
+    else if (k === "value") value = v; // set after children so <select> options exist
+    else if (k in el && typeof v !== "string") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  append(el, children);
+  if (value !== undefined) el.value = value;
+  return el;
+}
+
+function append(el, children) {
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+}
+
+export const $ = (sel, root = document) => root.querySelector(sel);
+
+export const send = (type, payload = {}) =>
+  chrome.runtime.sendMessage({ type, ...payload }).then((res) => {
+    if (!res?.ok) throw new Error(res?.error || "Unknown error");
+    return res.data;
+  });
+
+// ---------- Icons (24px stroke icons, drawn for this app) ----------
+const P = {
+  home: '<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>',
+  matches: '<rect x="7" y="3" width="12" height="15" rx="2"/><path d="M5 7v12a2 2 0 0 0 2 2h9"/>',
+  jobs: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+  autopilot: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2"/><path d="M12 14v6.5M10 11.5 4 10M14 11.5l6-1.5"/>',
+  tracker: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
+  documents: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  flame: '<path d="M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.4 2.4-5.4 3.6-7.8.6 1.6 1.5 2.6 2.6 3.1C12 7 13 4.6 14.6 3c.4 3.4 3.9 5.6 3.9 11.2 0 3.9-2.6 6.8-6.5 6.8Z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+  left: '<path d="m15 6-6 6 6 6"/>',
+  right: '<path d="m9 6 6 6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
+  pin: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/>',
+  building: '<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M10 21v-4h4v4"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.8 2.8L16.2 9.5"/>',
+  bookmark: '<path d="M7 3.5h10v17l-5-3.8-5 3.8z"/>',
+  more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+  kebab: '<circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  pencil: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/>',
+  trash: '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/>',
+  star: '<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+  briefcase: '<rect x="3.5" y="7" width="17" height="12.5" rx="2"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3.5 12.5h17"/>',
+  chart: '<path d="M5 20V12M10 20V6M15 20v-9M20 20V9"/>',
+  user: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20.5c1.2-3.6 4-5.3 7.5-5.3s6.3 1.7 7.5 5.3"/>',
+  sparkle: '<path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8L4.5 10.8 10.2 9z"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  dollar: '<path d="M12 3v18M16.5 7.5c-.6-1.5-2.3-2.5-4.5-2.5-2.6 0-4.3 1.3-4.3 3.2 0 4.4 9 2.5 9 7 0 2-1.9 3.4-4.7 3.4-2.4 0-4.2-1.1-4.8-2.9"/>',
+  shield: '<path d="M12 3.5 5 6v5.5c0 4.4 3 8 7 9.5 4-1.5 7-5.1 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5"/>',
+  logo: "",
+};
+
+export function icon(name, cls = "") {
+  return h("span", { class: "ic " + cls, "aria-hidden": "true", html: `<svg viewBox="0 0 24 24">${P[name] || ""}</svg>` });
+}
+
+export function logoMark(cls = "") {
+  return h("span", { class: "logo-mark " + cls, "aria-hidden": "true" });
+}
+
+// Company "logo": initials on a color picked from the name, so it's stable per company.
+const LOGO_COLORS = ["#2f6f5e", "#3b5f9e", "#8a4f9e", "#a4543c", "#2f7d8c", "#7a6a2d", "#5a5f6e", "#9a3f62", "#4f7a34", "#3d4e8a"];
+export function companyLogo(name, size = "") {
+  const n = (name || "?").trim();
+  let hash = 0;
+  for (const c of n) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  const words = n.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w));
+  const initials = (words.length > 1 ? words[0][0] + words[1][0] : n.slice(0, 2)).toUpperCase();
+  return h("div", { class: "co-logo " + size, style: { background: LOGO_COLORS[hash % LOGO_COLORS.length] }, "aria-hidden": "true" }, initials);
+}
+
+export function initials(profile) {
+  return ((profile.firstName || "")[0] || "") + ((profile.lastName || "")[0] || "") || "?";
+}
+
+// ---------- Formatting ----------
+export function timeAgo(t) {
+  if (!t) return "";
+  const s = (Date.now() - t) / 1000;
+  if (s < 3600) return "just now";
+  if (s < 86400) return `${Math.floor(s / 3600)} hour${s < 7200 ? "" : "s"} ago`;
+  const d = Math.floor(s / 86400);
+  if (d < 30) return `${d} day${d === 1 ? "" : "s"} ago`;
+  const m = Math.floor(d / 30);
+  return `${m} month${m === 1 ? "" : "s"} ago`;
+}
+
+export const fmtDate = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+
+export function locationLabel(locs = []) {
+  if (!locs.length) return "";
+  if (locs.length === 1) return locs[0];
+  return `${locs.length} locations`;
+}
+
+export function base64ToBlobUrl(base64, type = "application/pdf") {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type }));
+}
+
+export async function fileToBase64(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+export function downloadBase64(base64, name, type = "application/pdf") {
+  const a = h("a", { href: base64ToBlobUrl(base64, type), download: name });
+  a.click();
+}
+
+// ---------- Feedback ----------
+let toastTimer;
+export function toast(text, kind = "", ms) {
+  let el = document.getElementById("toast");
+  if (!el) {
+    el = h("div", { id: "toast", role: "status" });
+    document.body.append(el);
+  }
+  el.textContent = text;
+  el.className = "show " + kind;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.className = ""), ms || (kind === "err" ? 6000 : 2800));
+}
+
+export async function busy(btn, label, fn) {
+  const old = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = label;
+  try {
+    return await fn();
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = old;
+  }
+}
+
+// Popover menu anchored to a button. items: [{ label, onClick, danger }]
+export function menu(anchor, items) {
+  document.querySelector(".menu")?.remove();
+  const m = h(
+    "div",
+    { class: "menu", role: "menu" },
+    items.map((it) =>
+      h("button", { role: "menuitem", class: it.danger ? "danger" : "", onclick: () => (m.remove(), it.onClick()) }, it.label)
+    )
+  );
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.top = `${r.bottom + window.scrollY + 6}px`;
+  m.style.left = `${Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8)) + window.scrollX}px`;
+  m.querySelector("button")?.focus();
+  const close = (e) => {
+    if (!m.contains(e.target) && e.target !== anchor) {
+      m.remove();
+      document.removeEventListener("mousedown", close);
+    }
+  };
+  setTimeout(() => document.addEventListener("mousedown", close));
+  m.addEventListener("keydown", (e) => e.key === "Escape" && (m.remove(), anchor.focus()));
+}
+
+// Modal dialog. Returns the <dialog>; body is any node. actions: [{label, primary, onClick -> false to keep open}]
+export function modal(title, body, actions = []) {
+  const d = h(
+    "dialog",
+    { class: "modal" },
+    h("div", { class: "modal-head" }, h("h2", {}, title), h("button", { class: "icon-btn", "aria-label": "Close", onclick: () => d.close() }, icon("x"))),
+    h("div", { class: "modal-body" }, body),
+    actions.length &&
+      h(
+        "div",
+        { class: "modal-actions" },
+        actions.map((a) =>
+          h("button", {
+            class: "btn " + (a.primary ? "primary" : ""),
+            onclick: async () => {
+              if ((await a.onClick?.()) !== false) d.close();
+            },
+          }, a.label)
+        )
+      )
+  );
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+
+// Labeled input helper for forms.
+export function field(label, input, cls = "") {
+  return h("label", { class: "field " + cls }, h("span", {}, label), input);
+}
+
+export function toggleSwitch(checked, onChange, labelText) {
+  const input = h("input", { type: "checkbox", checked, onchange: (e) => onChange(e.target.checked) });
+  return h("label", { class: "switch" }, input, h("span", { class: "sw", "aria-hidden": "true" }), labelText ? h("span", { class: "sr" }, labelText) : null);
+}
+
+// Chips editor for string lists (skills, roles, locations).
+export function chipsInput(values, onChange, placeholder = "Type and press Enter") {
+  const list = [...values];
+  const wrap = h("div", { class: "chips-input" });
+  const input = h("input", { placeholder });
+  const render = () => {
+    wrap.replaceChildren(
+      ...list.map((v, i) =>
+        h("span", { class: "chip" }, v, h("button", { "aria-label": `Remove ${v}`, onclick: () => (list.splice(i, 1), onChange(list), render()) }, icon("x")))
+      ),
+      input
+    );
+  };
+  input.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === ",") && input.value.trim()) {
+      e.preventDefault();
+      for (const v of input.value.split(",").map((s) => s.trim()).filter(Boolean)) if (!list.includes(v)) list.push(v);
+      input.value = "";
+      onChange(list);
+      render();
+      input.focus();
+    } else if (e.key === "Backspace" && !input.value && list.length) {
+      list.pop();
+      onChange(list);
+      render();
+      input.focus();
+    }
+  });
+  input.addEventListener("blur", () => {
+    if (input.value.trim()) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+  });
+  render();
+  return wrap;
+}

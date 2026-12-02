@@ -1,0 +1,147 @@
+// Run with: node --test tests/
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+globalThis.chrome = { storage: { local: { get: async () => ({}), set: async () => {} } } };
+const { computeStreak, dayStr } = await import("../src/lib/storage.js");
+const { extractSkills, keywordMatch } = await import("../src/lib/keywords.js");
+const { profileToResumeText, syncDerived, mergeParsedResume } = await import("../src/lib/resume.js");
+const { parseResume } = await import("../src/lib/pdf.js");
+const jobs = await import("../src/lib/jobs.js");
+
+test("extractSkills finds tools with word boundaries and skips false positives", () => {
+  const s = extractSkills("Experience with Python, PyTorch, SQL and C++. Comfortable with R or MATLAB. Go to market with Java.");
+  for (const k of ["Python", "PyTorch", "SQL", "C++", "R", "MATLAB", "Java"]) assert.ok(s.includes(k), k);
+  assert.ok(!s.includes("Go"), "'Go to market' is not Golang");
+  assert.ok(!s.includes("JavaScript"));
+  assert.ok(!extractSkills("R&D team").includes("R"));
+});
+
+test("keywordMatch counts what the resume already has", () => {
+  const profile = { resumeText: "Built models in Python and PyTorch", skills: [{ label: "Tools", items: ["Docker"] }] };
+  const m = keywordMatch("We use Python, PyTorch, SQL, and Docker.", profile);
+  assert.equal(m.total, 4);
+  assert.equal(m.found, 3);
+  assert.deepEqual(m.skills.filter((s) => !s.have).map((s) => s.name), ["SQL"]);
+});
+
+const PROFILE = {
+  firstName: "Aydan", lastName: "Gonzalez", email: "a@b.co", phone: "555", city: "Berkeley", state: "CA",
+  linkedin: "https://www.linkedin.com/in/aydan/",
+  education: [{ school: "UC Berkeley", degree: "Bachelor of Arts", major: "Data Science", start: "Aug 2026", end: "May 2030", gpa: "3.9", bullets: [] }],
+  experience: [
+    { title: "ML Intern", company: "IPick.AI", start: "Sep 2026", end: "Present", bullets: ["Built a tool", "Shipped it"] },
+    { title: "Tutor", company: "School", start: "2025", end: "2026", bullets: [] },
+  ],
+  projects: [{ name: "Ranker", tech: "PyTorch", bullets: ["Trained a model"] }],
+  skills: [{ label: "Languages", items: ["Python", "Java"] }],
+  other: [{ heading: "Awards", items: ["Dean's list"] }],
+};
+
+test("profileToResumeText produces the format the PDF writer reads", () => {
+  const text = profileToResumeText(PROFILE);
+  const blocks = parseResume(text);
+  assert.equal(blocks[0].text, "Aydan Gonzalez");
+  assert.match(blocks[1].text, /linkedin\.com\/in\/aydan/);
+  assert.deepEqual(blocks.filter((b) => b.type === "section").map((b) => b.text), ["Education", "Experience", "Projects", "Skills", "Awards"]);
+  assert.ok(text.includes("### Bachelor of Arts in Data Science | UC Berkeley | Aug 2026 - May 2030"));
+  assert.ok(text.includes("### ML Intern | IPick.AI | Sep 2026 - Present"));
+  assert.ok(text.includes("Languages: Python, Java"));
+});
+
+test("syncDerived fills flat autofill fields from sections", () => {
+  const p = syncDerived(PROFILE);
+  assert.equal(p.school, "UC Berkeley");
+  assert.equal(p.gradYear, "2030");
+  assert.equal(p.gradMonth, "May");
+  assert.equal(p.currentCompany, "IPick.AI");
+  assert.equal(p.currentTitle, "ML Intern");
+  assert.ok(p.resumeText.startsWith("Aydan Gonzalez"));
+});
+
+test("mergeParsedResume keeps existing contact info and replaces sections", () => {
+  const p = mergeParsedResume({ firstName: "Ay", email: "" }, { firstName: "Aydan", email: "x@y.z", experience: [{ title: "T", company: "C", bullets: ["b", " "] }], skills: ["Python"] });
+  assert.equal(p.firstName, "Ay");
+  assert.equal(p.email, "x@y.z");
+  assert.deepEqual(p.experience[0].bullets, ["b"]);
+  assert.deepEqual(p.skills, [{ label: "", items: ["Python"] }]);
+  assert.deepEqual(p.education, []);
+});
+
+test("atsFromUrl recognizes the public job board APIs", () => {
+  assert.deepEqual(jobs.atsFromUrl("https://job-boards.greenhouse.io/anthropic/jobs/5183051008?gh_src=x"), { kind: "greenhouse", board: "anthropic", id: "5183051008" });
+  assert.deepEqual(jobs.atsFromUrl("https://boards.greenhouse.io/embed/job_app?for=acme&token=12"), { kind: "greenhouse", board: "acme", id: "12" });
+  assert.deepEqual(jobs.atsFromUrl("https://jobs.lever.co/palantir/6ed7"), { kind: "lever", board: "palantir", id: "6ed7" });
+  assert.deepEqual(jobs.atsFromUrl("https://jobs.ashbyhq.com/ramp/3441"), { kind: "ashby", board: "ramp", id: "3441" });
+  assert.deepEqual(jobs.atsFromUrl("https://cbrands.wd5.myworkdayjobs.com/en-US/CBI_External_Careers/job/Rochester-New-York/Intern_R-41818"), {
+    kind: "workday", host: "cbrands.wd5.myworkdayjobs.com", tenant: "cbrands", site: "CBI_External_Careers", path: "Rochester-New-York/Intern_R-41818",
+  });
+  assert.equal(jobs.atsFromUrl("https://wd3.myworkdaysite.com/en-US/recruiting/acme/Careers/job/NYC/X_1").tenant, "acme");
+  assert.equal(jobs.atsFromUrl("https://example.com/jobs/1"), null);
+});
+
+test("companyFromLink accepts careers links and bare hosts", () => {
+  assert.deepEqual(jobs.companyFromLink("https://boards.greenhouse.io/stripe"), { kind: "greenhouse", board: "stripe", name: "Stripe" });
+  assert.deepEqual(jobs.companyFromLink("jobs.ashbyhq.com/open-ai"), { kind: "ashby", board: "open-ai", name: "Open Ai" });
+  assert.equal(jobs.companyFromLink("https://cbrands.wd5.myworkdayjobs.com/x/job/y"), null);
+});
+
+test("community rows normalize and categorize", () => {
+  const j = jobs.fromCommunity({ id: "1", company_name: "Acme", title: "Quant Trading Intern", url: "https://x.y/1", locations: ["NYC"], date_posted: 100, category: "Quant", sponsorship: "Other", terms: ["N/A", "Summer 2027"] }, "Internship");
+  assert.equal(j.id, "c:1");
+  assert.equal(j.posted, 100000);
+  assert.equal(j.category, "Quant");
+  assert.equal(j.sponsorship, "");
+  assert.deepEqual(j.terms, ["Summer 2027"]);
+  assert.equal(jobs.typeFromTitle("Software Engineer, New Grad"), "New grad");
+  assert.equal(jobs.typeFromTitle("Co-op Engineer"), "Internship");
+});
+
+test("relevance prefers matching roles, types, and locations", () => {
+  const now = Date.now();
+  const base = { locations: ["San Francisco, CA"], posted: now, type: "Internship", category: "AI/ML/Data" };
+  const prefs = { roles: ["Machine Learning"], jobTypes: ["Internship"], locations: ["San Francisco"] };
+  const a = jobs.relevance({ ...base, title: "Machine Learning Intern" }, prefs);
+  const b = jobs.relevance({ ...base, title: "Marketing Intern" }, prefs);
+  const c = jobs.relevance({ ...base, title: "Machine Learning Intern", locations: ["Austin, TX"] }, prefs);
+  assert.ok(a > b && a > c, `${a} ${b} ${c}`);
+  assert.ok(!jobs.matchesPrefs({ ...base, type: "Full-time" }, prefs));
+});
+
+test("posting text helpers", () => {
+  assert.equal(jobs.decodeEntities("&lt;p&gt;A &amp;amp; B&lt;/p&gt;"), "<p>A &amp; B</p>");
+  assert.equal(jobs.sponsorshipFromText("We are unable to sponsor visas."), "Does not offer sponsorship");
+  assert.deepEqual(jobs.degreesFromText("Pursuing a Bachelor's or Master's degree"), ["Bachelor's", "Master's"]);
+});
+
+test("computeStreak counts consecutive days with 5 views or an application", () => {
+  const D = 86400000;
+  const now = new Date(2026, 11, 10, 12).getTime();
+  const five = ["a", "b", "c", "d", "e"];
+  const activity = { [dayStr(now - D)]: five, [dayStr(now - 2 * D)]: five, [dayStr(now - 4 * D)]: five };
+  assert.deepEqual(computeStreak(activity, [], now), { streak: 2, todayDone: false, todayViews: 0 });
+  assert.equal(computeStreak({ ...activity, [dayStr(now)]: ["x"] }, [now - 3 * D], now).streak, 4);
+  assert.equal(computeStreak({ [dayStr(now)]: five }, [], now).streak, 1);
+  assert.equal(computeStreak({}, [], now).streak, 0);
+});
+
+test("section values: dates, current roles, and degree names", async () => {
+  globalThis.window = globalThis;
+  globalThis.OA = {};
+  await import("../src/content/sections.js");
+  assert.deepEqual(OA.parseResumeDate("Sep 2026"), { month: 9, year: "2026" });
+  assert.deepEqual(OA.parseResumeDate("09/2026"), { month: 9, year: "2026" });
+  assert.deepEqual(OA.parseResumeDate("Expected May 2030"), { month: 5, year: "2030" });
+  assert.deepEqual(OA.parseResumeDate("Present"), { present: true });
+  assert.deepEqual(OA.parseResumeDate("2024"), { year: "2024" });
+  const exp = OA.entryValues("experience", { title: "ML Intern", company: "IPick.AI", start: "Sep 2026", end: "Present", bullets: ["Built it"] });
+  assert.equal(exp.startMonth, "September");
+  assert.equal(exp.startMonthNum, "09");
+  assert.equal(exp.current, true);
+  assert.equal(exp.endYear, "");
+  assert.equal(exp.description, "• Built it");
+  const edu = OA.entryValues("education", { school: "UC Berkeley", degree: "Bachelor of Arts", end: "May 2030" });
+  assert.equal(edu.degree[0], "Bachelor of Arts");
+  assert.ok(edu.degree.includes("Bachelor's Degree"));
+  assert.equal(edu.endYear, "2030");
+});

@@ -1,0 +1,366 @@
+// Full job view shared by Matches and Jobs (same layout as a posting page):
+// header + chips, About the Job (Summary / Full posting), and a sidebar with
+// Requirements at a Glance, Skills, Improve Your Resume, and AI tools.
+
+import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64 } from "../ui.js";
+import { store } from "../app.js";
+import { jobKey, setHiddenJobs } from "../../lib/storage.js";
+import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText } from "../../lib/jobs.js";
+import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
+
+const entryFor = (url) => store.tracker.find((a) => jobKey(a.url) === jobKey(url));
+
+// ---------- HTML cleanup ----------
+const ALLOWED = new Set(["P", "UL", "OL", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "STRONG", "B", "EM", "I", "BR", "A", "SPAN", "DIV", "U"]);
+
+// Third-party HTML: rebuild it with an allowlist of tags and only http(s) links.
+function sanitize(html) {
+  const src = new DOMParser().parseFromString(html || "", "text/html").body;
+  const walk = (node, out) => {
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) out.append(c.textContent);
+      else if (c.nodeType === 1) {
+        if (!ALLOWED.has(c.tagName)) {
+          if (!["SCRIPT", "STYLE", "IFRAME", "OBJECT", "SVG", "IMG", "FORM"].includes(c.tagName)) walk(c, out);
+          continue;
+        }
+        const tag = /^H[1-2]$/.test(c.tagName) ? "h3" : /^H[3-6]$/.test(c.tagName) ? "h4" : c.tagName.toLowerCase();
+        const el = document.createElement(tag);
+        if (tag === "a") {
+          const href = c.getAttribute("href") || "";
+          if (/^https?:/i.test(href)) Object.assign(el, { href, target: "_blank", rel: "noopener noreferrer" });
+        }
+        walk(c, el);
+        out.append(el);
+      }
+    }
+  };
+  const root = document.createElement("div");
+  walk(src, root);
+  return root;
+}
+
+const HEAD_RE = /requirement|qualification|what you('|’)ll need|you have|about you|who you are|looking for|skills|responsibilit|what you('|’)ll do|you will|the role|day to day|nice to have|preferred|bonus|pay|compensation|salary|benefit/i;
+const ORDER = [/requirement|qualification|need|you have|about you|who you are|looking for|skills/i, /responsibilit|you('|’)ll do|you will|the role|day to day/i, /nice|preferred|bonus/i, /pay|compensation|salary|benefit/i];
+
+// Plain text with line breaks between blocks, so "PyTorch</li><li>Familiarity" doesn't merge into one word.
+function textOf(root) {
+  const c = root.cloneNode(true);
+  c.querySelectorAll("p, li, h3, h4, div, br, ul, ol").forEach((el) => el.append("\n"));
+  return c.textContent.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// Pull the bullet lists under recognizable headings, requirements first.
+function summarize(root) {
+  const sections = [];
+  let heading = "";
+  const blocks = root.querySelectorAll("h3, h4, p, ul, ol, div > strong, div > b");
+  for (const el of blocks) {
+    const text = el.textContent.trim();
+    if (/^(H3|H4|STRONG|B)$/.test(el.tagName) || (el.tagName === "P" && text.length < 90 && (el.querySelector("strong, b")?.textContent.trim() === text || /:$/.test(text)))) {
+      if (text) heading = text.replace(/:$/, "");
+    } else if (el.tagName === "UL" || el.tagName === "OL") {
+      if (el.parentElement?.closest("ul, ol")) continue;
+      const items = [...el.children].map((li) => li.textContent.trim()).filter(Boolean);
+      if (items.length) sections.push({ heading, items });
+    }
+  }
+  const picked = sections.filter((s) => HEAD_RE.test(s.heading));
+  const list = (picked.length ? picked : sections).slice(0, 5);
+  const rank = (s) => {
+    const i = ORDER.findIndex((re) => re.test(s.heading));
+    return i < 0 ? ORDER.length : i;
+  };
+  return list.sort((a, b) => rank(a) - rank(b));
+}
+
+function chip(ic, text) {
+  return text ? h("span", { class: "chip-lg" }, ic && icon(ic, "sm"), text) : null;
+}
+
+// ---------- Main ----------
+export function renderJobDetail(job, { onHide } = {}) {
+  const entry = entryFor(job.url);
+  const applied = entry && ["Applied", "OA / Assessment", "Interviewing", "Offer"].includes(entry.status);
+  const saved = !!entry;
+
+  const bookmarkBtn = h("button", { class: "icon-btn lg " + (saved ? "on" : ""), title: saved ? "Saved to tracker" : "Save job", "aria-pressed": String(saved) }, icon("bookmark"));
+  bookmarkBtn.onclick = async () => {
+    const e = entryFor(job.url);
+    if (e && e.status !== "Saved") return toast(`Already in your tracker as ${e.status}.`);
+    if (e) {
+      await send("untrack", { url: job.url });
+      bookmarkBtn.classList.remove("on");
+      bookmarkBtn.setAttribute("aria-pressed", "false");
+      toast("Removed from saved jobs.");
+    } else {
+      await send("track", { app: trackPayload(job, "Saved") });
+      bookmarkBtn.classList.add("on");
+      bookmarkBtn.setAttribute("aria-pressed", "true");
+      toast("Saved to your tracker.");
+    }
+  };
+
+  const moreBtn = h("button", { class: "icon-btn lg", title: "More", "aria-label": "More actions" }, icon("more"));
+  moreBtn.onclick = () =>
+    menu(moreBtn, [
+      { label: "Add to Autopilot", onClick: () => addToAutopilot(job) },
+      { label: "Open posting", onClick: () => window.open(job.url, "_blank", "noopener") },
+      { label: "Copy link", onClick: () => navigator.clipboard.writeText(job.url).then(() => toast("Link copied.")) },
+      {
+        label: "Not interested",
+        danger: true,
+        onClick: async () => {
+          store.hidden = [...new Set([...store.hidden, job.id])];
+          await setHiddenJobs(store.hidden);
+          toast("Hidden. You won't see this job again.");
+          onHide?.();
+        },
+      },
+    ]);
+
+  const applyBtn = applied
+    ? h("button", { class: "btn applied" }, icon("check", "sm"), "Applied")
+    : h("button", { class: "btn primary lg" }, "Apply");
+  applyBtn.onclick = () => apply(job);
+
+  const metaBits = [job.category, job.posted && `Posted ${timeAgo(job.posted)}`, job.source === "followed" ? "Company you follow" : "Community list"].filter(Boolean);
+  const salaryChip = h("span", { class: "chip-slot" });
+  const chips = h("div", { class: "chips-row" },
+    chip(null, [job.type, ...(job.terms || [])].filter(Boolean).join(" · ")),
+    chip("pin", locationLabel(job.locations)),
+    salaryChip,
+    job.remote || /remote/i.test(job.locations.join(" ")) ? chip("building", "Remote") : null
+  );
+
+  const about = h("div", { class: "about-body" }, h("div", { class: "skeleton" }), h("div", { class: "skeleton short" }), h("div", { class: "skeleton" }));
+  const seg = segmented(["Summary", "Full posting"], 0, (i) => showAbout(i));
+  let summaryNode = null;
+  let fullNode = null;
+  const showAbout = (i) => {
+    const node = i === 0 ? summaryNode : fullNode;
+    if (node) about.replaceChildren(node);
+  };
+
+  const side = h("aside", { class: "job-side" }, h("div", { class: "skeleton" }), h("div", { class: "skeleton short" }));
+
+  const el = h("article", { class: "job-detail" },
+    h("div", { class: "jd-head" },
+      companyLogo(job.company, "lg"),
+      h("div", { class: "jd-co" }, h("div", { class: "jd-company" }, job.company), h("div", { class: "jd-sub" }, locationLabel(job.locations) || "Location not listed")),
+      h("div", { class: "jd-actions" }, moreBtn, bookmarkBtn, applyBtn)
+    ),
+    h("h1", { class: "jd-title" }, job.title),
+    h("div", { class: "jd-meta" }, metaBits.join(" · ")),
+    chips,
+    h("hr"),
+    h("div", { class: "jd-cols" },
+      h("div", { class: "jd-main" },
+        h("div", { class: "promo-card" },
+          h("div", { class: "promo-ic" }, icon("autopilot")),
+          h("div", {}, h("strong", {}, "Let Autopilot fill this one"), h("div", { class: "muted" }, "Queue it and OpenApply opens it, tailors your resume, and fills the form for your review.")),
+          h("button", { class: "btn", onclick: () => addToAutopilot(job) }, "Add to Autopilot")
+        ),
+        h("div", { class: "about-head" }, h("h2", {}, "About the Job"), seg),
+        about
+      ),
+      side
+    )
+  );
+
+  // Load description, then fill About and the sidebar.
+  (async () => {
+    let details = null;
+    let text = "";
+    let html = "";
+    try {
+      details = await fetchJobDetails(job);
+    } catch {}
+    if (details?.html) html = details.html;
+    else {
+      const saved = await send("getJob", { url: job.url }).catch(() => null);
+      if (saved?.description) html = saved.description.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p)}</p>`).join("");
+    }
+    if (details?.salary) salaryChip.replaceWith(chip("dollar", details.salary));
+    if (html) {
+      fullNode = sanitize(html);
+      fullNode.className = "posting";
+      text = textOf(fullNode);
+      const secs = summarize(fullNode);
+      summaryNode = secs.length
+        ? h("div", { class: "summary" }, secs.map((s) => [s.heading && h("h3", {}, s.heading), h("ul", {}, s.items.slice(0, 10).map((i) => h("li", {}, i)))]))
+        : fullNode.cloneNode(true);
+      showAbout(0);
+      // Remember the description so tailoring and autofill can use it later.
+      send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations[0] || "", description: text.slice(0, 20000) } }).catch(() => {});
+    } else {
+      about.replaceChildren(
+        h("div", { class: "empty-inline" },
+          h("p", {}, "This site doesn't share its description publicly. Open the posting to read it."),
+          h("button", { class: "btn", onclick: () => apply(job) }, "Open posting")
+        )
+      );
+      seg.hidden = true;
+    }
+    side.replaceChildren(...sidebar(job, text));
+  })();
+
+  return el;
+}
+
+function sidebar(job, text) {
+  const profile = store.profile;
+  const out = [];
+
+  // Requirements at a Glance
+  const level = experienceLevel(job);
+  const wantType = profile.preferences?.jobTypes || [];
+  const levelOk = !wantType.length || wantType.includes(job.type);
+  const degrees = job.degrees?.length ? job.degrees : degreesFromText(text);
+  const myDeg = `${profile.degree} ${(profile.education || []).map((e) => e.degree).join(" ")}`.toLowerCase();
+  const degOk = !myDeg.trim() ? null : degrees.some((d) => (d === "Bachelor's" && /bachelor|b\.?s|b\.?a/.test(myDeg)) || (d === "Master's" && /master|m\.?s/.test(myDeg)) || (d === "PhD" && /ph\.?d|doctor/.test(myDeg)));
+  const sponsor = job.sponsorship || sponsorshipFromText(text);
+  out.push(
+    h("section", { class: "side-sec" },
+      h("h2", {}, "Requirements at a Glance"),
+      glance("Experience Level", level, levelOk),
+      degrees.length ? glance("Education", degrees.join(", "), degOk) : null,
+      glance("Work Authorization", sponsor || "Not stated in the posting", sponsor && profile.needsSponsorship === "Yes" ? /offers/i.test(sponsor) : null)
+    )
+  );
+
+  if (!text) {
+    out.push(h("section", { class: "side-sec" }, h("h2", {}, "Improve Your Resume"), h("p", { class: "muted" }, "Keyword matching needs the job description. Open the posting once with the OpenApply side panel and it'll be saved here.")));
+    return out;
+  }
+
+  // Skills
+  const have = new Set([...candidateSkills(profile)].map((s) => s.toLowerCase()));
+  const km = keywordMatch(text, profile);
+  if (km.skills.length) {
+    out.push(
+      h("section", { class: "side-sec" },
+        h("h2", {}, "Skills"),
+        h("p", { class: "muted" }, "Skills from your profile are highlighted"),
+        h("div", { class: "chips-wrap" }, km.skills.map((s) => skillChip(s.name, have.has(s.name.toLowerCase()))))
+      )
+    );
+  }
+
+  // Improve Your Resume
+  const shown = [...km.skills].sort((a, b) => b.have - a.have);
+  const first = shown.slice(0, 6);
+  const tailorBox = h("div", { class: "tailor-out" });
+  const tailorBtn = h("button", { class: "btn primary block" }, "Tailor my resume");
+  tailorBtn.onclick = () =>
+    busy(tailorBtn, "Tailoring…", async () => {
+      const art = await send("tailor", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
+      showTailored(tailorBox, art, job);
+      toast("Tailored resume saved. It'll be uploaded when you autofill this job.");
+    });
+  out.push(
+    h("section", { class: "side-sec" },
+      h("h2", {}, "Improve Your Resume"),
+      km.total
+        ? h("div", { class: "chips-wrap" }, first.map((s) => skillChip(s.name, s.have)), shown.length > 6 ? h("span", { class: "chip-sk" }, `+${shown.length - 6} more`) : null)
+        : null,
+      h("div", { class: "kw-box" },
+        h("div", { class: "kw-line" },
+          icon("target", "kw-ic"),
+          km.total
+            ? h("p", {}, h("strong", {}, `${km.found} out of ${km.total}`), " keywords found on your resume", km.found < km.total ? ". Tailor it to add the ones you really have." : ". Nice match.")
+            : h("p", {}, "No common skill keywords found in this posting.")
+        ),
+        tailorBtn,
+        tailorBox
+      )
+    )
+  );
+  send("getArtifacts", { url: job.url }).then((art) => art.tailoredText && showTailored(tailorBox, art, job)).catch(() => {});
+
+  // AI tools
+  const fitBox = h("div");
+  const fitBtn = h("button", { class: "btn block" }, icon("sparkle", "sm"), "Get AI fit score");
+  fitBtn.onclick = () =>
+    busy(fitBtn, "Scoring…", async () => {
+      const m = await send("matchScore", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
+      showFit(fitBox, m);
+    });
+  const coverBtn = h("button", { class: "btn block" }, icon("documents", "sm"), "Write a cover letter");
+  coverBtn.onclick = () =>
+    busy(coverBtn, "Writing…", async () => {
+      const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
+      toast("Cover letter saved to Documents.");
+      if (art.coverLetterPdf) downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`);
+    });
+  send("getArtifacts", { url: job.url }).then((art) => art.match && showFit(fitBox, art.match)).catch(() => {});
+  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI Tools"), fitBox, h("div", { class: "stack" }, fitBtn, coverBtn)));
+  return out;
+}
+
+function glance(label, value, ok) {
+  return h("div", { class: "glance" },
+    h("div", { class: "glance-label" }, label),
+    h("div", { class: "glance-val" }, value, ok === true ? icon("checkCircle", "ok") : ok === false ? icon("x", "warn") : null)
+  );
+}
+
+function skillChip(name, have) {
+  return h("span", { class: "chip-sk " + (have ? "have" : "") }, have ? icon("checkCircle", "sm") : null, name);
+}
+
+function showTailored(box, art, job) {
+  box.replaceChildren(
+    h("div", { class: "tailored-ready" },
+      icon("checkCircle", "ok"),
+      h("span", {}, "Tailored resume ready"),
+      h("button", { class: "link", onclick: () => downloadBase64(art.tailoredPdf, `Resume_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
+    ),
+    art.tailoredNotes ? h("p", { class: "muted small pre" }, art.tailoredNotes) : null
+  );
+}
+
+function showFit(box, m) {
+  const score = Number(m.score);
+  const cls = score >= 75 ? "" : score >= 50 ? "mid" : "low";
+  const ring = h("div", { class: "ring " + cls, style: { "--p": isFinite(score) ? score : 0 } }, h("span", {}, isFinite(score) ? score : "?"));
+  box.replaceChildren(
+    h("div", { class: "fit" },
+      ring,
+      h("div", {}, h("strong", {}, { apply: "Good fit, apply", stretch: "Stretch", skip: "Probably skip" }[m.verdict] || "Fit score"), h("div", { class: "muted small" }, "AI fit score out of 100"))
+    ),
+    m.strengths?.length ? h("ul", { class: "fit-list" }, m.strengths.map((s) => h("li", {}, s))) : null,
+    m.gaps?.length ? h("ul", { class: "fit-list gaps" }, m.gaps.map((s) => h("li", {}, s))) : null
+  );
+}
+
+export function segmented(labels, active, onChange) {
+  const wrap = h("div", { class: "segmented", role: "tablist" });
+  labels.forEach((l, i) => {
+    const b = h("button", { role: "tab", class: i === active ? "on" : "", "aria-selected": String(i === active) }, l);
+    b.onclick = () => {
+      wrap.querySelectorAll("button").forEach((x, j) => (x.classList.toggle("on", j === i), x.setAttribute("aria-selected", String(j === i))));
+      onChange(i);
+    };
+    wrap.append(b);
+  });
+  return wrap;
+}
+
+export function trackPayload(job, status) {
+  return { url: job.url, title: job.title, company: job.company, location: job.locations?.[0] || "", status };
+}
+
+export async function addToAutopilot(job) {
+  await send("queueSet", { items: [{ url: job.url, title: job.title, company: job.company }] });
+  toast("Added to Autopilot.");
+}
+
+export async function apply(job) {
+  await send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations?.[0] || "" } }).catch(() => {});
+  chrome.tabs.create({ url: job.url });
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}

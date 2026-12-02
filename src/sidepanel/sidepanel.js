@@ -16,7 +16,9 @@ document.querySelectorAll("nav button").forEach((b) =>
     if (b.dataset.tab === "queue") renderQueue();
   })
 );
-$("open-settings").onclick = () => chrome.runtime.openOptionsPage();
+const openApp = (route = "home") => chrome.tabs.create({ url: chrome.runtime.getURL(`src/app/app.html#${route}`) });
+$("open-settings").onclick = () => openApp("profile/settings");
+$("open-app").onclick = () => openApp("home");
 
 function setStatus(text, kind = "") {
   $("apply-status").textContent = text;
@@ -84,7 +86,7 @@ async function checkSetup() {
   const problems = [];
   if (!settings.keys[settings.provider]) problems.push(`Add your ${settings.provider} API key`);
   if (!profile.firstName || !profile.email) problems.push("Fill in your profile");
-  if (!profile.resumeText) problems.push("Paste your master resume");
+  if (!profile.resumeText) problems.push("Upload your resume");
   const w = $("setup-warning");
   if (problems.length) {
     w.hidden = false;
@@ -95,8 +97,8 @@ async function checkSetup() {
     for (const t of problems) ul.appendChild(Object.assign(document.createElement("li"), { textContent: t }));
     const b = document.createElement("button");
     b.className = "btn small";
-    b.textContent = "Open settings";
-    b.onclick = () => chrome.runtime.openOptionsPage();
+    b.textContent = "Finish setup";
+    b.onclick = () => openApp(!settings.keys[settings.provider] ? "profile/settings" : !profile.resumeText ? "documents" : "profile");
     w.append(p, ul, b);
   } else w.hidden = true;
 }

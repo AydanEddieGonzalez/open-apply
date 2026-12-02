@@ -1,0 +1,336 @@
+// Repeatable sections (work experience, education): fill every entry from the profile.
+// Config-driven, like a fill script: each section says where it lives, how to add another
+// entry, and where each value goes. Adapters provide configs in `adapter.sections`.
+//
+// Section config:
+// {
+//   key: "experience" | "education",          profile array to read
+//   label: "Work experience",                 shown in the review banner
+//   heading: /work experience|employment/i,   finds the section by its heading when `container` misses
+//   container: "css, css",                    section root (optional)
+//   entry: "css",                             one element per entry, or:
+//   anchor: "css",                            a field that appears once per entry (e.g. the job title input);
+//                                             each entry is the largest ancestor holding just one anchor
+//   add: "css" | /button text/,               the "Add" / "Add another" button inside the section
+//   max: 8,
+//   fields: [{ value: "title", path: "css with {i}", label: /job title/i, method: "text|select|combobox|check|listbox|prompt|date" }]
+// }
+// Paths starting with "/" or "./" are XPath; everything else is CSS. "{i}" is the entry index.
+(() => {
+  if (!window.OA || OA.fillSections) return;
+
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+  // "Sep 2026" | "09/2026" | "2026" | "Present" -> { month: 9, year: "2026", present }
+  OA.parseResumeDate = (s) => {
+    s = String(s || "").trim();
+    if (!s) return {};
+    if (/present|current|now|today/i.test(s)) return { present: true };
+    let m = s.match(/^(\d{1,2})[/-](\d{4})$/);
+    if (m) return { month: +m[1], year: m[2] };
+    m = s.match(/([A-Za-z]{3,})\.?\s*,?\s*(\d{4})/);
+    if (m) {
+      const i = MONTHS.findIndex((x) => x.toLowerCase().startsWith(m[1].toLowerCase().slice(0, 3)));
+      return { month: i >= 0 ? i + 1 : undefined, year: m[2] };
+    }
+    m = s.match(/(\d{4})/);
+    return m ? { year: m[1] } : {};
+  };
+
+  const pad = (n) => (n ? String(n).padStart(2, "0") : "");
+
+  // Common degree names on ATS dropdowns, so "Bachelor of Arts" can match "Bachelor's Degree".
+  function degreeCandidates(d) {
+    const s = String(d || "");
+    const out = [s];
+    if (/bachelor|\bb\.?(a|s|sc|eng)\b/i.test(s)) out.push("Bachelor's Degree", "Bachelor's", "Bachelors", "BA", "BS");
+    else if (/master|\bm\.?(a|s|sc|eng)\b|mba/i.test(s)) out.push(/mba/i.test(s) ? "MBA" : "Master's Degree", "Master's", "Masters");
+    else if (/ph\.?d|doctor/i.test(s)) out.push("Doctor of Philosophy (Ph.D.)", "Ph.D.", "PhD", "Doctorate");
+    else if (/associate/i.test(s)) out.push("Associate's Degree", "Associate's");
+    else if (/high school|diploma|ged/i.test(s)) out.push("High School", "High School Diploma");
+    return out.filter(Boolean);
+  }
+
+  // Flatten one profile entry into the values a form asks for.
+  OA.entryValues = (key, e) => {
+    const start = OA.parseResumeDate(e.start);
+    const end = OA.parseResumeDate(e.end);
+    const base = {
+      startMonth: start.month ? MONTHS[start.month - 1] : "",
+      startMonthNum: pad(start.month),
+      startYear: start.year || "",
+      endMonth: end.month ? MONTHS[end.month - 1] : "",
+      endMonthNum: pad(end.month),
+      endYear: end.year || "",
+      startDate: start.year ? [pad(start.month), start.year].filter(Boolean).join("/") : "",
+      endDate: end.year ? [pad(end.month), end.year].filter(Boolean).join("/") : "",
+      current: !!end.present,
+    };
+    if (key === "experience") {
+      return { ...base, title: e.title, company: e.company, location: e.location, description: (e.bullets || []).map((b) => "• " + b).join("\n") };
+    }
+    return { ...base, school: e.school, degree: degreeCandidates(e.degree), major: e.major, gpa: e.gpa };
+  };
+
+  // ---------- Finding things ----------
+  function query(root, path, i) {
+    if (!path) return null;
+    const p = path.replace(/\{i\}/g, i);
+    if (p.startsWith("/") || p.startsWith("./")) {
+      const r = document.evaluate(p.startsWith("/") && root !== document ? "." + p : p, root, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
+      return r.singleNodeValue;
+    }
+    try {
+      return root.querySelector(p);
+    } catch {
+      return null;
+    }
+  }
+
+  function findContainer(cfg, root) {
+    const direct = cfg.container && query(root, cfg.container);
+    if (direct) return direct;
+    const c = findByHeading(cfg, root);
+    // The label-only fallback must land on a small section, never the whole form.
+    if (c && cfg.generic && (c.querySelectorAll("input, select, textarea").length > 14 || c.querySelector("input[type='email'], input[type='file']"))) return null;
+    return c;
+  }
+
+  function findByHeading(cfg, root) {
+    if (!cfg.heading) return null;
+    // A heading-ish element whose text names the section; the section is its nearest ancestor that also holds inputs.
+    const heads = [...root.querySelectorAll("h1, h2, h3, h4, h5, legend, [role='heading'], label, span, div")].filter((el) => {
+      const t = OA.text(el);
+      return t.length < 60 && cfg.heading.test(t) && el.children.length <= 3;
+    });
+    for (const h of heads) {
+      let node = h.parentElement;
+      for (let k = 0; k < 6 && node; k++, node = node.parentElement) {
+        if (node.querySelector("input, select, textarea, button") && !node.matches("form")) return node;
+      }
+    }
+    return null;
+  }
+
+  function addButton(cfg, container) {
+    if (typeof cfg.add === "string") {
+      const b = query(container, cfg.add);
+      if (b && OA.isVisible(b)) return b;
+    }
+    const re = cfg.add instanceof RegExp ? cfg.add : /^\+?\s*add( another| more| new)?\b/i;
+    // Last matching button wins: "Add another" usually sits after the existing entries.
+    const btns = [...container.querySelectorAll("button, a[role='button'], [role='button']")].filter((b) => OA.isVisible(b) && re.test(OA.text(b) || b.getAttribute("aria-label") || ""));
+    return btns.pop() || null;
+  }
+
+  // Entry roots, in document order.
+  function entries(cfg, container) {
+    if (cfg.generic) return [container];
+    if (cfg.entry) return [...container.querySelectorAll(cfg.entry)].filter(OA.isVisible);
+    if (!cfg.anchor) return [];
+    const anchors = [...container.querySelectorAll(cfg.anchor)].filter((el) => OA.isVisible(el) || el.type === "hidden");
+    return anchors.map((a) => {
+      let node = a;
+      while (node.parentElement && node.parentElement !== container && anchors.filter((x) => node.parentElement.contains(x)).length === 1) node = node.parentElement;
+      return node;
+    });
+  }
+
+  // ---------- Setting values ----------
+  async function apply(el, method, value) {
+    const candidates = Array.isArray(value) ? value : [value];
+    if (method === "check") {
+      const want = !!value;
+      if (el.type === "checkbox") OA.setChecked(el, want);
+      else if ((el.getAttribute("aria-checked") === "true") !== want) el.click();
+      return want;
+    }
+    for (const v of candidates) {
+      if (v == null || v === "") continue;
+      if (method === "select" || (el.tagName === "SELECT" && !method)) {
+        const opts = [...el.options];
+        const idx = OA.matchOption(opts.map((o) => o.text.trim()), v);
+        if (idx >= 0) {
+          OA.setNativeValue(el, opts[idx].value);
+          return true;
+        }
+      } else if (method === "combobox" || el.getAttribute("role") === "combobox") {
+        if (await OA.fillCombobox(el, v)) return true;
+      } else if (method === "listbox") {
+        if (await pickFromListbox(el, v)) return true;
+      } else if (method === "prompt") {
+        if (await pickFromPrompt(el, v)) return true;
+      } else if (method === "date") {
+        await typeDigits(el, String(v));
+        return true;
+      } else {
+        OA.setNativeValue(el, String(v));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Workday-style dropdown: a button that opens a role=listbox.
+  async function pickFromListbox(btn, value) {
+    btn.scrollIntoView({ block: "center" });
+    btn.click();
+    const opt = await OA.waitFor(() => {
+      const opts = [...document.querySelectorAll("[role='listbox'] [role='option']")].filter(OA.isVisible);
+      if (!opts.length) return null;
+      const idx = OA.matchOption(opts.map(OA.text), value);
+      return idx >= 0 ? opts[idx] : null;
+    }, { timeout: 2500 });
+    if (opt) {
+      opt.click();
+      await OA.sleep(250);
+      return true;
+    }
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return false;
+  }
+
+  // Workday-style search prompt: type, Enter, pick the matching result.
+  async function pickFromPrompt(input, value) {
+    input.scrollIntoView({ block: "center" });
+    OA.setNativeValue(input, String(value));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const opt = await OA.waitFor(() => {
+      const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
+      const idx = OA.matchOption(opts.map(OA.text), value);
+      return idx >= 0 ? opts[idx] : null;
+    }, { timeout: 3000 });
+    if (opt) {
+      opt.click();
+      await OA.sleep(250);
+      return true;
+    }
+    return false;
+  }
+
+  // Segmented date inputs (Workday MM / YYYY spinbuttons) react to keystrokes, not value sets.
+  async function typeDigits(el, digits) {
+    el.focus();
+    el.click();
+    for (const ch of digits) {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: ch, bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keypress", { key: ch, bubbles: true }));
+      el.dispatchEvent(new InputEvent("beforeinput", { data: ch, inputType: "insertText", bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: ch, bubbles: true }));
+    }
+    if (el.value !== digits) OA.setNativeValue(el, digits);
+    el.dispatchEvent(new Event("blur", { bubbles: true }));
+    await OA.sleep(80);
+  }
+
+  function hasValue(el) {
+    if (el.type === "checkbox" || el.type === "radio") return el.checked;
+    if (el.tagName === "BUTTON") return !!OA.text(el) && !/^select( one)?$/i.test(OA.text(el));
+    if (el.tagName === "SELECT") return el.selectedIndex > 0 && !!el.value;
+    if (el.getAttribute("role") === "combobox") {
+      const single = el.closest("[class*='select__control'], [class*='container' i]")?.querySelector("[class*='single-value'], [class*='singleValue']");
+      if (single && OA.text(single)) return true;
+    }
+    return !!el.value?.trim();
+  }
+
+  // Label fallback: the first input in the entry whose label matches.
+  function byLabel(group, re) {
+    for (const el of group.querySelectorAll("input:not([type='hidden']), select, textarea, button[aria-haspopup='listbox']")) {
+      if (!OA.isVisible(el) && el.type !== "checkbox") continue;
+      if (re.test(OA.labelFor(el) || el.getAttribute("aria-label") || "")) return el;
+    }
+    return null;
+  }
+
+  async function fillEntry(cfg, group, i, values) {
+    let filled = 0;
+    for (const f of cfg.fields) {
+      const v = values[f.value];
+      if (f.method !== "check" && (v == null || v === "" || (Array.isArray(v) && !v[0]))) continue;
+      if (f.method === "check" && !v) continue;
+      if (f.skipIfCurrent && values.current) continue;
+      const el = query(group, f.path, i) || (f.label && byLabel(group, f.label));
+      if (!el || el.dataset.oaSectionDone) continue;
+      if (f.method !== "check" && hasValue(el)) continue;
+      try {
+        if (await apply(el, f.method, v)) {
+          el.dataset.oaSectionDone = "1";
+          // Outline just the checkbox's label, not the whole entry.
+          OA.mark(f.method === "check" ? el.closest("label") || el : el, "filled");
+          filled++;
+          if (f.method === "check") await OA.sleep(300); // "currently work here" hides the end date
+        }
+      } catch {}
+    }
+    return filled;
+  }
+
+  /**
+   * Fill every repeatable section the adapter knows about.
+   * Returns [{ label, wanted, entries, fields }] for the review banner.
+   */
+  OA.fillSections = async (adapter, profile, onStatus = () => {}) => {
+    const out = [];
+    const root = adapter.formRoot();
+    for (const cfg of [...(adapter.sections || []), ...GENERIC]) {
+      const list = (profile[cfg.key] || []).filter((e) => Object.values(e).some((v) => (Array.isArray(v) ? v.length : v)));
+      if (!list.length || out.some((o) => o.key === cfg.key)) continue;
+      const container = findContainer(cfg, root);
+      if (!container) continue;
+      let groups = entries(cfg, container);
+      if (!groups.length && !cfg.add) continue;
+      onStatus(`Adding your ${cfg.label.toLowerCase()}…`);
+      const want = cfg.generic ? 1 : Math.min(list.length, cfg.max || 8);
+      // Add entries until there's one per profile item.
+      while (groups.length < want) {
+        const btn = addButton(cfg, container);
+        if (!btn) break;
+        const before = groups.length;
+        btn.scrollIntoView({ block: "center" });
+        btn.click();
+        const grew = await OA.waitFor(() => entries(cfg, container).length > before, { timeout: 4000 });
+        if (!grew) break;
+        await OA.sleep(cfg.settle ?? 250);
+        groups = entries(cfg, container);
+      }
+      let fields = 0;
+      for (let i = 0; i < Math.min(groups.length, want); i++) {
+        groups[i].dataset.oaSection = cfg.key;
+        fields += await fillEntry(cfg, groups[i], i, OA.entryValues(cfg.key, list[i]));
+      }
+      out.push({ key: cfg.key, label: cfg.label, wanted: want, entries: Math.min(groups.length, want), fields });
+    }
+    return out;
+  };
+
+  // Fallback for sites without a config: find the section by heading and match fields by label.
+  const EXP_FIELDS = [
+    { value: "title", label: /job title|^title|position|role/i },
+    { value: "company", label: /company|employer|organi[sz]ation/i },
+    { value: "location", label: /location|city/i },
+    { value: "current", label: /current(ly)?( work| role| job| position| employed)|i (currently )?work here/i, method: "check" },
+    { value: "startMonth", label: /start.*month|from.*month/i, method: "select" },
+    { value: "startYear", label: /start.*year|from.*year/i, method: "select" },
+    { value: "endMonth", label: /end.*month|to.*month/i, method: "select", skipIfCurrent: true },
+    { value: "endYear", label: /end.*year|to.*year/i, method: "select", skipIfCurrent: true },
+    { value: "startDate", label: /start date|from/i },
+    { value: "endDate", label: /end date|^to\b/i, skipIfCurrent: true },
+    { value: "description", label: /description|responsibilit|summary|duties/i },
+  ];
+  const EDU_FIELDS = [
+    { value: "school", label: /school|university|college|institution/i },
+    { value: "degree", label: /degree/i },
+    { value: "major", label: /major|discipline|field of study|area of study/i },
+    { value: "gpa", label: /\bgpa\b|grade/i },
+    { value: "startMonth", label: /start.*month|from.*month/i, method: "select" },
+    { value: "startYear", label: /start.*year|from.*year|first year/i, method: "select" },
+    { value: "endMonth", label: /end.*month|to.*month|graduation month/i, method: "select" },
+    { value: "endYear", label: /end.*year|to.*year|graduation year|last year/i, method: "select" },
+  ];
+  const GENERIC = [
+    { key: "experience", label: "Work experience", heading: /^(work experience|employment( history)?|experience|work history)\*?$/i, fields: EXP_FIELDS, generic: true },
+    { key: "education", label: "Education", heading: /^education\*?$/i, fields: EDU_FIELDS, generic: true },
+  ];
+  OA.SECTION_FIELDS = { experience: EXP_FIELDS, education: EDU_FIELDS };
+})();

@@ -92,12 +92,19 @@
         fields = collect();
       }
 
-      // 3. Rule-based fill from profile.
+      // 3. Repeatable sections: one work experience / education entry per profile item.
+      summary.sections = await OA.fillSections(adapter, profile, (t) => status(banner, t)).catch(() => []);
+      for (const s of summary.sections) summary.filled += s.fields;
+      if (summary.sections.length) fields = collect();
+
+      // 4. Rule-based fill from profile.
       status(banner, "Filling in your info…");
       const pending = [];
       for (const f of fields) {
         if (f.kind === "file") continue;
         if (OA.hasValue(f)) continue;
+        // Fields inside a filled section entry belong to that entry, not to the flat profile rules or the AI.
+        if (f.el.closest("[data-oa-section]")) continue;
         if (!settings.autoConsent && CONSENT_RE.test(f.label)) {
           continue; // left for the user
         }
@@ -125,7 +132,7 @@
         }
       }
 
-      // 4. AI for everything the rules couldn't handle.
+      // 5. AI for everything the rules couldn't handle.
       if (settings.answerCustomQuestions && pending.length) {
         status(banner, `Answering ${pending.length} question${pending.length > 1 ? "s" : ""} with AI…`);
         for (const f of pending) {
@@ -154,7 +161,7 @@
         }
       }
 
-      // 5. Highlight anything required that's still empty.
+      // 6. Highlight anything required that's still empty.
       for (const f of collect()) {
         if (f.required && !OA.hasValue(f)) {
           OA.mark(f.el, "missing");
@@ -203,6 +210,9 @@
   function showReview(summary, settings, { auto }) {
     const lines = [];
     if (summary.files.length) lines.push("Uploaded: " + summary.files.join(", "));
+    for (const s of summary.sections || []) {
+      lines.push(`${s.label}: ${s.entries} of ${s.wanted} ${s.entries === s.wanted ? "added" : "added (add the rest yourself)"}`);
+    }
     if (summary.missing.length) {
       lines.push("Needs you (amber outline):");
       summary.missing.slice(0, 6).forEach((m) => lines.push("• " + m));
@@ -272,6 +282,8 @@
 
   async function autoRun() {
     await OA.sleep(1500);
+    // The confirmation page after a submit loads in the queue tab too. Never re-open the form from it.
+    if (adapter.isConfirmation()) return;
     await currentJob();
     if (adapter.needsSignIn?.()) {
       OA.banner({

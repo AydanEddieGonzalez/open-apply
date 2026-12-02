@@ -1,0 +1,580 @@
+// Profile: the career hub. Left column is your card and section nav; right column is
+// the section: Profile (resume sections), Personal Info, Job Preferences, or Settings.
+
+import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy } from "../ui.js";
+import { store, go } from "../app.js";
+import { saveProfile, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { syncDerived } from "../../lib/resume.js";
+import { companyFromLink, fetchCompanyJobs, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
+import { uploadDocument, importResume, providerName } from "./documents.js";
+
+const SECTIONS = [
+  ["profile", "Profile", "Edit autofill information", "pencil"],
+  ["personal", "Personal Info", "Edit demographic data", "chart"],
+  ["preferences", "Job Preferences", "Refine your job search", "briefcase"],
+  ["settings", "Settings", "AI provider and behavior", "gear"],
+];
+
+async function updateProfile(patch, msg = "Saved.") {
+  const p = syncDerived({ ...store.profile, ...patch });
+  await saveProfile(p);
+  store.profile = p;
+  if (msg) toast(msg, "ok");
+}
+
+export async function render(ctx, params) {
+  const section = SECTIONS.some((s) => s[0] === params[0]) ? params[0] : "profile";
+  const p = store.profile;
+  const name = [p.firstName, p.lastName].filter(Boolean).join(" ") || "Your name";
+  const headline = p.currentTitle ? `${p.currentTitle}${p.currentCompany ? " @ " + p.currentCompany : ""}` : p.school ? `${p.major || "Student"} @ ${p.school}` : "Add your experience to your profile";
+
+  const status = h("select", { class: "status-chip", "aria-label": "Job search status", value: p.jobSearchStatus, onchange: (e) => updateProfile({ jobSearchStatus: e.target.value }, "") },
+    ["Actively looking", "Open to offers", "Not looking"].map((s) => h("option", { value: s }, s))
+  );
+
+  const left = h("div", { class: "stack" },
+    h("div", { class: "card hub" },
+      h("button", { class: "icon-btn corner", title: "Edit contact info", "aria-label": "Edit contact info", onclick: () => editContact(ctx) }, icon("pencil")),
+      h("div", { class: "hub-avatar" }, ((p.firstName[0] || "") + (p.lastName[0] || "")).toUpperCase() || icon("user")),
+      h("div", { class: "profile-name" }, name),
+      h("div", { class: "hub-headline" }, headline),
+      h("div", { class: "hub-status" }, h("div", { class: "muted small strong" }, "Job Search Status"), status),
+      h("hr"),
+      h("h3", {}, "My Career Hub"),
+      h("nav", { class: "hub-nav", "aria-label": "Profile sections" },
+        SECTIONS.map(([id, title, desc, ic]) =>
+          h("a", { href: "#profile/" + id, class: id === section ? "on" : "", "aria-current": id === section ? "page" : null },
+            icon(ic), h("span", { class: "grow" }, h("strong", {}, title), h("span", {}, desc)), icon("right", "sm"))
+        )
+      )
+    ),
+    aiCard(ctx)
+  );
+
+  const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, settings: settingsSection }[section](ctx);
+  return h("div", { class: "page wide profile-page" }, h("div", { class: "profile-grid" }, left, h("div", { class: "stack" }, right)));
+}
+
+function aiCard(ctx) {
+  const s = store.settings;
+  const hasKey = !!s.keys[s.provider];
+  const btn = h("button", { class: "btn block" }, "Test my key");
+  btn.onclick = () =>
+    busy(btn, "Testing…", async () => {
+      await send("testKey");
+      toast(`Your ${providerName()} key works.`, "ok");
+    });
+  return h("div", { class: "card ai-card" },
+    h("div", { class: "ai-card-head" }, h("div", {}, h("div", { class: "muted small" }, "Your AI"), h("h2", {}, providerName())), h("span", { class: "ai-badge" }, icon("sparkle"))),
+    h("p", { class: "muted small" }, hasKey ? `Using ${s.models[s.provider]}. Your key stays in this browser.` : "Add an API key to tailor resumes, write cover letters, and answer questions."),
+    h("ul", { class: "ai-feats" },
+      [["Resume tailoring", s.autoTailor], ["AI response writer", s.answerCustomQuestions], ["Cover letters", true]].map(([t, on]) => h("li", { class: on ? "" : "off" }, icon(on ? "checkCircle" : "x", "sm"), t))
+    ),
+    hasKey ? btn : h("a", { class: "btn primary block", href: "#profile/settings" }, "Add API key")
+  );
+}
+
+// ---------- Profile section ----------
+function profileSection(ctx) {
+  const p = store.profile;
+  const s = store.settings;
+  const resume = store.documents.find((d) => d.kind === "resume" && d.isDefault) || store.documents.find((d) => d.kind === "resume");
+  const covers = store.documents.filter((d) => d.kind === "cover").length;
+  const extra = h("textarea", { rows: 4, value: p.extraContext, placeholder: "Why you like certain domains, availability, projects not on your resume…" });
+
+  return [
+    h("div", { class: "card" },
+      h("h2", { class: "big" }, "Your OpenApply profile is used directly to autofill your job applications!"),
+      h("div", { class: "duo" },
+        h("div", { class: "panel" },
+          h("div", { class: "panel-head" }, icon("sparkle"), h("strong", { class: "grow" }, "Answer questions with AI"), toggleSwitch(s.answerCustomQuestions, async (v) => {
+            store.settings = { ...store.settings, answerCustomQuestions: v };
+            await saveSettings(store.settings);
+          }, "Answer questions with AI")),
+          h("div", { class: "panel-line" }, icon("documents", "sm"), "Custom questions answered from your resume"),
+          h("div", { class: "panel-line" }, icon("shield", "sm"), "Never invents experience or skills")
+        ),
+        h("div", { class: "panel" },
+          h("div", { class: "panel-head" }, icon("upload"), h("strong", { class: "grow" }, "Fill your profile from a resume"), h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload Resume")),
+          h("p", { class: "muted" }, "Upload a PDF and your AI reads it into the sections below. You can edit everything after.")
+        )
+      )
+    ),
+    h("div", { class: "card" },
+      cardHead("Resume", () => go("#documents")),
+      resume
+        ? docRow("resume", resume.name, `Last uploaded: ${fmtDate(resume.createdAt)}`, h("button", { class: "btn primary", onclick: () => window.open(base64ToBlobUrl(resume.base64), "_blank") }, "Preview Resume"), true)
+        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload Resume"))
+    ),
+    h("div", { class: "card" },
+      cardHead("Cover Letter", () => go("#documents/cover")),
+      docRow("cover", `${covers} uploaded cover letter${covers === 1 ? "" : "s"}`, "OpenApply also writes one per job from the job page", h("a", { class: "btn primary", href: "#documents/cover" }, "View Cover Letters")),
+      h("hr"),
+      h("h2", {}, "Extra Context for AI"),
+      h("p", { class: "muted" }, "Anything that helps answer custom questions. The AI won't claim anything that isn't here or on your resume."),
+      extra,
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => updateProfile({ extraContext: extra.value }) }, "Save context"))
+    ),
+    h("div", { class: "card" },
+      cardHead("Contact", () => editContact(ctx)),
+      h("div", { class: "kv" },
+        kv("Name", [p.firstName, p.lastName].filter(Boolean).join(" ")),
+        kv("Email", p.email),
+        kv("Phone", p.phone),
+        kv("Location", [p.city, p.state, p.country].filter(Boolean).join(", ")),
+        kv("LinkedIn", p.linkedin),
+        kv("GitHub", p.github),
+        kv("Website", p.website)
+      )
+    ),
+    entriesCard(ctx, "Work Experience", "experience", (e) => [e.title, e.company, [e.start, e.end].filter(Boolean).join(" - "), e.location], EXP_FIELDS),
+    entriesCard(ctx, "Education", "education", (e) => [e.school, [e.degree, e.major].filter(Boolean).join(", "), [e.start, e.end].filter(Boolean).join(" - "), e.gpa && `GPA ${e.gpa}`], EDU_FIELDS),
+    entriesCard(ctx, "Projects", "projects", (e) => [e.name, e.tech, [e.start, e.end].filter(Boolean).join(" - ")], PROJ_FIELDS),
+    skillsCard(ctx),
+    p.other?.length ? otherCard(ctx) : null,
+  ];
+}
+
+function cardHead(title, onEdit, ic = "pencil") {
+  return h("div", { class: "card-head" }, h("h2", {}, title), h("div", { class: "grow" }), onEdit ? h("button", { class: "icon-btn boxed", "aria-label": `Edit ${title}`, title: "Edit", onclick: onEdit }, icon(ic)) : null);
+}
+
+function docRow(kind, title, sub, action, isDefault) {
+  return h("div", { class: "doc-row" },
+    h("div", { class: "doc-tile " + kind }, icon("documents")),
+    h("div", { class: "grow" }, h("div", { class: "doc-row-title" }, h("strong", {}, title), isDefault ? h("span", { class: "tag" }, "Default") : null), h("div", { class: "muted" }, sub)),
+    action
+  );
+}
+
+const kv = (k, v) => [h("div", { class: "muted" }, k), h("div", {}, v || h("span", { class: "muted" }, "Not set"))];
+
+// Entry fields: [key, label, kind]
+const EXP_FIELDS = [["title", "Title"], ["company", "Company"], ["location", "Location"], ["start", "Start (e.g. Sep 2026)"], ["end", "End (e.g. Present)"], ["bullets", "Bullets, one per line", "lines"]];
+const EDU_FIELDS = [["school", "School"], ["degree", "Degree (e.g. Bachelor of Arts)"], ["major", "Major"], ["gpa", "GPA"], ["start", "Start"], ["end", "End (e.g. May 2030)"], ["bullets", "Details, one per line", "lines"]];
+const PROJ_FIELDS = [["name", "Project name"], ["tech", "Tools (e.g. Python, PyTorch)"], ["start", "Start"], ["end", "End"], ["bullets", "Bullets, one per line", "lines"]];
+
+function entriesCard(ctx, title, key, summary, fields) {
+  const list = store.profile[key] || [];
+  return h("div", { class: "card" },
+    cardHead(title, () => editEntry(ctx, key, title, fields, null), "plus"),
+    list.length
+      ? h("ul", { class: "entries" }, list.map((e, i) => {
+          const [main, sub, dates, extra] = summary(e);
+          return h("li", {},
+            companyLogo(sub && key !== "projects" ? (key === "education" ? main : sub) : main, "sm"),
+            h("div", { class: "grow" },
+              h("strong", {}, main || "Untitled"),
+              sub ? h("div", {}, sub) : null,
+              h("div", { class: "muted small" }, [dates, extra].filter(Boolean).join(" · ")),
+              e.bullets?.length ? h("ul", { class: "bullets" }, e.bullets.map((b) => h("li", {}, b))) : null
+            ),
+            h("div", { class: "entry-actions" },
+              list.length > 1 ? h("button", { class: "icon-btn", "aria-label": `Move ${main} up`, title: "Move up", disabled: i === 0, onclick: () => move(ctx, key, i, -1) }, icon("up")) : null,
+              list.length > 1 ? h("button", { class: "icon-btn", "aria-label": `Move ${main} down`, title: "Move down", disabled: i === list.length - 1, onclick: () => move(ctx, key, i, 1) }, icon("down")) : null,
+              h("button", { class: "icon-btn", "aria-label": `Edit ${main}`, onclick: () => editEntry(ctx, key, title, fields, i) }, icon("pencil")),
+              h("button", { class: "icon-btn", "aria-label": `Delete ${main}`, onclick: async () => {
+                if (!confirm(`Delete ${main || "this entry"}?`)) return;
+                await updateProfile({ [key]: list.filter((_, j) => j !== i) }, "Deleted.");
+                ctx.refresh();
+              } }, icon("trash"))
+            )
+          );
+        }))
+      : h("p", { class: "muted" }, `No ${title.toLowerCase()} yet. Upload your resume or add one.`),
+    h("button", { class: "btn ghost add-entry", onclick: () => editEntry(ctx, key, title, fields, null) }, icon("plus", "sm"), list.length ? `Add another ${SINGULAR[key]}` : `Add ${SINGULAR[key]}`)
+  );
+}
+
+const SINGULAR = { experience: "experience", education: "school", projects: "project" };
+
+// Order matters: applications fill entries top to bottom, so most recent goes first.
+async function move(ctx, key, i, dir) {
+  const list = [...store.profile[key]];
+  [list[i], list[i + dir]] = [list[i + dir], list[i]];
+  await updateProfile({ [key]: list }, "");
+  ctx.refresh();
+}
+
+function editEntry(ctx, key, title, fields, index) {
+  const cur = index == null ? {} : store.profile[key][index];
+  const inputs = {};
+  const body = h("div", { class: "form-grid" },
+    fields.map(([k, label, kind]) => {
+      inputs[k] = kind === "lines" ? h("textarea", { rows: 6, value: (cur[k] || []).join("\n") }) : h("input", { value: cur[k] || "" });
+      return field(label, inputs[k], kind === "lines" ? "full" : "");
+    })
+  );
+  if (key === "experience") {
+    // "I currently work here" writes "Present" as the end date, which forms read as a current role.
+    const isCurrent = /present|current|now/i.test(cur.end || "");
+    const cb = h("input", { type: "checkbox", checked: isCurrent });
+    const sync = () => {
+      inputs.end.disabled = cb.checked;
+      if (cb.checked) inputs.end.value = "Present";
+      else if (/present/i.test(inputs.end.value)) inputs.end.value = "";
+    };
+    cb.onchange = sync;
+    sync();
+    body.insertBefore(h("label", { class: "check-row full" }, cb, "I currently work here"), inputs.bullets.closest(".field"));
+  }
+  modal(index == null ? `Add ${title.toLowerCase()}` : `Edit ${title.toLowerCase()}`, body, [
+    { label: "Cancel" },
+    {
+      label: "Save",
+      primary: true,
+      onClick: async () => {
+        const entry = {};
+        for (const [k, , kind] of fields) entry[k] = kind === "lines" ? inputs[k].value.split("\n").map((s) => s.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) : inputs[k].value.trim();
+        const list = [...(store.profile[key] || [])];
+        if (index == null) list.unshift(entry);
+        else list[index] = entry;
+        await updateProfile({ [key]: list });
+        ctx.refresh();
+      },
+    },
+  ]);
+}
+
+function skillsCard(ctx) {
+  const groups = store.profile.skills || [];
+  return h("div", { class: "card" },
+    cardHead("Skills", () => editSkills(ctx)),
+    groups.length
+      ? groups.map((g) => h("div", { class: "skill-group" }, g.label ? h("div", { class: "muted small strong" }, g.label) : null, h("div", { class: "chips-wrap" }, g.items.map((s) => h("span", { class: "chip-sk have" }, s)))))
+      : h("p", { class: "muted" }, "No skills yet. Upload your resume or add them.")
+  );
+}
+
+function editSkills(ctx) {
+  const groups = (store.profile.skills?.length ? store.profile.skills : [{ label: "", items: [] }]).map((g) => ({ ...g, items: [...g.items] }));
+  const body = h("div", { class: "stack" });
+  const draw = () =>
+    body.replaceChildren(
+      ...groups.map((g, i) =>
+        h("div", { class: "skill-edit" },
+          h("div", { class: "row" }, h("input", { value: g.label, placeholder: "Group (e.g. Languages)", "aria-label": "Group name", oninput: (e) => (g.label = e.target.value) }), h("button", { class: "icon-btn", "aria-label": "Remove group", onclick: () => (groups.splice(i, 1), draw()) }, icon("trash"))),
+          chipsInput(g.items, (v) => (g.items = v), "Add a skill and press Enter")
+        )
+      ),
+      h("button", { class: "btn ghost", onclick: () => (groups.push({ label: "", items: [] }), draw()) }, icon("plus", "sm"), "Add group")
+    );
+  draw();
+  modal("Edit skills", body, [
+    { label: "Cancel" },
+    { label: "Save", primary: true, onClick: async () => (await updateProfile({ skills: groups.filter((g) => g.items.length) }), ctx.refresh()) },
+  ]);
+}
+
+function otherCard(ctx) {
+  const other = store.profile.other || [];
+  return h("div", { class: "card" },
+    cardHead("Other Sections", () => {
+      const ta = h("textarea", { rows: 12, value: other.map((s) => `${s.heading}\n${s.items.map((i) => "- " + i).join("\n")}`).join("\n\n") });
+      modal("Edit other sections", h("div", {}, h("p", { class: "muted small" }, "One section per block: a heading line, then bullet lines starting with \"-\"."), ta), [
+        { label: "Cancel" },
+        {
+          label: "Save",
+          primary: true,
+          onClick: async () => {
+            const secs = ta.value.split(/\n\s*\n/).map((b) => b.split("\n").filter(Boolean)).filter((b) => b.length).map(([heading, ...items]) => ({ heading: heading.trim(), items: items.map((i) => i.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) }));
+            await updateProfile({ other: secs });
+            ctx.refresh();
+          },
+        },
+      ]);
+    }),
+    other.map((s) => h("div", { class: "skill-group" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((i) => h("li", {}, i)))))
+  );
+}
+
+function editContact(ctx) {
+  const p = store.profile;
+  const keys = [["firstName", "First name"], ["lastName", "Last name"], ["email", "Email"], ["phone", "Phone"], ["city", "City"], ["state", "State"], ["country", "Country"], ["linkedin", "LinkedIn URL"], ["github", "GitHub URL"], ["website", "Website / portfolio"]];
+  const inputs = Object.fromEntries(keys.map(([k]) => [k, h("input", { name: k, value: p[k] || "" })]));
+  modal("Edit contact info", h("div", { class: "form-grid" }, keys.map(([k, l]) => field(l, inputs[k]))), [
+    { label: "Cancel" },
+    {
+      label: "Save",
+      primary: true,
+      onClick: async () => {
+        await updateProfile(Object.fromEntries(keys.map(([k]) => [k, inputs[k].value.trim()])));
+        ctx.refresh();
+      },
+    },
+  ]);
+}
+
+// ---------- Personal info ----------
+const PERSONAL = [
+  ["Basics"],
+  ["preferredName", "Preferred name"],
+  ["pronouns", "Pronouns"],
+  ["Address"],
+  ["address", "Street address"],
+  ["city", "City"],
+  ["state", "State"],
+  ["zip", "ZIP"],
+  ["country", "Country"],
+  ["Eligibility"],
+  ["workAuthorized", "Authorized to work in the US?", ["Yes", "No"]],
+  ["needsSponsorship", "Need visa sponsorship?", ["No", "Yes"]],
+  ["willingToRelocate", "Willing to relocate?", ["Yes", "No"]],
+  ["Voluntary self-identification"],
+  ["gender", "Gender", ["Decline to self-identify", "Male", "Female", "Non-binary"]],
+  ["hispanic", "Hispanic or Latino?", ["Decline to self-identify", "Yes", "No"]],
+  ["race", "Race", ["Decline to self-identify", "American Indian or Alaska Native", "Asian", "Black or African American", "Native Hawaiian or Other Pacific Islander", "White", "Two or More Races"]],
+  ["veteran", "Veteran status", ["I am not a protected veteran", "I identify as one or more of the classifications of protected veteran", "I don't wish to answer"]],
+  ["disability", "Disability status", ["I do not want to answer", "No, I do not have a disability", "Yes, I have a disability (or previously had a disability)"]],
+];
+
+function profileForm(spec) {
+  const p = store.profile;
+  const form = h("form", { class: "form-grid", onsubmit: (e) => e.preventDefault() });
+  for (const [key, label, options] of spec) {
+    if (!label) {
+      form.append(h("h3", { class: "full" }, key));
+      continue;
+    }
+    const input = options
+      ? h("select", { name: key, value: p[key] }, [...new Set([...options, p[key]].filter(Boolean))].map((o) => h("option", { value: o }, o)))
+      : h("input", { name: key, value: p[key] ?? "" });
+    form.append(field(label, input));
+  }
+  return form;
+}
+
+function saveForm(form, ctx) {
+  const patch = {};
+  for (const el of form.elements) if (el.name) patch[el.name] = el.value.trim();
+  return updateProfile(patch).then(() => ctx.refresh());
+}
+
+function personalSection(ctx) {
+  const form = profileForm(PERSONAL);
+  return [
+    h("div", { class: "card" },
+      h("h2", {}, "Personal Info"),
+      h("p", { class: "muted" }, "Used for eligibility and voluntary self-identification questions. Declining is always an option."),
+      form,
+      h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: () => saveForm(form, ctx) }, "Save personal info"))
+    ),
+  ];
+}
+
+// ---------- Job preferences ----------
+function preferencesSection(ctx) {
+  const prefs = structuredClone(store.profile.preferences || DEFAULT_PROFILE.preferences);
+  const toggles = (opts, list) =>
+    h("div", { class: "toggle-pills" },
+      opts.map((o) => {
+        const b = h("button", { class: "pill-toggle " + (list.includes(o) ? "on" : ""), "aria-pressed": String(list.includes(o)) }, o);
+        b.onclick = () => {
+          const i = list.indexOf(o);
+          i >= 0 ? list.splice(i, 1) : list.push(o);
+          b.classList.toggle("on", i < 0);
+          b.setAttribute("aria-pressed", String(i < 0));
+        };
+        return b;
+      })
+    );
+  const extra = profileForm([["startDate", "Available start date"], ["salaryExpectation", "Salary / hourly expectation"], ["howHeard", "How did you hear about us (default answer)"]]);
+
+  const save = async () => {
+    await updateProfile({ preferences: prefs });
+    const patch = {};
+    for (const el of extra.elements) if (el.name) patch[el.name] = el.value.trim();
+    await updateProfile(patch, "");
+    store.jobsPromise = null; // new followed companies or prefs: reload the job list
+    toast("Preferences saved. Your matches are updated.", "ok");
+    ctx.refresh();
+  };
+
+  // Followed companies
+  const linkInput = h("input", { placeholder: "Careers link, e.g. https://jobs.ashbyhq.com/ramp", "aria-label": "Company careers link" });
+  const companyList = h("ul", { class: "company-list" });
+  const drawCompanies = () =>
+    companyList.replaceChildren(
+      ...prefs.companies.map((c, i) =>
+        h("li", {}, companyLogo(c.name, "sm"), h("div", { class: "grow" }, h("strong", {}, c.name), h("div", { class: "muted small" }, `${{ greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby" }[c.kind]} · ${c.board}`)),
+          h("button", { class: "icon-btn", "aria-label": `Unfollow ${c.name}`, onclick: () => (prefs.companies.splice(i, 1), drawCompanies()) }, icon("x")))
+      )
+    );
+  drawCompanies();
+  const addBtn = h("button", { class: "btn" }, "Follow");
+  addBtn.onclick = () =>
+    busy(addBtn, "Checking…", async () => {
+      const c = companyFromLink(linkInput.value.trim());
+      if (!c) throw new Error("Paste a Greenhouse, Lever, or Ashby careers link, like https://boards.greenhouse.io/stripe.");
+      if (prefs.companies.some((x) => x.kind === c.kind && x.board === c.board)) throw new Error("You already follow that company.");
+      const found = await fetchCompanyJobs(c);
+      if (found[0]?.company && found[0].company !== c.board) c.name = found[0].company;
+      prefs.companies.push(c);
+      linkInput.value = "";
+      drawCompanies();
+      toast(`Following ${c.name}: ${found.length} open role${found.length === 1 ? "" : "s"}. Save to update your jobs.`, "ok");
+    });
+
+  return [
+    h("div", { class: "card" },
+      h("h2", {}, "Job Preferences"),
+      h("p", { class: "muted" }, "These shape your Matches and the relevance order on Jobs."),
+      h("div", { class: "pref" }, h("h3", {}, "Roles you want"), chipsInput(prefs.roles, (v) => (prefs.roles = v), "e.g. Software Engineer, Data Science")),
+      h("div", { class: "pref" }, h("h3", {}, "Job types"), toggles(JOB_TYPES, prefs.jobTypes)),
+      h("div", { class: "pref" }, h("h3", {}, "Categories"), toggles(CATEGORIES, prefs.categories)),
+      h("div", { class: "pref" }, h("h3", {}, "Locations"), chipsInput(prefs.locations, (v) => (prefs.locations = v), "e.g. San Francisco, New York, Remote")),
+      h("div", { class: "setting-row" }, h("div", { class: "grow" }, h("strong", {}, "Open to remote"), h("div", { class: "muted small" }, "Remote jobs get a small boost in your matches.")), toggleSwitch(prefs.remote, (v) => (prefs.remote = v), "Open to remote")),
+      h("div", { class: "pref" }, h("h3", {}, "Application defaults"), extra),
+      h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: save }, "Save preferences"))
+    ),
+    h("div", { class: "card" },
+      h("h2", {}, "Companies you follow"),
+      h("p", { class: "muted" }, "Their open roles show up in Jobs and Matches, read live from their public job boards."),
+      h("div", { class: "row" }, linkInput, addBtn),
+      companyList,
+      h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: save }, "Save companies"))
+    ),
+  ];
+}
+
+// ---------- Settings ----------
+function settingsSection(ctx) {
+  const s = structuredClone(store.settings);
+  const provider = h("select", { "aria-label": "Provider", value: s.provider },
+    h("option", { value: "anthropic" }, "Anthropic (Claude)"),
+    h("option", { value: "openai" }, "OpenAI"),
+    h("option", { value: "gemini" }, "Google Gemini (has a free tier)")
+  );
+  const keyInputs = {};
+  const modelInputs = {};
+  const providers = [["anthropic", "Anthropic", "sk-ant-..."], ["openai", "OpenAI", "sk-..."], ["gemini", "Google Gemini", "AIza..."]];
+  const keysGrid = h("div", { class: "form-grid" },
+    providers.map(([id, label, ph]) => {
+      keyInputs[id] = h("input", { id: "key-" + id, type: "password", placeholder: ph, autocomplete: "off", value: s.keys[id] || "" });
+      modelInputs[id] = h("input", { id: "model-" + id, value: s.models[id] || "" });
+      return [h("h3", { class: "full" }, label), field("API key", keyInputs[id]), field("Model", modelInputs[id])];
+    })
+  );
+  const saveAi = async () => {
+    s.provider = provider.value;
+    for (const [id] of providers) {
+      s.keys[id] = keyInputs[id].value.trim();
+      s.models[id] = modelInputs[id].value.trim();
+    }
+    store.settings = s;
+    await saveSettings(s);
+    // A resume uploaded before there was a key gets read now.
+    const pending = s.keys[s.provider] && store.documents.find((d) => d.kind === "resume" && d.pendingImport);
+    if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
+  };
+  const testBtn = h("button", { class: "btn" }, "Test current provider");
+  testBtn.onclick = () =>
+    busy(testBtn, "Testing…", async () => {
+      await saveAi();
+      await send("testKey");
+      toast(`Your ${providerName()} key works.`, "ok");
+    });
+
+  const behaviors = [
+    ["autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume for this posting and upload it as a PDF."],
+    ["autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field."],
+    ["answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."],
+    ["autoConsent", "Check \"I agree\" and \"I certify\" boxes", "When off, you check them yourself during review."],
+    ["autoSubmit", "Auto-submit in Autopilot", "Submits only when nothing required is missing. When off, OpenApply always stops for your review."],
+  ];
+
+  const feeds = s.jobFeeds || DEFAULT_SETTINGS.jobFeeds;
+  const feedInputs = feeds.map((f) => h("input", { value: f.url, "aria-label": `${f.name} list URL` }));
+
+  return [
+    h("div", { class: "card" },
+      h("h2", {}, "AI provider"),
+      h("p", { class: "muted" }, "Bring your own key. You only need one provider. Requests go straight from your browser to the provider."),
+      field("Provider", provider),
+      keysGrid,
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => (await saveAi(), toast("Saved.", "ok"), ctx.refresh()) }, "Save"), testBtn)
+    ),
+    h("div", { class: "card" },
+      h("h2", {}, "Behavior"),
+      h("p", { class: "muted" }, "What OpenApply does on its own while it fills a form."),
+      behaviors.map(([k, title, desc]) =>
+        h("div", { class: "setting-row " + (k === "autoSubmit" && s[k] ? "warn" : "") }, h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)),
+          toggleSwitch(s[k], async (v) => {
+            store.settings = { ...store.settings, [k]: v };
+            await saveSettings(store.settings);
+            toast("Saved.", "ok");
+            if (k === "autoSubmit") ctx.refresh();
+          }, title))
+      )
+    ),
+    h("div", { class: "card" },
+      h("h2", {}, "Job lists"),
+      h("p", { class: "muted" }, "Public community lists OpenApply reads for Matches and Jobs. Change a link if a list moves."),
+      feeds.map((f, i) =>
+        h("div", { class: "setting-row" },
+          h("div", { class: "grow" }, h("strong", {}, f.name), feedInputs[i]),
+          toggleSwitch(f.enabled !== false, (v) => (feeds[i] = { ...feeds[i], enabled: v }), `Use ${f.name} list`)
+        )
+      ),
+      h("div", { class: "row" },
+        h("button", { class: "btn primary", onclick: async () => {
+          store.settings = { ...store.settings, jobFeeds: feeds.map((f, i) => ({ ...f, url: feedInputs[i].value.trim() })) };
+          await saveSettings(store.settings);
+          store.jobsPromise = null;
+          toast("Saved. Jobs will reload.", "ok");
+        } }, "Save lists"),
+        h("button", { class: "btn", onclick: async () => {
+          store.jobsPromise = null;
+          toast("Refreshing jobs…");
+          const { jobs } = await import("../app.js");
+          const c = await jobs({ force: true });
+          toast(`Loaded ${c.jobs.length.toLocaleString()} jobs.`, "ok");
+        } }, "Refresh jobs now")
+      )
+    ),
+    dataCard(ctx),
+  ];
+}
+
+function dataCard(ctx) {
+  const perm = h("span", { class: "muted small" });
+  const grant = h("button", { class: "btn" }, "Allow on all sites");
+  chrome.permissions.contains({ origins: ["<all_urls>"] }).then((has) => {
+    grant.disabled = has;
+    perm.textContent = has ? "Enabled on all sites" : "";
+  });
+  grant.onclick = async () => {
+    const ok = await chrome.permissions.request({ origins: ["<all_urls>"] });
+    toast(ok ? "Enabled on all sites." : "Not granted.", ok ? "ok" : "err");
+    ctx.refresh();
+  };
+  const importInput = h("input", { type: "file", accept: "application/json", hidden: true });
+  importInput.onchange = async () => {
+    try {
+      const data = JSON.parse(await importInput.files[0].text());
+      if (data.profile) await saveProfile(syncDerived({ ...DEFAULT_PROFILE, ...data.profile }));
+      if (Array.isArray(data.tracker)) await chrome.storage.local.set({ tracker: data.tracker });
+      if (Array.isArray(data.documents)) await chrome.storage.local.set({ documents: data.documents });
+      toast("Imported.", "ok");
+      setTimeout(() => location.reload(), 600);
+    } catch (e) {
+      toast("Import failed: " + e.message, "err");
+    }
+  };
+  return h("div", { class: "card" },
+    h("h2", {}, "Data"),
+    h("p", { class: "muted" }, "Everything stays in this browser. Exports include your profile, tracker, and documents, never your API keys."),
+    h("div", { class: "row" },
+      h("button", { class: "btn", onclick: async () => {
+        const tracker = await getTracker();
+        const blob = new Blob([JSON.stringify({ version: 2, profile: store.profile, tracker, documents: store.documents }, null, 2)], { type: "application/json" });
+        h("a", { href: URL.createObjectURL(blob), download: "openapply-export.json" }).click();
+      } }, "Export data"),
+      h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),
+      importInput
+    ),
+    h("h3", {}, "Other job sites"),
+    h("p", { class: "muted" }, "Greenhouse, Lever, Ashby, and Workday work out of the box. To autofill anywhere else, allow OpenApply on all sites."),
+    h("div", { class: "row" }, grant, perm)
+  );
+}

@@ -13,6 +13,23 @@ export const DEFAULT_SETTINGS = {
   autoSubmit: false, // review gate: stop at submit unless this is on
   answerCustomQuestions: true, // use AI for questions the rules don't cover
   autoConsent: false, // never tick "I agree / I certify" boxes unless the user opts in
+  // Public community job lists (JSON). Editable in Settings in case the repos move.
+  jobFeeds: [
+    {
+      id: "internships",
+      name: "Internships",
+      type: "Internship",
+      url: "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json",
+      enabled: true,
+    },
+    {
+      id: "newgrad",
+      name: "New grad",
+      type: "New grad",
+      url: "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json",
+      enabled: true,
+    },
+  ],
 };
 
 export const DEFAULT_PROFILE = {
@@ -50,8 +67,23 @@ export const DEFAULT_PROFILE = {
   salaryExpectation: "",
   startDate: "",
   extraContext: "", // free text: anything the AI may use when answering questions
-  resumeText: "", // plain-text master resume (source of truth for tailoring)
-  resumePdf: null, // { name, base64 } original uploaded PDF
+  resumeText: "", // plain text generated from the sections below; what the AI tailors from
+  resumePdf: null, // { name, base64 } default resume PDF (mirrors the default document)
+  // Structured resume, filled from an uploaded PDF and editable on the Profile page.
+  education: [], // [{ school, degree, major, start, end, gpa, bullets[] }]
+  experience: [], // [{ title, company, location, start, end, bullets[] }]
+  projects: [], // [{ name, tech, start, end, bullets[] }]
+  skills: [], // [{ label, items[] }]
+  other: [], // [{ heading, items[] }] awards, leadership, etc.
+  jobSearchStatus: "Actively looking",
+  preferences: {
+    roles: [], // e.g. ["Software Engineer", "Data Science"]
+    jobTypes: [], // Internship | New grad | Full-time
+    categories: [], // Software | AI/ML/Data | Hardware | Product | Quant | Other
+    locations: [],
+    remote: true,
+    companies: [], // followed: [{ kind: greenhouse|lever|ashby, board, name }]
+  },
 };
 
 export async function getSettings() {
@@ -65,7 +97,9 @@ export async function saveSettings(settings) {
 
 export async function getProfile() {
   const { profile } = await chrome.storage.local.get("profile");
-  return { ...DEFAULT_PROFILE, ...(profile || {}) };
+  const p = { ...structuredClone(DEFAULT_PROFILE), ...(profile || {}) };
+  p.preferences = { ...DEFAULT_PROFILE.preferences, ...(profile?.preferences || {}) };
+  return p;
 }
 
 export async function saveProfile(profile) {
@@ -143,4 +177,81 @@ function deepMerge(target, src) {
     }
   }
   return target;
+}
+
+// ---- Documents (uploaded resumes and cover letters) ----
+// [{ id, kind: "resume" | "cover", name, base64, createdAt, isDefault }]
+
+export async function getDocuments() {
+  const { documents } = await chrome.storage.local.get("documents");
+  if (documents) return documents;
+  // First run after upgrading: adopt the old single resume PDF.
+  const profile = await getProfile();
+  const docs = profile.resumePdf?.base64
+    ? [{ id: "doc-legacy", kind: "resume", name: profile.resumePdf.name, base64: profile.resumePdf.base64, createdAt: Date.now(), isDefault: true }]
+    : [];
+  await chrome.storage.local.set({ documents: docs });
+  return docs;
+}
+
+export async function saveDocuments(documents) {
+  await chrome.storage.local.set({ documents });
+  // Autofill uploads the default resume, so mirror it onto the profile.
+  const def = documents.find((d) => d.kind === "resume" && d.isDefault) || documents.find((d) => d.kind === "resume");
+  const profile = await getProfile();
+  profile.resumePdf = def ? { name: def.name, base64: def.base64 } : null;
+  await saveProfile(profile);
+}
+
+// ---- Activity (for the daily streak) ----
+
+export const dayStr = (t = Date.now()) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+export async function getActivity() {
+  const { activity } = await chrome.storage.local.get("activity");
+  return activity || {};
+}
+
+// Records that a match was viewed today. Keeps 60 days.
+export async function logMatchView(jobId) {
+  const activity = await getActivity();
+  const today = dayStr();
+  const views = new Set(activity[today] || []);
+  views.add(jobId);
+  activity[today] = [...views];
+  for (const k of Object.keys(activity).sort().slice(0, -60)) delete activity[k];
+  await chrome.storage.local.set({ activity });
+  return activity;
+}
+
+export const STREAK_VIEWS = 5;
+
+// A day counts when you viewed 5 matches or applied somewhere. The streak survives
+// until the end of today, so it counts back from yesterday if today isn't done yet.
+export function computeStreak(activity, appliedTimes = [], now = Date.now()) {
+  const applied = new Set(appliedTimes.filter(Boolean).map((t) => dayStr(t)));
+  const done = (d) => (activity[d]?.length || 0) >= STREAK_VIEWS || applied.has(d);
+  const today = dayStr(now);
+  let streak = 0;
+  let t = now;
+  if (!done(today)) t -= 86400000;
+  while (done(dayStr(t))) {
+    streak++;
+    t -= 86400000;
+  }
+  return { streak, todayDone: done(today), todayViews: activity[today]?.length || 0 };
+}
+
+// ---- Hidden jobs ("Not interested") ----
+
+export async function getHiddenJobs() {
+  const { hiddenJobs } = await chrome.storage.local.get("hiddenJobs");
+  return hiddenJobs || [];
+}
+
+export async function setHiddenJobs(hiddenJobs) {
+  await chrome.storage.local.set({ hiddenJobs });
 }

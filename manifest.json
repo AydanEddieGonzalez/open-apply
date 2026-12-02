@@ -15,16 +15,27 @@
   "side_panel": {
     "default_path": "src/sidepanel/sidepanel.html"
   },
-  "options_page": "src/options/options.html",
+  "options_page": "src/app/app.html",
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
   },
-  "permissions": ["storage", "sidePanel", "tabs", "scripting", "activeTab"],
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "sidePanel",
+    "tabs",
+    "scripting",
+    "activeTab"
+  ],
   "host_permissions": [
     "https://api.anthropic.com/*",
     "https://api.openai.com/*",
     "https://generativelanguage.googleapis.com/*",
+    "https://api.ashbyhq.com/*",
+    "https://api.lever.co/*",
+    "https://boards-api.greenhouse.io/*",
+    "https://raw.githubusercontent.com/*",
     "https://boards.greenhouse.io/*",
     "https://job-boards.greenhouse.io/*",
     "https://jobs.lever.co/*",
@@ -32,7 +43,9 @@
     "https://*.myworkdayjobs.com/*",
     "https://*.myworkdaysite.com/*"
   ],
-  "optional_host_permissions": ["<all_urls>"],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
   "content_scripts": [
     {
       "matches": [
@@ -45,6 +58,7 @@
       ],
       "js": [
         "src/content/core.js",
+        "src/content/sections.js",
         "src/content/adapters/greenhouse.js",
         "src/content/adapters/lever.js",
         "src/content/adapters/ashby.js",
@@ -52,7 +66,9 @@
         "src/content/adapters/generic.js",
         "src/content/content.js"
       ],
-      "css": ["src/content/content.css"],
+      "css": [
+        "src/content/content.css"
+      ],
       "all_frames": true,
       "run_at": "document_idle"
     }

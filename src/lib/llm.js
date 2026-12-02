@@ -3,16 +3,17 @@
 
 export class LLMError extends Error {}
 
-export async function complete({ settings, system, prompt, maxTokens = 4000, json = false }) {
+// files: optional [{ base64, mime: "application/pdf", name }] sent alongside the prompt.
+export async function complete({ settings, system, prompt, maxTokens = 4000, json = false, files = [] }) {
   const provider = settings.provider;
   const key = settings.keys?.[provider];
   const model = settings.models?.[provider];
   if (!key) throw new LLMError(`No API key set for ${provider}. Add one in OpenApply settings.`);
   if (!model) throw new LLMError(`No model set for ${provider}.`);
 
-  if (provider === "anthropic") return anthropic({ key, model, system, prompt, maxTokens });
-  if (provider === "openai") return openai({ key, model, system, prompt, maxTokens, json });
-  if (provider === "gemini") return gemini({ key, model, system, prompt, maxTokens, json });
+  if (provider === "anthropic") return anthropic({ key, model, system, prompt, maxTokens, files });
+  if (provider === "openai") return openai({ key, model, system, prompt, maxTokens, json, files });
+  if (provider === "gemini") return gemini({ key, model, system, prompt, maxTokens, json, files });
   throw new LLMError(`Unknown provider: ${provider}`);
 }
 
@@ -21,7 +22,13 @@ export async function completeJSON(opts) {
   return parseJSONLoose(text);
 }
 
-async function anthropic({ key, model, system, prompt, maxTokens }) {
+async function anthropic({ key, model, system, prompt, maxTokens, files }) {
+  const content = files.length
+    ? [
+        ...files.map((f) => ({ type: "document", source: { type: "base64", media_type: f.mime, data: f.base64 } })),
+        { type: "text", text: prompt },
+      ]
+    : prompt;
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -35,7 +42,7 @@ async function anthropic({ key, model, system, prompt, maxTokens }) {
       model,
       max_tokens: maxTokens,
       system,
-      messages: [{ role: "user", content: prompt }],
+      messages: [{ role: "user", content }],
     }),
   });
   const data = await readJSON(res, "Anthropic");
@@ -45,12 +52,18 @@ async function anthropic({ key, model, system, prompt, maxTokens }) {
     .join("");
 }
 
-async function openai({ key, model, system, prompt, maxTokens, json }) {
+async function openai({ key, model, system, prompt, maxTokens, json, files }) {
+  const content = files.length
+    ? [
+        ...files.map((f) => ({ type: "file", file: { filename: f.name || "file.pdf", file_data: `data:${f.mime};base64,${f.base64}` } })),
+        { type: "text", text: prompt },
+      ]
+    : prompt;
   const body = {
     model,
     messages: [
       { role: "system", content: system },
-      { role: "user", content: prompt },
+      { role: "user", content },
     ],
     max_completion_tokens: maxTokens,
   };
@@ -64,7 +77,8 @@ async function openai({ key, model, system, prompt, maxTokens, json }) {
   return data.choices?.[0]?.message?.content || "";
 }
 
-async function gemini({ key, model, system, prompt, maxTokens, json }) {
+async function gemini({ key, model, system, prompt, maxTokens, json, files }) {
+  const parts = [...files.map((f) => ({ inline_data: { mime_type: f.mime, data: f.base64 } })), { text: prompt }];
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const generationConfig = { maxOutputTokens: maxTokens };
   if (json) generationConfig.responseMimeType = "application/json";
@@ -73,7 +87,7 @@ async function gemini({ key, model, system, prompt, maxTokens, json }) {
     headers: { "content-type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [{ role: "user", parts }],
       generationConfig,
     }),
   });

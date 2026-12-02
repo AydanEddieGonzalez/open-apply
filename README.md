@@ -10,6 +10,9 @@
 - **Auto-apply queue**: paste a list of job links, and it opens, tailors, and fills each one in turn
 - **Review gate**: it **stops before submit** by default. Nothing gets sent until you click Submit
 - **Tracker** with statuses and CSV export
+- **Dashboard** with Matches, Jobs, Autopilot, Tracker, Documents, and Profile, plus a daily streak and keyword match on every job
+
+Jobs come from public community internship and new-grad lists (updated daily) and from companies you follow, read live from their public Greenhouse, Lever, and Ashby job boards. No account and no server.
 
 Built-in support: **Greenhouse, Lever, Ashby, Workday (beta)**. Other sites work in best-effort generic mode once you allow it.
 
@@ -18,36 +21,31 @@ Built-in support: **Greenhouse, Lever, Ashby, Workday (beta)**. Other sites work
 1. Clone this repo (or download the ZIP and unzip it).
 2. Open `chrome://extensions`, turn on **Developer mode** (top right).
 3. Click **Load unpacked** and pick the `open-apply` folder.
-4. Pin OpenApply and click its icon to open the side panel.
+4. The dashboard opens on install. Pin OpenApply and click its icon any time to open the side panel on a job page.
 
 ## Setup (about 5 minutes)
 
-1. **AI provider**: paste a key and hit **Test**.
+The dashboard's Home page has a checklist for all of this.
+
+1. **AI key** (Profile → Settings): paste a key and hit **Test**.
    - Anthropic: [console.anthropic.com](https://console.anthropic.com)
    - OpenAI: [platform.openai.com](https://platform.openai.com)
    - Gemini: [aistudio.google.com](https://aistudio.google.com) (has a free tier)
    Model names are editable, so you can switch to newer models without waiting for an update.
-2. **Profile**: fill in your info and default EEO answers ("Decline to self-identify" by default).
-3. **Resume**: paste your *master* resume as text (include everything; the AI trims per job). Use this format for the cleanest PDFs:
-   ```
-   Your Name
-   email | phone | linkedin.com/in/you | github.com/you
-   ## Experience
-   ### Title | Company | Sep 2026 - Present
-   - What you built, with what, and the impact
-   ## Skills
-   Python, PyTorch, ...
-   ```
-   Hit **Preview as PDF** to check it.
-4. **Behavior**: pick what runs automatically.
+2. **Resume** (Documents → New Resume): upload your PDF. Your AI key reads it once and fills Work Experience, Education, Projects, and Skills on your profile. It copies what's there and adds nothing. Edit anything on the Profile page.
+3. **Personal info**: work authorization and EEO answers ("Decline to self-identify" by default).
+4. **Job preferences**: roles, job types, categories, locations, and companies to follow. These drive Matches.
+5. **Behavior** (Profile → Settings): pick what runs automatically.
 
 ## Using it
 
 **One job:** open a posting, open the side panel, click **Autofill & stop for review**. Green outline = filled from your profile, purple = written by AI, yellow = needs you. Check it, then submit.
 
-**Many jobs:** go to the **Queue** tab, paste links (one per line), and hit **Start**. For each job, OpenApply opens the posting, goes to the form, tailors your resume, fills everything, and waits. When you submit, it logs the application and moves to the next one. Use **Skip** to pass on a job.
+**Finding jobs:** **Matches** shows one recommended job at a time. **Jobs** has search and filters. Each job shows the description, requirements at a glance, the skills you already have, and how many of its keywords your resume covers, with **Tailor my resume** right there.
 
-**Auto-submit** (Settings → Behavior) lets queue mode submit on its own when no required field is left empty. It's off by default, and "I agree / I certify" checkboxes are never ticked unless you turn that on separately.
+**Many jobs:** use **Add to Autopilot** on any job (or paste links on the Autopilot page) and hit **Start Autopilot**. For each job, OpenApply opens the posting, goes to the form, tailors your resume, fills everything, and waits. When you submit, it logs the application and moves to the next one. Use **Skip** to pass on a job.
+
+**Auto-submit** (Autopilot page or Settings → Behavior) lets queue mode submit on its own when no required field is left empty. It's off by default, and "I agree / I certify" checkboxes are never ticked unless you turn that on separately.
 
 ## Honesty guardrails
 
@@ -58,6 +56,7 @@ Every prompt tells the model never to invent employers, titles, dates, skills, t
 - Your profile, resume, keys, and tracker live only in `chrome.storage.local` on your machine.
 - AI requests go **directly** from your browser to the provider you picked. There's no OpenApply server.
 - Export (Settings → Data) leaves your API keys out.
+- Job listings are plain GET requests for public postings (GitHub raw files and the ATS job-board APIs). Nothing about you is sent.
 
 ## Site notes
 
@@ -79,20 +78,24 @@ src/
   lib/llm.js           Anthropic / OpenAI / Gemini clients
   lib/prompts.js       all prompts (tailor, cover letter, questions, match)
   lib/pdf.js           dependency-free resume/letter PDF writer
-  lib/storage.js       chrome.storage helpers
+  lib/storage.js       chrome.storage helpers (profile, documents, tracker, queue, streak)
+  lib/jobs.js          job sources: community lists, followed companies, ATS description fetchers, local ranking
+  lib/keywords.js      local skill keyword matching
+  lib/resume.js        structured resume sections <-> resume text
+  app/                 dashboard (app.js router, ui.js helpers, views/*.js)
   content/core.js      field discovery, label detection, option matching, React-safe setters
   content/adapters/    one file per site (greenhouse, lever, ashby, workday, generic)
   content/content.js   fill pipeline, review banner, submit detection, auto-run
-  options/  sidepanel/ UI
+  sidepanel/           on-page copilot UI
 ```
 
 No build step and no dependencies. Edit, then hit reload on `chrome://extensions`.
 
 **Tests**
 ```bash
-node --test tests/*.test.mjs        # PDF writer, URL keys, JSON parsing
+node --test tests/*.test.mjs        # PDF writer, keywords, resume sections, job sources, streak
 pip install playwright && python3 -m playwright install chromium
-python3 tests/e2e.py                 # loads the extension in Chromium against mock Greenhouse + Lever pages
+python3 tests/e2e.py                 # extension in Chromium: mock Greenhouse + Lever forms, job feed, dashboard
 ```
 
 Adding a site means writing an adapter in `src/content/adapters/` (see `lever.js` for a small one), registering it in `manifest.json`, and adding its host to `isSupportedHost` in `background.js`.

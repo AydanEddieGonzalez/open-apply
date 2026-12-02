@@ -13,11 +13,12 @@ import {
   jobKey,
 } from "./lib/storage.js";
 import { completeJSON, complete } from "./lib/llm.js";
-import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt } from "./lib/prompts.js";
+import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt } from "./lib/prompts.js";
 import { resumeToPdf, letterToPdf, bytesToBase64 } from "./lib/pdf.js";
 
 const CONTENT_FILES = [
   "src/content/core.js",
+  "src/content/sections.js",
   "src/content/adapters/greenhouse.js",
   "src/content/adapters/lever.js",
   "src/content/adapters/ashby.js",
@@ -28,7 +29,7 @@ const CONTENT_FILES = [
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-  if (details.reason === "install") chrome.runtime.openOptionsPage();
+  if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -55,6 +56,13 @@ const handlers = {
     const settings = await getSettings();
     const text = await complete({ settings, system: "Reply with exactly: ok", prompt: "ping", maxTokens: 20 });
     return { ok: true, reply: text.trim().slice(0, 50) };
+  },
+
+  // Reads an uploaded resume PDF with the user's AI provider and returns structured sections.
+  async parseResume({ base64, name }) {
+    const settings = await getSettings();
+    const { system, prompt } = parseResumePrompt();
+    return completeJSON({ settings, system, prompt, maxTokens: 8000, files: [{ base64, mime: "application/pdf", name }] });
   },
 
   // Job info is saved on the job page so the apply page (often a different URL) can reuse it.
@@ -85,7 +93,7 @@ const handlers = {
 
   async tailor({ url, job }) {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
-    if (!profile.resumeText) throw new Error("Add your master resume text in OpenApply settings first.");
+    if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
     job = await mergeJob(url, job);
     const { system, prompt } = tailorResumePrompt({ profile, job });
     const out = await complete({ settings, system, prompt, maxTokens: 4000 });
@@ -163,7 +171,8 @@ const handlers = {
   async contentReady({ url }, sender) {
     const queue = await getQueue();
     const tabId = sender.tab?.id;
-    const inQueue = queue.running && queue.tabId === tabId && queue.currentIndex >= 0;
+    // Only the job the queue is still working on auto-runs (not one already filled or submitted).
+    const inQueue = queue.running && queue.tabId === tabId && queue.currentIndex >= 0 && queue.items[queue.currentIndex]?.status === "running";
     return { autoRun: inQueue, settings: await getSettings() };
   },
   async submitted({ url, job }, sender) {
@@ -179,7 +188,10 @@ const handlers = {
     return { ok: true };
   },
   async filled({ url, job, summary }, sender) {
-    await upsertApplication({ url, title: job?.title, company: job?.company, status: "In progress" });
+    // Filling never moves a job backwards (e.g. Applied -> In progress).
+    const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
+    const status = !existing || existing.status === "Saved" ? "In progress" : existing.status;
+    await upsertApplication({ url, title: job?.title, company: job?.company, status });
     const queue = await getQueue();
     if (queue.running && queue.tabId === sender.tab?.id) {
       const item = queue.items[queue.currentIndex];
@@ -213,10 +225,15 @@ const handlers = {
   async getQueue() {
     return getQueue();
   },
-  async queueSet({ urls }) {
+  // urls: plain links; items: [{ url, title, company }] when the dashboard already knows the job.
+  async queueSet({ urls = [], items = [] }) {
     const queue = await getQueue();
     const existing = new Set(queue.items.map((i) => i.url));
-    for (const url of urls) if (!existing.has(url)) queue.items.push({ url, status: "pending" });
+    for (const it of [...urls.map((url) => ({ url })), ...items]) {
+      if (!it.url || existing.has(it.url)) continue;
+      existing.add(it.url);
+      queue.items.push({ url: it.url, title: it.title, company: it.company, status: "pending" });
+    }
     await saveQueue(queue);
     broadcast({ type: "queueChanged" });
     return queue;

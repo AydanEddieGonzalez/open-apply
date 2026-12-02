@@ -140,6 +140,34 @@ ${truncate(profile.resumeText, 8000)}`,
   };
 }
 
+export function parseResumePrompt() {
+  return {
+    system:
+      "You extract structured data from resumes. Copy facts exactly as written in the attached PDF. " +
+      "Do not add, infer, or embellish anything. Leave a field as an empty string when the resume doesn't state it. " +
+      TRUTH_RULE +
+      " Respond with JSON only.",
+    prompt: `Read the attached resume PDF and return JSON with exactly this shape:
+{
+  "firstName": "", "lastName": "", "email": "", "phone": "",
+  "city": "", "state": "", "country": "",
+  "linkedin": "", "github": "", "website": "",
+  "education": [{"school": "", "degree": "", "major": "", "start": "", "end": "", "gpa": "", "bullets": []}],
+  "experience": [{"title": "", "company": "", "location": "", "start": "", "end": "", "bullets": []}],
+  "projects": [{"name": "", "tech": "", "start": "", "end": "", "bullets": []}],
+  "skills": [{"label": "", "items": []}],
+  "other": [{"heading": "", "items": []}]
+}
+Rules:
+- Keep every bullet's wording as written. Keep the original order.
+- Dates as written on the resume, e.g. "Sep 2026" and "Present".
+- "degree" is the degree type (e.g. "Bachelor of Arts"), "major" is the field (e.g. "Data Science").
+- "skills" keeps the resume's own groupings (e.g. Languages, Frameworks). Use an empty label if ungrouped.
+- "other" holds any remaining sections (awards, leadership, publications, certifications).
+- Links as full URLs when present.`,
+  };
+}
+
 function truncate(s, n) {
   if (!s) return "";
   return s.length > n ? s.slice(0, n) + "\n[...truncated]" : s;

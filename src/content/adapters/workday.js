@@ -130,6 +130,49 @@ OA.registerAdapter({
   // Workday re-parses the uploaded resume on "My Experience".
   afterResumeUploadDelay: 4000,
 
+  // "My Experience" step: one panel per job or school, created with the section's Add button.
+  // Dates are MM / YYYY spinbuttons that only react to keystrokes, hence method "date".
+  sections: [
+    {
+      key: "experience",
+      label: "Work experience",
+      heading: /^work experience$/i,
+      container: "[data-automation-id='workExperienceSection']",
+      anchor: "input[data-automation-id='jobTitle'], input[id$='--jobTitle']",
+      add: /^add( another)?$/i,
+      settle: 600,
+      fields: [
+        { value: "title", path: "input[data-automation-id='jobTitle'], input[id$='--jobTitle']", label: /job title/i },
+        { value: "company", path: "input[data-automation-id='company'], input[id$='--companyName']", label: /company/i },
+        { value: "location", path: "input[data-automation-id='location'], input[id$='--location']", label: /location/i },
+        { value: "current", path: "input[data-automation-id='currentlyWorkHere'], input[id$='--currentlyWorkHere']", label: /currently work here/i, method: "check" },
+        { value: "startMonthNum", path: "[data-automation-id='formField-startDate'] input[data-automation-id='dateSectionMonth-input'], [id$='--startDate-dateSectionMonth-input']", method: "date" },
+        { value: "startYear", path: "[data-automation-id='formField-startDate'] input[data-automation-id='dateSectionYear-input'], [id$='--startDate-dateSectionYear-input']", method: "date" },
+        { value: "endMonthNum", path: "[data-automation-id='formField-endDate'] input[data-automation-id='dateSectionMonth-input'], [id$='--endDate-dateSectionMonth-input']", method: "date", skipIfCurrent: true },
+        { value: "endYear", path: "[data-automation-id='formField-endDate'] input[data-automation-id='dateSectionYear-input'], [id$='--endDate-dateSectionYear-input']", method: "date", skipIfCurrent: true },
+        { value: "description", path: "textarea[data-automation-id='description'], textarea[id$='--roleDescription']", label: /role description|description/i },
+      ],
+    },
+    {
+      key: "education",
+      label: "Education",
+      heading: /^education$/i,
+      container: "[data-automation-id='educationSection']",
+      anchor: "[data-automation-id='formField-schoolItem'], [data-automation-id='formField-school'], input[id$='--schoolName']",
+      add: /^add( another)?$/i,
+      settle: 600,
+      fields: [
+        { value: "school", path: "[data-automation-id='formField-schoolItem'] input", method: "prompt" },
+        { value: "school", path: "[data-automation-id='formField-school'] input, input[id$='--schoolName']", label: /school|university/i },
+        { value: "degree", path: "[data-automation-id='formField-degree'] button[aria-haspopup='listbox'], button[id$='--degree']", method: "listbox" },
+        { value: "major", path: "[data-automation-id='formField-fieldOfStudy'] input", method: "prompt" },
+        { value: "gpa", path: "[data-automation-id='formField-gradeAverage'] input, input[id$='--gradeAverage']", label: /gpa|grade average/i },
+        { value: "startYear", path: "[data-automation-id='formField-firstYearAttended'] input[data-automation-id='dateSectionYear-input'], [id$='--firstYearAttended-dateSectionYear-input']", method: "date" },
+        { value: "endYear", path: "[data-automation-id='formField-lastYearAttended'] input[data-automation-id='dateSectionYear-input'], [id$='--lastYearAttended-dateSectionYear-input']", method: "date" },
+      ],
+    },
+  ],
+
   nextButton() {
     return this.q("[data-automation-id='bottom-navigation-next-button'], button[data-automation-id='pageFooterNextButton']");
   },

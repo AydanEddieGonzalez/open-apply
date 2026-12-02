@@ -30,17 +30,24 @@ src/lib/pdf.js             dependency-free PDF writer (Helvetica, WinAnsi). resu
 src/lib/storage.js         settings, profile, per-job artifacts, tracker, queue; jobKey(url)
 src/content/core.js        global `OA` namespace: field collection, label detection, option matching,
                            React-safe value setters, combobox handling, file upload, rule-based profile mapping
+src/content/sections.js    repeatable sections engine (work experience / education): config-driven "Add another" + per-entry fill
 src/content/adapters/*.js  one adapter per site, registered via OA.registerAdapter()
 src/content/content.js     fill pipeline, review banner, submit detection, queue auto-run, side panel messages
 src/content/content.css    field outlines (green filled / purple AI / yellow missing) + banner
-src/options/               settings page (provider + keys, profile, master resume, behavior, data)
-src/sidepanel/             main UI: Apply / Queue / Tracker tabs
+src/lib/jobs.js            job sources: community listings.json feeds + followed companies (public Greenhouse/Lever/Ashby
+                           APIs), description fetchers (incl. Workday CXS JSON), local relevance ranking
+src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y keywords found on your resume"
+src/lib/resume.js          structured resume sections -> resumeText (the ## / ### format pdf.js renders); syncDerived()
+src/app/                   full-tab dashboard (Simplify-style layout): app.js hash router + store, ui.js helpers,
+                           views/ home, matches, jobs, job-detail (shared), autopilot, tracker, documents, profile
+src/sidepanel/             on-page copilot: Apply / Queue / Tracker tabs
 tests/unit.test.mjs        node:test, covering the PDF writer, jobKey, and JSON parsing
+tests/dashboard.test.mjs   keywords, resume sections, job source parsing, relevance, streak
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
 ```
 
 ### Content scripts
-They are classic scripts, not ES modules (MV3 content scripts can't be modules). They load in order: `core.js`, then the adapters, then `content.js`, all sharing `window.OA`. `background.js` has a `CONTENT_FILES` list for injecting on generic sites. **If you add a content file, update both `manifest.json` and `CONTENT_FILES`.**
+They are classic scripts, not ES modules (MV3 content scripts can't be modules). They load in order: `core.js`, `sections.js`, then the adapters, then `content.js`, all sharing `window.OA`. `background.js` has a `CONTENT_FILES` list for injecting on generic sites. **If you add a content file, update both `manifest.json` and `CONTENT_FILES`.**
 
 ### Adapter interface
 Each adapter in `src/content/adapters/` implements:
@@ -48,6 +55,7 @@ Each adapter in `src/content/adapters/` implements:
 - `isApplicationPage()`, `getJob()` returning `{title, company, description, location}`
 - `goToApplication()`, which returns `true` once on the form, or `"navigating"` if it changed pages (the next page load continues via `contentReady`)
 - `formRoot()`, `extraFields(root)` for custom widgets (Ashby yes/no buttons, Workday listbox buttons), `submitButton()`, `isConfirmation()`
+- Optional: `sections`, a list of repeatable-section configs (see the header comment in `sections.js`): `container`/`heading` to find the section, `anchor` (one field per entry), `add` (button selector or text regex), and `fields` mapping entry values (`title`, `company`, `startMonth`, `startMonthNum`, `startYear`, `current`, `school`, `degree`, ...) to CSS/XPath paths with a label regex fallback and a `method` (text, select, combobox, check, listbox, prompt, date). This follows the step-config pattern from SimplifyJobs/extension-take-home.
 - Optional: `afterResumeUploadDelay` (ms to wait for the site's resume parser), `multiStep`, `nextButton()`, `isReviewStep()`, `needsSignIn()` (Workday)
 
 To add a site: write the adapter, add it to `manifest.json` (matches + js), add it to `CONTENT_FILES`, and add its host to `isSupportedHost()` in `background.js`.
@@ -55,10 +63,19 @@ To add a site: write the adapter, add it to `manifest.json` (matches + js), add 
 ### Fill pipeline (`fillPage` in content.js)
 1. Tailor the resume if `autoTailor` is on and no tailored PDF exists for this job.
 2. Upload files first (resume, cover letter), then wait `afterResumeUploadDelay` because Lever, Ashby, and Workday parse resumes and overwrite fields.
-3. Fill from rules (`OA.ruleValue`, the `RULES` array in core.js). Order matters: sponsorship comes before authorization, and EEO comes before name rules.
-4. Send everything left over to `answerQuestions` (AI) with options read from selects, radios, and comboboxes.
-5. Mark required-but-empty fields, show the review banner, and report `filled` to the background.
-6. Queue mode only: advance Workday steps, or auto-submit if enabled and nothing is missing.
+3. Fill repeatable sections (`OA.fillSections`): click "Add another" until there's one entry per profile item, then fill each. Fields inside a filled entry (`[data-oa-section]`) are skipped by the rules and the AI.
+4. Fill from rules (`OA.ruleValue`, the `RULES` array in core.js). Order matters: sponsorship comes before authorization, and EEO comes before name rules.
+5. Send everything left over to `answerQuestions` (AI) with options read from selects, radios, and comboboxes.
+6. Mark required-but-empty fields, show the review banner, and report `filled` to the background.
+7. Queue mode only: advance Workday steps, or auto-submit if enabled and nothing is missing.
+
+### Dashboard and resume data
+- The dashboard (`src/app/app.html`) is the `options_page` and opens on install. Views import storage helpers directly and send AI/tracker/queue work through background messages so the side panel stays in sync.
+- The user uploads a resume PDF (Documents). `parseResume` sends it to their provider as a document/file part (`complete({ files })` in llm.js) and returns structured sections; `mergeParsedResume` + `syncDerived` regenerate `profile.resumeText` and the flat autofill fields. Users never write the `##` format; it's internal.
+- `documents` in storage holds uploaded PDFs; the default resume is mirrored to `profile.resumePdf` (what autofill uploads when there's no tailored PDF).
+- Jobs are cached in `jobsCache` for 6 hours (needs `unlimitedStorage`). Community lists are ~13 MB each, so only active postings from the last 120 days are kept, slimmed down.
+- Posting HTML from ATS APIs is rebuilt through an allowlist in `job-detail.js` (`sanitize`). Keep it that way.
+- Streak: a day counts with 5 match views (`activity` in storage) or an application.
 
 ### Per-job artifacts
 These are keyed by `jobKey(url)`, which strips the query, hash, and any trailing `/apply...` or `/application...`, so a posting page and its form share one record (tailored resume text and PDF, cover letter, match score, scraped job info). The job description is captured on the posting page and reused on the form page.
@@ -88,10 +105,10 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
    - Ashby's class names are hashed (`_yesno_abc12`), so the adapter matches `[class*='yesno' i]`. Verify that.
    - Workday's `data-automation-id` selectors and the step flow are the most fragile.
 2. **Verify model IDs.** The defaults in `storage.js` (`claude-sonnet-5-5`, `gpt-5-mini`, `gemini-2.5-flash`) are editable in settings, but check that they're current.
-3. Workday "My Experience" repeatable sections (Add work experience / education) aren't filled. It relies on Workday's resume parser.
-4. Parse an uploaded PDF resume into `resumeText` (right now the user pastes text). Would need pdf.js vendored in, while keeping zero deps if possible.
-5. The side panel `oa:detect` takes the first frame response. Pages with several frames can be ambiguous, so consider `chrome.webNavigation` and per-frame targeting.
-6. Add e2e mocks for Ashby and Workday, and an OpenAI/Gemini mock.
+3. Verify the `sections` configs live: Workday "My Experience" (Add / Add Another, MM/YYYY date spinbuttons, school and field-of-study prompts) and Greenhouse employment/education ids. They're written from known DOM patterns and tested only against a mock Greenhouse form.
+4. The side panel `oa:detect` takes the first frame response. Pages with several frames can be ambiguous, so consider `chrome.webNavigation` and per-frame targeting.
+5. Add e2e mocks for Ashby and Workday, and an OpenAI/Gemini mock (including the PDF file part for resume parsing).
+6. Verify the community feed URLs in `DEFAULT_SETTINGS.jobFeeds` each season; the repos rename yearly (they're editable in Settings → Job lists).
 7. Prep for Chrome Web Store publishing: a privacy policy page, screenshots, a narrower `optional_host_permissions` story, and a store description. The owner has already published a Gmail summarizer extension, so he knows the process.
 
 ## Conventions
