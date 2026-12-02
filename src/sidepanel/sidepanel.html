@@ -2,10 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenApply</title>
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body>
+  <div class="chrome" id="chrome">
   <header class="topbar">
     <div class="brand"><span class="mark" aria-hidden="true"></span>OpenApply</div>
     <div class="top-actions">
@@ -17,10 +19,12 @@
   </header>
 
   <nav class="tabs" aria-label="Sections">
+    <span class="tab-thumb" aria-hidden="true"></span>
     <button data-tab="apply" class="active">Apply</button>
     <button data-tab="queue">Queue <span id="queue-badge" class="badge"></span></button>
     <button data-tab="tracker">Tracker</button>
   </nav>
+  </div>
 
   <section id="tab-apply" class="tab active">
     <div id="setup-warning" class="notice" hidden></div>

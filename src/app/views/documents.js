@@ -125,14 +125,18 @@ export async function render(ctx, params) {
     ];
   };
   const grid = h("div", { class: "doc-grid" }, cards());
+  // The page re-renders on switch, so start the thumb where it last was and let it slide over.
+  const kindIndex = state.kind === "resume" ? 0 : 1;
+  const segFrom = state.segIndex ?? kindIndex;
+  state.segIndex = kindIndex;
 
   return h("div", { class: "page wide" },
     h("div", { class: "docs-top" },
       h("label", { class: "search grow" }, icon("jobs", "sm"), search),
-      segmented(["Resumes", "Cover letters"], state.kind === "resume" ? 0 : 1, (i) => {
+      segmented(["Resumes", "Cover letters"], kindIndex, (i) => {
         state.kind = i === 0 ? "resume" : "cover";
         ctx.refresh();
-      }),
+      }, { from: segFrom }),
       h("button", { class: "btn", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) }, icon("plus", "sm"), "Add")
     ),
     shown.length || !q ? grid : h("p", { class: "muted" }, "No documents match your search."),

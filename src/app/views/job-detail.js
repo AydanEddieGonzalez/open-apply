@@ -1,6 +1,6 @@
 // Full job view shared by Matches and Jobs (same layout as a posting page):
 // header + chips, About the Job (Summary / Full posting), and a sidebar with
-// Requirements at a glance, Skills, Improve your resume, and AI tools.
+// Requirements at a glance, Skills (with resume match and tailoring), and AI tools.
 
 import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64 } from "../ui.js";
 import { store } from "../app.js";
@@ -230,26 +230,16 @@ function sidebar(job, text) {
   );
 
   if (!text) {
-    out.push(h("section", { class: "side-sec" }, h("h2", {}, "Improve your resume"), h("p", { class: "muted" }, "Keyword matching needs the job description. Open the posting once with the OpenApply side panel and it'll be saved here.")));
+    out.push(h("section", { class: "side-sec" }, h("h2", {}, "Skills"), h("p", { class: "muted" }, "Keyword matching needs the job description. Open the posting once with the OpenApply side panel and it'll be saved here.")));
     return out;
   }
 
-  // Skills
+  // Skills: every keyword from the posting once, yours highlighted first, then the match count and tailoring.
   const have = new Set([...candidateSkills(profile)].map((s) => s.toLowerCase()));
   const km = keywordMatch(text, profile);
-  if (km.skills.length) {
-    out.push(
-      h("section", { class: "side-sec" },
-        h("h2", {}, "Skills"),
-        h("p", { class: "muted" }, "Skills from your profile are highlighted"),
-        h("div", { class: "chips-wrap" }, km.skills.map((s) => skillChip(s.name, have.has(s.name.toLowerCase()))))
-      )
-    );
-  }
-
-  // Improve Your Resume
-  const shown = [...km.skills].sort((a, b) => b.have - a.have);
-  const first = shown.slice(0, 6);
+  const skills = km.skills
+    .map((s) => ({ name: s.name, have: s.have || have.has(s.name.toLowerCase()) }))
+    .sort((a, b) => b.have - a.have);
   const tailorBox = h("div", { class: "tailor-out" });
   const tailorBtn = h("button", { class: "btn primary block" }, "Tailor my resume");
   tailorBtn.onclick = () =>
@@ -260,9 +250,9 @@ function sidebar(job, text) {
     });
   out.push(
     h("section", { class: "side-sec" },
-      h("h2", {}, "Improve your resume"),
-      km.total
-        ? h("div", { class: "chips-wrap" }, first.map((s) => skillChip(s.name, s.have)), shown.length > 6 ? h("span", { class: "chip-sk" }, `+${shown.length - 6} more`) : null)
+      h("h2", {}, "Skills"),
+      skills.length
+        ? [h("p", { class: "muted" }, "Highlighted ones are on your resume"), h("div", { class: "chips-wrap" }, skills.map((s) => skillChip(s.name, s.have)))]
         : null,
       h("div", { class: "kw-box" },
         h("div", { class: "kw-line" },
@@ -294,7 +284,7 @@ function sidebar(job, text) {
       if (art.coverLetterPdf) downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`);
     });
   send("getArtifacts", { url: job.url }).then((art) => art.match && showFit(fitBox, art.match)).catch(() => {});
-  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI Tools"), fitBox, h("div", { class: "stack" }, fitBtn, coverBtn)));
+  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), fitBox, h("div", { class: "stack" }, fitBtn, coverBtn)));
   return out;
 }
 
@@ -334,16 +324,44 @@ function showFit(box, m) {
   );
 }
 
-export function segmented(labels, active, onChange) {
-  const wrap = h("div", { class: "segmented", role: "tablist" });
-  labels.forEach((l, i) => {
+// Segmented control with a thumb that slides to the chosen option. `from` lets a view that
+// re-renders on change start the thumb where it was, so the slide still shows.
+export function segmented(labels, active, onChange, { from = active } = {}) {
+  const thumb = h("span", { class: "seg-thumb", "aria-hidden": "true" });
+  const wrap = h("div", { class: "segmented", role: "tablist" }, thumb);
+  const buttons = labels.map((l, i) => {
     const b = h("button", { role: "tab", class: i === active ? "on" : "", "aria-selected": String(i === active) }, l);
     b.onclick = () => {
-      wrap.querySelectorAll("button").forEach((x, j) => (x.classList.toggle("on", j === i), x.setAttribute("aria-selected", String(j === i))));
+      if (i === active) return;
+      active = i;
+      buttons.forEach((x, j) => (x.classList.toggle("on", j === i), x.setAttribute("aria-selected", String(j === i))));
+      place(i);
       onChange(i);
     };
-    wrap.append(b);
+    return b;
   });
+  wrap.append(...buttons);
+  // Thumb position is read from the live layout, so an interrupted slide retargets from wherever it is.
+  const place = (i) => {
+    const b = buttons[i];
+    wrap.style.setProperty("--x", `${b.offsetLeft}px`);
+    wrap.style.setProperty("--w", `${b.offsetWidth}px`);
+  };
+  let laidOut = false;
+  new ResizeObserver(() => {
+    if (!wrap.isConnected || !buttons[active].offsetWidth) return;
+    if (laidOut) {
+      wrap.classList.add("seg-still"); // resize: snap, don't animate
+      place(active);
+      requestAnimationFrame(() => wrap.classList.remove("seg-still"));
+      return;
+    }
+    laidOut = true;
+    wrap.classList.add("seg-still");
+    place(from);
+    wrap.classList.add("seg-ready");
+    requestAnimationFrame(() => requestAnimationFrame(() => (wrap.classList.remove("seg-still"), place(active))));
+  }).observe(wrap);
   return wrap;
 }
 

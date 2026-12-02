@@ -8,9 +8,27 @@ const send = (type, payload = {}) =>
 let current = { tabId: null, url: null, info: null };
 
 // ---------- Tabs ----------
+// A thumb slides under the active tab. Its position comes from the live layout, so a click
+// mid-slide simply retargets from wherever it is.
+const tabsEl = document.querySelector(".tabs");
+function placeThumb(animate = true) {
+  const b = tabsEl.querySelector("button.active");
+  if (!b?.offsetWidth) return;
+  tabsEl.classList.toggle("still", !animate);
+  tabsEl.style.setProperty("--x", `${b.offsetLeft}px`);
+  tabsEl.style.setProperty("--w", `${b.offsetWidth}px`);
+  tabsEl.classList.add("ready");
+  if (!animate) requestAnimationFrame(() => tabsEl.classList.remove("still"));
+}
+new ResizeObserver(() => placeThumb(false)).observe(tabsEl);
+
+addEventListener("scroll", () => $("chrome").classList.toggle("scrolled", scrollY > 2), { passive: true });
+
 document.querySelectorAll("nav button").forEach((b) =>
   b.addEventListener("click", () => {
+    if (b.classList.contains("active")) return;
     document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
+    placeThumb();
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + b.dataset.tab));
     if (b.dataset.tab === "tracker") renderTracker();
     if (b.dataset.tab === "queue") renderQueue();
@@ -21,8 +39,12 @@ $("open-settings").onclick = () => openApp("profile/settings");
 $("open-app").onclick = () => openApp("home");
 
 function setStatus(text, kind = "") {
-  $("apply-status").textContent = text;
-  $("apply-status").className = "status " + kind;
+  const el = $("apply-status");
+  el.textContent = text;
+  el.className = "status " + kind;
+  el.style.animation = "none"; // replay the fade for each new message
+  void el.offsetWidth;
+  el.style.animation = "";
 }
 
 async function busy(btn, label, fn) {
@@ -40,13 +62,26 @@ async function busy(btn, label, fn) {
   }
 }
 
-const initial = (s) => (s || "").trim().charAt(0).toUpperCase();
+// Company "logo": initials on a color picked from the name. Same palette and hash as the
+// dashboard's companyLogo() in src/app/ui.js, so a company looks the same in both places.
+const LOGO_COLORS = ["#2f6f5e", "#3b5f9e", "#8a4f9e", "#a4543c", "#2f7d8c", "#7a6a2d", "#5a5f6e", "#9a3f62", "#4f7a34", "#3d4e8a"];
+function paintAvatar(el, name) {
+  const n = (name || "").trim();
+  el.textContent = "";
+  el.style.background = "";
+  if (!n) return;
+  let hash = 0;
+  for (const c of n) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  const words = n.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w));
+  el.textContent = (words.length > 1 ? words[0][0] + words[1][0] : n.slice(0, 2)).toUpperCase();
+  el.style.background = LOGO_COLORS[hash % LOGO_COLORS.length];
+}
 
 function avatar(name) {
   const d = document.createElement("div");
   d.className = "avatar";
   d.setAttribute("aria-hidden", "true");
-  d.textContent = initial(name);
+  paintAvatar(d, name);
   return d;
 }
 
@@ -111,7 +146,7 @@ async function refresh() {
   $("site").textContent = "Checking this page…";
   $("job-title").textContent = "";
   $("job-company").textContent = "";
-  $("job-avatar").textContent = "";
+  paintAvatar($("job-avatar"), "");
   $("fill-result").hidden = true;
   $("unsupported").hidden = true;
   $("actions").hidden = true;
@@ -138,7 +173,7 @@ async function refresh() {
   $("site").textContent = info.isApplicationPage ? `${site} application, ${info.fieldCount} fields` : `${site} job posting`;
   $("job-title").textContent = info.job?.title || "";
   $("job-company").textContent = info.job?.company || "";
-  $("job-avatar").textContent = initial(info.job?.company || info.job?.title);
+  paintAvatar($("job-avatar"), info.job?.company || info.job?.title);
   $("actions").hidden = false;
   $("btn-fill").querySelector(".label").textContent = info.isApplicationPage ? "Autofill & stop for review" : "Go to application & autofill";
   await loadArtifacts();
@@ -355,7 +390,7 @@ const STATUSES = ["Saved", "In progress", "Applied", "OA / Assessment", "Intervi
 
 async function renderTracker() {
   const list = await send("getTracker");
-  $("tracker-count").textContent = `${list.length} saved, ${list.filter((a) => a.status === "Applied").length} applied`;
+  $("tracker-count").textContent = `${list.length} tracked · ${list.filter((a) => a.status === "Applied").length} applied`;
   const ul = $("tracker-list");
   ul.innerHTML = "";
   if (!list.length) ul.innerHTML = `<li class="empty">Nothing tracked yet. Jobs you submit through OpenApply show up here.</li>`;
