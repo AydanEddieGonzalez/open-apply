@@ -8,6 +8,7 @@ import { jobKey, setHiddenJobs } from "../../lib/storage.js";
 import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
 import { quickFit, degreeOk } from "../../lib/fit.js";
+import { APPLIED_STAGES } from "../../lib/tracker.js";
 
 const entryFor = (url) => store.tracker.find((a) => jobKey(a.url) === jobKey(url));
 
@@ -82,7 +83,7 @@ function chip(ic, text) {
 // ---------- Main ----------
 export function renderJobDetail(job, { onHide } = {}) {
   const entry = entryFor(job.url);
-  const applied = entry && ["Applied", "OA / Assessment", "Interviewing", "Offer"].includes(entry.status);
+  const applied = entry && APPLIED_STAGES.has(entry.status) && entry.status !== "Rejected";
   const saved = !!entry;
 
   const bookmarkBtn = h("button", { class: "icon-btn lg " + (saved ? "on" : ""), title: saved ? "Saved to tracker" : "Save job", "aria-pressed": String(saved) }, icon("bookmark"));

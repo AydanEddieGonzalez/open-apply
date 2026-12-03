@@ -2,6 +2,7 @@ import { quickFit } from "../lib/fit.js";
 import { typeFromTitle } from "../lib/jobs.js";
 import { attachLogo } from "../lib/logos.js";
 import { trackerCsv } from "../lib/csv.js";
+import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -555,11 +556,11 @@ $("queue-clear").onclick = async () => {
 };
 
 // ---------- Tracker ----------
-const STATUSES = ["Saved", "In progress", "Applied", "OA / Assessment", "Interviewing", "Offer", "Rejected", "Withdrawn"];
+const STATUSES = STAGES;
 
 async function renderTracker() {
   const list = await send("getTracker");
-  $("tracker-count").textContent = `${list.length} tracked · ${list.filter((a) => a.status === "Applied").length} applied`;
+  $("tracker-count").textContent = `${list.length} tracked · ${list.filter((a) => APPLIED_STAGES.has(a.status)).length} applied`; // went out, whatever stage it's at now
   const ul = $("tracker-list");
   ul.innerHTML = "";
   if (!list.length) ul.innerHTML = `<li class="empty">Nothing tracked yet. Jobs you submit through OpenApply show up here.</li>`;

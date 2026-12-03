@@ -17,7 +17,7 @@ import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScor
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { resumeHash } from "./lib/fit.js";
 import { cleanTailoredResume } from "./lib/resume.js";
-import { findAnswer, mergeAnswers } from "./lib/answers.js";
+import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
 
@@ -35,10 +35,19 @@ const CONTENT_FILES = [
 chrome.runtime.onInstalled.addListener(async (details) => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
+  removeSensitiveAnswers();
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  removeSensitiveAnswers();
 });
+
+// Common questions learned before passwords were filtered out (e.g. Workday's account step) are deleted.
+async function removeSensitiveAnswers() {
+  const profile = await getProfile();
+  const kept = withoutSensitive(profile.answers || []);
+  if (kept.length !== (profile.answers || []).length) await saveProfile({ ...profile, answers: kept });
+}
 
 // ---------------- Message router ----------------
 
@@ -242,10 +251,10 @@ const handlers = {
     return { ok: true };
   },
   async filled({ url, job, summary }, sender) {
-    // Filling never moves a job backwards (e.g. Applied -> In progress).
     const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
-    const status = !existing || existing.status === "Saved" ? "In progress" : existing.status;
-    await upsertApplication({ url, title: job?.title, company: job?.company, status });
+    // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
+    const status = existing?.status || "Saved";
+    await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() });
     const queue = await getQueue();
     if (queue.running && queue.tabId === sender.tab?.id) {
       const item = queue.items[queue.currentIndex];

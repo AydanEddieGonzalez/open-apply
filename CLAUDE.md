@@ -47,11 +47,13 @@ tests/unit.test.mjs        node:test, covering the PDF writer, jobKey, and JSON 
 tests/dashboard.test.mjs   keywords, resume sections, job source parsing, relevance, streak
 src/lib/csv.js             tracker CSV export (shared by dashboard + side panel; guards against formula injection)
 src/lib/answers.js         Common questions (profile.answers): built-in list, question matching, merging answers learned on submit
+src/lib/tracker.js         tracker stages (Saved -> Applied -> Screen -> Interviewing -> Offer -> Accepted, Rejected, Archived), status history, job paths, Sankey flow data, pipeline stats
 tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
 tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scripts into a fake window
 tests/background.test.mjs  background.js against an in-memory chrome.* mock (queue, tracker, fit score, key test)
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
+tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
 ```
 

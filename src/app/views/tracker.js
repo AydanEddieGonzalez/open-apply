@@ -1,17 +1,130 @@
-// Tracker: every job you saved or applied to, grouped by status.
+// Tracker: every job you saved or applied to. Three views of the same list (Board by stage, List,
+// and Flow: where applications went), a pipeline summary on top, and a drawer per job with notes.
 
-import { h, icon, companyLogo, fmtDate, send, toast, modal, field, tempObjectUrl, pageTitle } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, timeAgo, send, toast, modal, field, tempObjectUrl, pageTitle, downloadBase64 } from "../ui.js";
 import { trackerCsv } from "../../lib/csv.js";
 import { store } from "../app.js";
 import { slug } from "./home.js";
+import { STAGES, pipelineStats, flowData } from "../../lib/tracker.js";
+import { segmented } from "./job-detail.js";
 
-export const STATUSES = ["Saved", "In progress", "Applied", "OA / Assessment", "Interviewing", "Offer", "Rejected", "Withdrawn"];
+const VIEWS = ["Board", "List", "Flow"];
+const state = { view: "Board", tab: "All", q: "", open: null, showArchived: false, flowTable: false, segFrom: null };
 
-const state = { tab: "All", q: "" };
+// Moves a job to another stage, then redraws.
+async function setStatus(url, status, ctx) {
+  await send("track", { app: { url, status } });
+  ctx.refresh();
+}
 
 export async function render(ctx) {
   const list = store.tracker;
-  const counts = Object.fromEntries(STATUSES.map((s) => [s, list.filter((a) => a.status === s).length]));
+  const stats = pipelineStats(list);
+  const viewIndex = VIEWS.indexOf(state.view);
+  const seg = segmented(VIEWS, viewIndex, (i) => {
+    state.view = VIEWS[i];
+    ctx.refresh();
+  }, { from: state.segFrom ?? viewIndex });
+  state.segFrom = viewIndex;
+
+  const body = { Board: boardView, List: listView, Flow: flowView }[state.view](list, ctx);
+  const page = h("div", { class: "page wide tracker-page" },
+    pageTitle("Tracker", "Every job you saved or applied to, and where each one stands.",
+      seg,
+      h("button", { class: "btn", onclick: exportCsv }, "Export CSV"),
+      h("button", { class: "btn primary", onclick: () => addJob() }, icon("plus", "sm"), "Add job")
+    ),
+    summary(stats),
+    body
+  );
+  // A drawer that was open stays open across redraws (status changes, notes saving).
+  const open = state.open && list.find((a) => a.url === state.open);
+  if (open) page.append(drawer(open, ctx, { animate: false }));
+  else state.open = null;
+  return page;
+}
+
+// ---------- Pipeline summary ----------
+function summary(s) {
+  const pct = Math.round(s.responseRate * 100);
+  const tile = (label, value, sub) =>
+    h("div", { class: "stat" }, h("div", { class: "stat-n" }, value), h("div", { class: "stat-label" }, label), sub ? h("div", { class: "muted small" }, sub) : null);
+  return h("div", { class: "stats tracker-stats" },
+    tile("Applied", s.applied),
+    tile("Response rate", s.applied ? `${pct}%` : "–", s.applied ? `${s.heard} of ${s.applied} heard back` : "Apply to see it"),
+    tile("Interviews", s.interviews),
+    tile("Offers", s.offers),
+    tile("Ghosted", s.ghosted, "No reply in 30+ days")
+  );
+}
+
+// ---------- Board ----------
+function boardView(list, ctx) {
+  const stages = STAGES.filter((s) => s !== "Archived" || state.showArchived);
+  const archived = list.filter((a) => a.status === "Archived").length;
+  return h("div", {},
+    h("div", { class: "board" }, stages.map((stage) => boardColumn(stage, list.filter((a) => a.status === stage), ctx))),
+    archived || state.showArchived
+      ? h("button", { class: "link board-archived", onclick: () => ((state.showArchived = !state.showArchived), ctx.refresh()) },
+          state.showArchived ? "Hide archived" : `Show archived (${archived})`)
+      : null
+  );
+}
+
+function boardColumn(stage, apps, ctx) {
+  const col = h("section", { class: "board-col", "data-stage": stage, "aria-label": `${stage}, ${apps.length} job${apps.length === 1 ? "" : "s"}` },
+    h("header", { class: "board-head" }, h("span", { class: "stage-dot s-" + slug(stage), "aria-hidden": "true" }), h("strong", {}, stage), h("span", { class: "board-count" }, apps.length)),
+    h("div", { class: "board-cards" }, apps.length ? apps.map((a) => boardCard(a, ctx)) : h("div", { class: "board-empty" }, "Drop jobs here"))
+  );
+  // A job card dragged onto this column moves to this stage.
+  col.addEventListener("dragover", (e) => {
+    if (!e.dataTransfer.types.includes("text/oa-job")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    col.classList.add("drop-on");
+  });
+  col.addEventListener("dragleave", (e) => !col.contains(e.relatedTarget) && col.classList.remove("drop-on"));
+  col.addEventListener("drop", (e) => {
+    e.preventDefault();
+    col.classList.remove("drop-on");
+    const url = e.dataTransfer.getData("text/oa-job");
+    const app = store.tracker.find((a) => a.url === url);
+    if (app && app.status !== stage) setStatus(url, stage, ctx).then(() => toast(`Moved to ${stage}.`));
+  });
+  return col;
+}
+
+function boardCard(a, ctx) {
+  const when = a.status === "Saved" ? a.createdAt : a.appliedAt || a.updatedAt;
+  const card = h("article", {
+    class: "board-card" + (state.open === a.url ? " selected" : ""),
+    draggable: "true",
+    tabindex: "0",
+    role: "button",
+    "aria-label": `${a.title || "Job"} at ${a.company || "unknown company"}, ${a.status}. Open details`,
+  },
+    companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }),
+    h("div", { class: "board-card-text" },
+      h("div", { class: "board-card-title" }, a.title || a.url),
+      h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")),
+      when ? h("div", { class: "muted small" }, `${a.status === "Saved" ? "Saved" : "Updated"} ${timeAgo(when)}`) : null,
+      a.notes ? h("div", { class: "board-card-note" }, icon("pencil", "sm"), a.notes.split("\n")[0].slice(0, 60)) : null
+    )
+  );
+  card.addEventListener("dragstart", (e) => {
+    e.dataTransfer.setData("text/oa-job", a.url);
+    e.dataTransfer.effectAllowed = "move";
+    card.classList.add("dragging");
+  });
+  card.addEventListener("dragend", () => card.classList.remove("dragging"));
+  card.onclick = () => openDrawer(a, ctx);
+  card.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), openDrawer(a, ctx));
+  return card;
+}
+
+// ---------- List ----------
+function listView(list, ctx) {
+  const counts = Object.fromEntries(STAGES.map((s) => [s, list.filter((a) => a.status === s).length]));
   const q = state.q.toLowerCase();
   const rows = list.filter((a) => (state.tab === "All" || a.status === state.tab) && (!q || `${a.title} ${a.company}`.toLowerCase().includes(q)));
 
@@ -26,58 +139,258 @@ export async function render(ctx) {
     });
   };
 
-  const statCards = ["Applied", "OA / Assessment", "Interviewing", "Offer"].map((s) =>
-    h("div", { class: "stat" }, h("div", { class: "stat-n" }, counts[s]), h("div", { class: "muted small" }, s === "OA / Assessment" ? "Assessments" : s))
-  );
-
-  return h("div", { class: "page" },
-    pageTitle("Tracker", "Applications you submit with OpenApply are added automatically.",
-      h("button", { class: "btn", onclick: exportCsv }, "Export CSV"),
-      h("button", { class: "btn primary", onclick: () => addJob() }, icon("plus", "sm"), "Add job")
-    ),
-    h("div", { class: "stats" }, statCards),
-    h("div", { class: "card flush" },
-      h("div", { class: "tabs-row" },
-        h("div", { class: "tabs-line", role: "tablist" },
-          ["All", ...STATUSES].map((s) =>
-            h("button", { role: "tab", class: state.tab === s ? "on" : "", "aria-selected": String(state.tab === s), onclick: () => ((state.tab = s), ctx.refresh()) },
-              s, h("span", { class: "tab-count" }, s === "All" ? list.length : counts[s])
-            )
+  return h("div", { class: "card flush" },
+    h("div", { class: "tabs-row" },
+      h("div", { class: "tabs-line", role: "tablist" },
+        ["All", ...STAGES].map((s) =>
+          h("button", { role: "tab", class: state.tab === s ? "on" : "", "aria-selected": String(state.tab === s), onclick: () => ((state.tab = s), ctx.refresh()) },
+            s, h("span", { class: "tab-count" }, s === "All" ? list.length : counts[s])
           )
-        ),
-        h("label", { class: "search sm tracker-search" }, icon("jobs", "sm"), search)
+        )
       ),
-      rows.length
-        ? h("table", { class: "table" },
-            h("thead", {}, h("tr", {}, h("th", {}, "Job"), h("th", {}, "Status"), h("th", {}, "Date"), h("th", { class: "num" }, h("span", { class: "sr" }, "Actions")))),
-            h("tbody", {}, rows.map((a) => {
-              const sel = h("select", { class: "status-select s-" + slug(a.status), "aria-label": "Status", value: a.status, onchange: async (e) => {
-                e.target.className = "status-select s-" + slug(e.target.value);
-                const patch = { url: a.url, status: e.target.value };
-                if (e.target.value === "Applied" && !a.appliedAt) patch.appliedAt = Date.now();
-                await send("track", { app: patch });
-              } }, [...new Set([...STATUSES, a.status])].map((s) => h("option", { value: s }, s)));
-              return h("tr", {},
-                h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }), h("div", {}, h("a", { href: a.url, target: "_blank", rel: "noopener", class: "strong" }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · "))))),
-                h("td", {}, sel),
-                h("td", { class: "muted nowrap" }, fmtDate(a.appliedAt || a.updatedAt || a.createdAt)),
-                h("td", { class: "num" }, h("button", { class: "icon-btn", title: "Remove", "aria-label": `Remove ${a.title || "job"}`, onclick: async () => {
-                  await send("untrack", { url: a.url });
-                  toast("Removed from tracker.");
-                } }, icon("trash")))
-              );
-            }))
-          )
-        : h("div", { class: "empty-inline" }, icon("tracker", "xl"), h("p", {}, list.length ? "No applications match this view." : "No applications yet. Save jobs or autofill one and it'll show up here."))
-    )
+      h("label", { class: "search sm tracker-search" }, icon("jobs", "sm"), search)
+    ),
+    rows.length
+      ? h("table", { class: "table" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Job"), h("th", {}, "Status"), h("th", {}, "Date"), h("th", { class: "num" }, h("span", { class: "sr" }, "Actions")))),
+          h("tbody", {}, rows.map((a) => {
+            const sel = h("select", { class: "status-select s-" + slug(a.status), "aria-label": `Status for ${a.title || "job"}`, value: a.status, onclick: (e) => e.stopPropagation(), onchange: (e) => setStatus(a.url, e.target.value, ctx) },
+              STAGES.map((s) => h("option", { value: s }, s)));
+            const row = h("tr", { class: "row-link" + (state.open === a.url ? " selected" : "") },
+              h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }),
+                h("div", {}, h("button", { class: "link strong row-open", onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · "))))),
+              h("td", {}, sel),
+              h("td", { class: "muted nowrap" }, fmtDate(a.appliedAt || a.updatedAt || a.createdAt)),
+              h("td", { class: "num" }, h("button", { class: "icon-btn", title: "Remove", "aria-label": `Remove ${a.title || "job"}`, onclick: (e) => (e.stopPropagation(), remove(a, ctx)) }, icon("trash")))
+            );
+            row.onclick = () => openDrawer(a, ctx);
+            return row;
+          }))
+        )
+      : h("div", { class: "empty-inline" }, icon("tracker", "xl"), h("p", {}, list.length ? "No applications match this view." : "No applications yet. Save jobs or autofill one and it'll show up here."))
   );
 }
 
+// ---------- Flow (Sankey) ----------
+// Where applications went: Applied -> Screen -> Interviewing -> Offer -> Accepted, branching to
+// Rejected, Ghosted (no reply in 30+ days), Waiting, and Archived. Stages share one blue ramp
+// (darker = further along); outcomes use status colors and are always labeled.
+const NS = "http://www.w3.org/2000/svg";
+const svg = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...kids);
+  return el;
+};
+// Node ids for outcomes carry their stage ("Rejected@Interviewing"); people see the name.
+const nameOf = (id) => id.split("@")[0];
+const FLOW_CLASS = { Applied: "f-1", Screen: "f-2", Interviewing: "f-3", Offer: "f-4", Accepted: "f-good", Rejected: "f-bad", Ghosted: "f-ghost", Waiting: "f-wait", Archived: "f-arch" };
+
+function flowView(list) {
+  const data = flowData(list);
+  if (!data.total) {
+    return h("div", { class: "card empty-state" }, icon("chart", "xl"), h("h2", {}, "No applications yet"), h("p", {}, "Once you've applied to jobs, this shows where they went: interviews, offers, rejections, and the ones that never replied."));
+  }
+  const tableBtn = h("button", { class: "btn small" });
+  const box = h("div", { class: "flow-body" });
+  const draw = () => {
+    tableBtn.textContent = state.flowTable ? "Show chart" : "Show as table";
+    tableBtn.setAttribute("aria-pressed", String(state.flowTable));
+    box.replaceChildren(state.flowTable ? flowTable(data) : sankey(data));
+  };
+  tableBtn.onclick = () => ((state.flowTable = !state.flowTable), draw());
+  draw();
+  return h("div", { class: "card flow-card" },
+    h("div", { class: "card-head" },
+      h("div", {}, h("h2", {}, "Where your applications went"), h("p", { class: "muted small" }, `${data.total} application${data.total === 1 ? "" : "s"}. Ghosted means no reply in 30+ days.`)),
+      h("div", { class: "grow" }),
+      tableBtn
+    ),
+    box,
+    flowLegend(data)
+  );
+}
+
+function sankey({ nodes, links, total }) {
+  // Height grows with the number of applications, so two jobs don't fill the card with huge bands.
+  const W = 960, H = Math.min(360, Math.max(170, 90 + total * 22)), NODE_W = 12, PAD = 18, LABEL_SPACE = 150, LEFT = 4;
+  const maxCol = Math.max(...nodes.map((n) => n.column));
+  const colX = (c) => LEFT + (maxCol ? (c * (W - LABEL_SPACE - LEFT - NODE_W)) / maxCol : 0);
+  const byCol = new Map();
+  for (const n of nodes) byCol.set(n.column, [...(byCol.get(n.column) || []), n]);
+  const colOf = Object.fromEntries(nodes.map((n) => [n.id, n.column]));
+  // A band that skips columns (Applied -> Interviewing past the Waiting column) gets a lane at the
+  // top of every column it passes over; that column's nodes stack below the lane, so the band
+  // never runs behind a node.
+  const passing = (c) => links.filter((l) => colOf[l.source] < c && c < colOf[l.target]).reduce((s, l) => s + l.value, 0);
+  // One scale for every column, so a band's thickness means the same number of jobs everywhere.
+  const k = Math.min(
+    ...[...byCol].map(([c, col]) => (H - PAD * (col.length - 1 + (passing(c) ? 1 : 0))) / (col.reduce((s, n) => s + n.value, 0) + passing(c)))
+  );
+  const pos = new Map();
+  for (const [c, col] of byCol) {
+    let y = passing(c) ? passing(c) * k + PAD : 0;
+    for (const n of col) {
+      const hgt = Math.max(2, n.value * k);
+      pos.set(n.id, { x: colX(c), y, h: hgt, out: y, in: y, n });
+      y += hgt + PAD;
+    }
+  }
+  // Out of each node, the bands going furthest leave from the top (they ride the lanes above),
+  // then the rest in the order their targets sit; into each node, in the order their sources sit.
+  const reach = (l) => colOf[l.target] - colOf[l.source];
+  const ordered = [...links].sort((a, b) => reach(b) - reach(a) || pos.get(a.target).y - pos.get(b.target).y || pos.get(a.source).y - pos.get(b.source).y);
+  const wrap = h("div", { class: "flow-wrap" });
+  const tip = h("div", { class: "flow-tip", role: "status", hidden: true });
+  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "flow-svg", role: "img", "aria-label": `Flow of ${total} applications through each stage. Use Show as table for the numbers.` });
+  const bands = svg("g", { class: "flow-links" });
+  const show = (e, text) => {
+    tip.hidden = false;
+    tip.textContent = text;
+    const r = wrap.getBoundingClientRect();
+    tip.style.left = `${Math.max(0, Math.min(e.clientX - r.left + 14, r.width - 240))}px`;
+    tip.style.top = `${e.clientY - r.top + 14}px`;
+  };
+  for (const l of ordered) {
+    const s = pos.get(l.source);
+    const t = pos.get(l.target);
+    const w = Math.max(1.5, l.value * k);
+    const x0 = s.x + NODE_W, x1 = t.x, mx = (x0 + x1) / 2;
+    const sy = s.out, ty = t.in;
+    s.out += w;
+    t.in += w;
+    const d = `M${x0},${sy} C${mx},${sy} ${mx},${ty} ${x1},${ty} L${x1},${ty + w} C${mx},${ty + w} ${mx},${sy + w} ${x0},${sy + w} Z`;
+    const share = Math.round((l.value / total) * 100);
+    const text = `${l.source} → ${nameOf(l.target)}: ${l.value} job${l.value === 1 ? "" : "s"} (${share}% of applied)`;
+    const band = svg("path", { d, class: "flow-link " + FLOW_CLASS[nameOf(l.target)], tabindex: "0", "aria-label": text });
+    band.addEventListener("pointermove", (e) => show(e, text));
+    band.addEventListener("pointerleave", () => (tip.hidden = true));
+    band.addEventListener("focus", () => {
+      const r = band.getBoundingClientRect();
+      show({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, text);
+    });
+    band.addEventListener("blur", () => (tip.hidden = true));
+    bands.append(band);
+  }
+  const nodeLayer = svg("g", {});
+  for (const { x, y, h: hgt, n } of pos.values()) {
+    const rect = svg("rect", { x, y, width: NODE_W, height: hgt, rx: 4, class: "flow-node " + FLOW_CLASS[n.name] });
+    const after = n.outcome ? ` after ${n.id.split("@")[1]}` : "";
+    rect.addEventListener("pointermove", (e) => show(e, `${n.name}${after}: ${n.value} job${n.value === 1 ? "" : "s"}`));
+    rect.addEventListener("pointerleave", () => (tip.hidden = true));
+    // Labels sit beside the node in text ink (never the node color), with a surface halo over bands.
+    const label = svg("text", { x: x + NODE_W + 8, y: y + hgt / 2, class: "flow-label", "dominant-baseline": "middle" },
+      svg("tspan", { class: "flow-label-name" }, n.name), svg("tspan", { dx: "6", class: "flow-label-n" }, String(n.value)));
+    nodeLayer.append(rect, label);
+  }
+  chart.append(bands, nodeLayer);
+  wrap.append(chart, tip);
+  return wrap;
+}
+
+function flowTable({ links, total }) {
+  return h("table", { class: "table flow-table" },
+    h("thead", {}, h("tr", {}, h("th", {}, "From"), h("th", {}, "To"), h("th", { class: "num" }, "Jobs"), h("th", { class: "num" }, "Share of applied"))),
+    h("tbody", {}, links.map((l) => h("tr", {}, h("td", {}, l.source), h("td", {}, nameOf(l.target)), h("td", { class: "num" }, l.value), h("td", { class: "num" }, `${Math.round((l.value / total) * 100)}%`))))
+  );
+}
+
+function flowLegend({ nodes }) {
+  const names = [...new Set(nodes.map((n) => n.name))];
+  return h("ul", { class: "flow-legend", "aria-label": "Legend" },
+    names.map((name) => h("li", {}, h("span", { class: "flow-swatch " + FLOW_CLASS[name], "aria-hidden": "true" }), name === "Ghosted" ? "Ghosted (no reply in 30+ days)" : name))
+  );
+}
+
+// ---------- Drawer ----------
+function openDrawer(a, ctx) {
+  state.open = a.url;
+  document.querySelector(".drawer")?.remove();
+  document.querySelectorAll(".board-card.selected, .row-link.selected").forEach((el) => el.classList.remove("selected"));
+  document.querySelector(".tracker-page")?.append(drawer(a, ctx, { animate: true }));
+}
+
+function closeDrawer(el) {
+  state.open = null;
+  // Leaves the way it came in: back out to the right.
+  el.classList.add("leaving");
+  setTimeout(() => el.remove(), 240);
+}
+
+function drawer(a, ctx, { animate }) {
+  const close = h("button", { class: "icon-btn", "aria-label": "Close details" }, icon("x"));
+  const status = h("select", { class: "status-select s-" + slug(a.status), "aria-label": "Status", value: a.status, onchange: (e) => setStatus(a.url, e.target.value, ctx) },
+    STAGES.map((s) => h("option", { value: s }, s)));
+
+  // Notes save as you type (after a short pause), so there's no Save button to forget.
+  const saved = h("span", { class: "muted small", "aria-live": "polite" });
+  const notes = h("textarea", { rows: 6, placeholder: "Recruiter name, interview dates, what to prepare…", value: a.notes || "", "aria-label": "Notes" });
+  let timer;
+  notes.oninput = () => {
+    clearTimeout(timer);
+    saved.textContent = "";
+    timer = setTimeout(async () => {
+      await send("track", { app: { url: a.url, notes: notes.value } });
+      saved.textContent = "Saved";
+    }, 600);
+  };
+
+  const timeline = [...(a.history || [])].reverse();
+  const docs = h("div", { class: "drawer-docs" });
+  send("getArtifacts", { url: a.url })
+    .then((art) => {
+      const co = (a.company || "job").replace(/\W+/g, "_");
+      const btns = [
+        art.tailoredPdf && h("button", { class: "btn small", onclick: () => downloadBase64(art.tailoredPdf, `Resume_${co}.pdf`) }, icon("documents", "sm"), "Tailored resume"),
+        art.coverLetterPdf && h("button", { class: "btn small", onclick: () => downloadBase64(art.coverLetterPdf, `Cover_Letter_${co}.pdf`) }, icon("documents", "sm"), "Cover letter"),
+      ].filter(Boolean);
+      docs.replaceChildren(...(btns.length ? btns : [h("p", { class: "muted small" }, "No tailored resume or cover letter for this job yet.")]));
+    })
+    .catch(() => {});
+
+  const el = h("aside", { class: "drawer" + (animate ? " entering" : ""), role: "dialog", "aria-label": `${a.title || "Job"} details` },
+    h("div", { class: "drawer-head" },
+      companyLogo(a.company || a.title, "lg", { url: a.url, logo: !!a.company }),
+      h("div", { class: "grow" }, h("h2", {}, a.title || "Untitled job"), h("div", { class: "muted" }, [a.company, a.location].filter(Boolean).join(" · "))),
+      close
+    ),
+    h("div", { class: "drawer-actions" },
+      status,
+      h("a", { class: "btn", href: a.url, target: "_blank", rel: "noopener" }, icon("external", "sm"), "Open posting")
+    ),
+    h("dl", { class: "drawer-dates" },
+      h("dt", {}, "Saved"), h("dd", {}, fmtDate(a.createdAt) || "–"),
+      h("dt", {}, "Applied"), h("dd", {}, fmtDate(a.appliedAt) || "Not yet"),
+      h("dt", {}, "Last update"), h("dd", {}, fmtDate(a.updatedAt) || "–")
+    ),
+    h("section", {}, h("div", { class: "drawer-sec-head" }, h("h3", {}, "Notes"), saved), notes),
+    h("section", {}, h("h3", {}, "Timeline"),
+      timeline.length
+        ? h("ol", { class: "timeline" }, timeline.map((t) => h("li", {}, h("span", { class: "stage-dot s-" + slug(t.status), "aria-hidden": "true" }), h("span", { class: "grow" }, `Moved to ${t.status}`), h("span", { class: "muted small" }, fmtDate(t.at)))))
+        : h("p", { class: "muted small" }, "Status changes show up here.")
+    ),
+    h("section", {}, h("h3", {}, "Documents"), docs),
+    h("button", { class: "btn ghost danger drawer-remove", onclick: () => remove(a, ctx) }, icon("trash", "sm"), "Remove from tracker")
+  );
+  close.onclick = () => closeDrawer(el);
+  el.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer(el));
+  if (animate) requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("entering")));
+  return el;
+}
+
+async function remove(a, ctx) {
+  await send("untrack", { url: a.url });
+  if (state.open === a.url) state.open = null;
+  toast("Removed from tracker.");
+  ctx.refresh();
+}
+
+// ---------- Add / export ----------
 function addJob() {
   const url = h("input", { type: "url", placeholder: "https://…", required: true });
   const title = h("input", { placeholder: "Software Engineer Intern" });
   const company = h("input", { placeholder: "Company" });
-  const status = h("select", {}, STATUSES.map((s) => h("option", { value: s }, s)));
+  const status = h("select", {}, STAGES.map((s) => h("option", { value: s }, s)));
   modal("Add a job", h("div", { class: "form-grid" }, field("Job link", url, "full"), field("Title", title), field("Company", company), field("Status", status)), [
     { label: "Cancel" },
     {

@@ -43,3 +43,20 @@ test("the tab lists built-in common questions the user hasn't saved", () => {
   assert.equal(list.filter((x) => /travel/.test(x.q)).length, 1, "no duplicate of a saved question");
   assert.equal(withCommonQuestions([]).length, COMMON_QUESTIONS.length);
 });
+
+test("passwords and other secrets are never learned, shown, or reused", async () => {
+  const { isSensitiveQuestion, withoutSensitive } = await import("../src/lib/answers.js");
+  for (const q of ["Password", "Verify New Password *", "Enter your PIN", "Verification code", "Social Security Number", "Security question answer", "Credit card number"]) {
+    assert.ok(isSensitiveQuestion(q), q);
+  }
+  for (const q of ["Are you willing to travel for work?", "Do you have a valid driver's license?", "Spinning up new teams: interested?"]) {
+    assert.ok(!isSensitiveQuestion(q), q);
+  }
+  const stored = [{ q: "Password", a: "hunter2", learned: true }, { q: "What is your notice period?", a: "Two weeks" }];
+  assert.deepEqual(withoutSensitive(stored).map((x) => x.q), ["What is your notice period?"]);
+  const merged = mergeAnswers(stored, [{ q: "Verify New Password", a: "hunter2" }, { q: "Are you open to relocation?", a: "Yes" }]);
+  assert.ok(!merged.some((x) => /password/i.test(x.q)), "old and new passwords dropped");
+  assert.ok(merged.some((x) => /relocation/.test(x.q)));
+  assert.equal(findAnswer("Password", stored), undefined);
+  assert.ok(!withCommonQuestions(stored).some((x) => x.q === "Password"));
+});

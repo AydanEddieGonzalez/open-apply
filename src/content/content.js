@@ -193,6 +193,10 @@
         }
       }
 
+      // Questions OpenApply couldn't answer are the ones worth learning: when the user answers one,
+      // it's saved to Common questions for next time.
+      watchUnanswered();
+
       summary.fields = fieldChecklist(how, summary.sections);
       await OA.send("filled", { url, job, summary }).catch(() => {});
       watchForSubmit(job);
@@ -329,24 +333,68 @@
     return ""; // textareas (essays), files, custom widgets
   }
 
-  // Saves the user's answers on this page for next time (Career hub -> Common questions). Runs when
-  // they submit or move to the next step. Questions the profile already answers (name, email, EEO,
-  // sponsorship, ...) and consent boxes aren't kept; neither are work / education entries.
+  // A question worth learning: one the profile doesn't cover, that isn't consent, an essay, a file, or
+  // part of a work / education entry.
+  function learnable(f) {
+    const label = (f.label || "").replace(/\s*\*\s*$/, "").trim();
+    return (
+      f.el.type !== "password" && // never learn a password (the background also drops PIN / code / SSN-style questions)
+      label.length >= 6 && label.length <= 200 &&
+      !["textarea", "file"].includes(f.kind) &&
+      !f.el.closest("[data-oa-section]") &&
+      !OA.isConsentField(f) &&
+      !OA.ruleCovers({ label, name: f.name })
+    );
+  }
+
+  const toAnswer = (f) => {
+    const a = answerText(f);
+    const q = (f.label || "").replace(/\s*\*\s*$/, "").trim();
+    return a ? { q, a, kind: /^(yes|no)$/i.test(a) ? "yesno" : "text" } : null;
+  };
+
+  // After a fill: every learnable question still empty is one OpenApply (and the AI) didn't know.
+  // Mark it, and save the user's answer as soon as they give it (no need to wait for Submit).
+  function watchUnanswered() {
+    for (const f of collect()) {
+      if (OA.hasValue(f) || !learnable(f)) continue;
+      f.el.dataset.oaAsk = "1";
+      if (f.el.dataset.oaAskWired) continue;
+      f.el.dataset.oaAskWired = "1";
+      let timer;
+      const save = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const answer = toAnswer(f);
+          if (answer) OA.send("rememberAnswers", { answers: [answer] }).catch(() => {});
+        }, 400);
+      };
+      // change: selects, radios, checkboxes; focusout: text after typing; click: button-style
+      // choices (Ashby yes/no, Workday dropdowns pick an option elsewhere, so their change shows on click).
+      for (const el of f.els || [f.el]) {
+        el.addEventListener("change", save);
+        if (f.kind === "text" || f.kind === "combobox") el.addEventListener("focusout", save);
+      }
+      if (f.el.tagName !== "INPUT" && f.el.tagName !== "SELECT") {
+        f.el.addEventListener("click", () => setTimeout(save, 300));
+        document.addEventListener("click", (e) => !f.el.contains(e.target) && f.el.getAttribute("aria-haspopup") && setTimeout(save, 300), true);
+      }
+    }
+  }
+
+  // On submit / next step: the answers to questions OpenApply didn't know, all at once (the
+  // per-field saves above cover most; this catches widgets that don't fire change events).
   let lastRemembered = 0;
   function rememberAnswers() {
     if (Date.now() - lastRemembered < 1500) return; // a click and a submit event for one action
     lastRemembered = Date.now();
-    let snapshot = [];
+    let answers = [];
     try {
-      snapshot = collect()
-        .filter((f) => !f.el.closest("[data-oa-section]") && !OA.isConsentField(f))
-        .map((f) => ({ label: (f.label || "").replace(/\s*\*\s*$/, "").trim(), name: f.name, kind: f.kind, a: answerText(f) }))
-        .filter((x) => x.a && x.label.length >= 6 && x.label.length <= 200);
+      answers = collect()
+        .filter((f) => f.el.dataset.oaAsk && learnable(f))
+        .map(toAnswer)
+        .filter(Boolean);
     } catch {}
-    if (!snapshot.length) return;
-    const answers = snapshot
-      .filter((x) => !OA.ruleCovers({ label: x.label, name: x.name }))
-      .map((x) => ({ q: x.label, a: x.a, kind: /^(yes|no)$/i.test(x.a) ? "yesno" : "text" }));
     if (answers.length) OA.send("rememberAnswers", { answers }).catch(() => {});
   }
 

@@ -181,6 +181,7 @@ GH_EDGE_PAGE = """<!doctype html><html><head><title>Edge</title></head><body>
   <label for="excel">What does engineering excellence mean to you?</label><textarea id="excel"></textarea>
   <label for="travel">Are you comfortable traveling for work? *</label>
   <select id="travel" required><option>Select...</option><option>Yes</option><option>No</option></select>
+  <label for="pw">Create a password *</label><input id="pw" type="password">
   <label for="startup">Do you enjoy working at early-stage startups?</label>
   <select id="startup"><option>Select...</option><option>Yes</option><option>No</option></select>
   <label><input type="checkbox" id="gdpr"> I accept the data processing notice</label>
@@ -366,23 +367,36 @@ function wireDate(wrap) {
 }
 document.querySelectorAll(".date").forEach(wireDate);
 // Skills prompt: Enter searches a catalog; clicking a result adds it as a selected item.
-const CATALOG = ["Python", "Java", "JavaScript", "PyTorch", "SQL", "Rust", "Go (Programming Language)", "Google Cloud Platform"];
+// Like Workday: the 1st Enter searches and highlights the first result, arrows move the highlight,
+// the 2nd Enter adds the highlighted result. Clicking a result does nothing here (the strict case).
+const CATALOG = ["Python", "JavaScript", "Java", "PyTorch", "SQL", "Rust", "Google Cloud Platform", "Go (Programming Language)"];
 const skillIn = document.getElementById("skillin");
+const box = document.getElementById("skillopts");
+let active = -1;
+const shown = () => [...box.children];
+const paint = () => shown().forEach((o, i) => o.setAttribute("aria-selected", String(i === active)));
+skillIn.addEventListener("input", () => { box.innerHTML = ""; active = -1; });
 skillIn.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && shown().length) { active = Math.min(active + 1, shown().length - 1); paint(); return; }
+  if (e.key === "ArrowUp" && shown().length) { active = Math.max(active - 1, 0); paint(); return; }
   if (e.key !== "Enter") return;
+  if (shown().length && active >= 0) {
+    const c = shown()[active].textContent;
+    document.getElementById("skillsel").insertAdjacentHTML("beforeend", '<div data-automation-id="selectedItem">' + c + "</div>");
+    box.innerHTML = ""; skillIn.value = ""; active = -1;
+    return;
+  }
   const q = skillIn.value.trim().toLowerCase();
-  const box = document.getElementById("skillopts");
   box.innerHTML = "";
   for (const c of CATALOG.filter((c) => q && c.toLowerCase().includes(q))) {
     const o = document.createElement("div");
     o.setAttribute("data-automation-id", "promptOption");
+    o.setAttribute("role", "option");
     o.textContent = c;
-    o.onclick = () => {
-      document.getElementById("skillsel").insertAdjacentHTML("beforeend", '<div data-automation-id="selectedItem">' + c + "</div>");
-      box.innerHTML = ""; skillIn.value = "";
-    };
     box.appendChild(o);
   }
+  active = shown().length ? 0 : -1;
+  paint();
 });
 document.getElementById("add").onclick = () => setTimeout(() => {
   const list = document.querySelector(".entries");
@@ -721,11 +735,63 @@ def main():
         check(st.get("autoConsent") is True and st["keys"]["anthropic"] == "sk-ant-test", "#20 saving the AI card keeps a behavior toggled after render")
         sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); settings.autoConsent = false; await chrome.storage.local.set({ settings }); }")
 
-        app.goto(base + "#tracker"); app.wait_for_selector(".table")
-        check(app.locator(".table tbody tr").count() >= 2, "tracker lists applications")
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+        applied_col = app.locator(".board-col[data-stage='Applied']")
+        check(applied_col.locator(".board-card").count() >= 2, "tracker board lists applied jobs in the Applied column")
         app.wait_for_timeout(800)
-        check(app.locator(".table .co-logo.has-img").count() == 0, "404 icon (Acme) keeps initials, not the placeholder")
+        check(app.locator(".board .co-logo.has-img").count() == 0, "404 icon (Acme) keeps initials, not the placeholder")
+        check("Response rate" in app.inner_text(".tracker-stats") and "Applied" in app.inner_text(".tracker-stats"), "pipeline summary shown")
         shot("tracker")
+        # Drag a card to Interviewing: the status changes and lands in the job's history.
+        card = applied_col.locator(".board-card").first
+        moved_title = card.locator(".board-card-title").inner_text()
+        card.drag_to(app.locator(".board-col[data-stage='Interviewing']"))
+        app.wait_for_function("() => document.querySelector(\".board-col[data-stage='Interviewing'] .board-card\")", timeout=5000)
+        tr = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker")
+        moved = next(t for t in tr if t.get("title") == moved_title)
+        check(moved["status"] == "Interviewing" and moved["history"][-1]["status"] == "Interviewing", f"drag to Interviewing moves the job and records it ({moved['status']})")
+        # The drawer: notes save as you type, the timeline shows the move, Escape closes it.
+        app.locator(".board-col[data-stage='Interviewing'] .board-card").first.click()
+        app.wait_for_selector(".drawer:not(.entering)")
+        check("Moved to Interviewing" in app.inner_text(".drawer .timeline"), "drawer timeline shows the status change")
+        app.fill(".drawer textarea", "Recruiter: Sam. Onsite Friday.")
+        app.wait_for_function("() => document.querySelector('.drawer [aria-live]')?.textContent === 'Saved'", timeout=5000)
+        tr = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker")
+        check(next(t for t in tr if t.get("title") == moved_title).get("notes") == "Recruiter: Sam. Onsite Friday.", "drawer notes saved")
+        app.screenshot(path="/tmp/oa-app-tracker-drawer.png")
+        app.focus(".drawer textarea"); app.keyboard.press("Escape")
+        app.wait_for_timeout(400)
+        check(app.locator(".drawer").count() == 0, "Escape closes the drawer")
+        # List and Flow views.
+        app.click(".tracker-page .segmented button:has-text('List')")
+        app.wait_for_selector(".tracker-page .table")
+        check(app.locator(".tracker-page .table tbody tr").count() >= 2, "list view lists applications")
+        app.click(".tracker-page .segmented button:has-text('Flow')")
+        app.wait_for_selector(".flow-svg")
+        labels = app.locator(".flow-label-name").all_text_contents()
+        check("Applied" in labels and "Interviewing" in labels, f"flow chart shows stages ({labels})")
+        app.locator(".flow-link").first.hover()
+        check("job" in app.inner_text(".flow-tip"), "hovering a flow band explains it")
+        check("Ghosted" in app.inner_text(".flow-legend") or "Waiting" in app.inner_text(".flow-legend"), "flow legend names outcomes")
+        app.wait_for_timeout(300); app.screenshot(path="/tmp/oa-app-tracker-flow.png")
+        app.click("button:has-text('Show as table')")
+        check(app.locator(".flow-table tbody tr").count() >= 1, "flow has a table view")
+        # A fuller pipeline, for the screenshot: labels must not collide.
+        saved_tracker = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker")
+        sw.evaluate("""() => { const now = Date.now(), d = 86400000; const mk = (i, status, ago, history) =>
+            ({ url: 'https://x.co/' + i, title: 'Job ' + i, company: 'Co ' + i, status, appliedAt: now - ago * d, createdAt: now - ago * d, history });
+          const H = (...s) => s.map((status) => ({ status, at: now }));
+          return chrome.storage.local.set({ tracker: [
+            mk(1, 'Applied', 3), mk(2, 'Applied', 5), mk(3, 'Applied', 45), mk(4, 'Applied', 60), mk(5, 'Applied', 40),
+            mk(6, 'Rejected', 10), mk(7, 'Rejected', 12), mk(8, 'Screen', 8, H('Applied', 'Screen')),
+            mk(9, 'Rejected', 20, H('Applied', 'Screen', 'Interviewing', 'Rejected')), mk(10, 'Interviewing', 9, H('Applied', 'Screen', 'Interviewing')),
+            mk(11, 'Offer', 25, H('Applied', 'Interviewing', 'Offer')), mk(12, 'Accepted', 30, H('Applied', 'Screen', 'Interviewing', 'Offer', 'Accepted')) ] }); }""")
+        app.click("button:has-text('Show chart')")
+        app.wait_for_timeout(600)
+        app.screenshot(path="/tmp/oa-app-tracker-flow-full.png")
+        sw.evaluate("(t) => chrome.storage.local.set({ tracker: t })", saved_tracker)
+        app.wait_for_timeout(400)
+        app.click(".tracker-page .segmented button:has-text('Board')")
         app.goto(base + "#autopilot"); app.wait_for_selector(".ap-grid")
         shot("autopilot")
         # Removing a queued job updates the list right away (no refresh needed).
@@ -870,13 +936,19 @@ def main():
         check(edge.eval_on_selector("#excel", "e => e.value") == "", "#3 'excellence' essay not filled with a phone number")
         check(not edge.eval_on_selector("#gdpr", "e => e.checked"), "#7 'I accept the data processing notice' left unchecked")
         check(edge.eval_on_selector("#travel", "e => e.options[e.selectedIndex].text") == "Yes", "saved common answer fills a differently worded question")
-        # The user answers a new question and submits: it's learned for next time.
+        # The AI left this one blank; the user answers it: saved right away, before any Submit.
+        check(edge.eval_on_selector("#pw", "e => e.value") == "", "autofill never fills a password")
+        edge.fill("#pw", "hunter2!secret"); edge.locator("#pw").blur()
         edge.select_option("#startup", "Yes")
+        edge.wait_for_timeout(900)
+        answers = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.answers")
+        learned = [a for a in answers if a.get("learned")]
+        check(any(a["q"] == "Do you enjoy working at early-stage startups?" and a["a"] == "Yes" for a in learned), f"answer to a question the AI didn't know is learned as soon as it's given ({learned})")
+        check(not any("graduate" in a["q"] for a in answers), "questions the AI answered aren't added to Common questions")
+        check(not any("password" in a["q"].lower() or a["a"] == "hunter2!secret" for a in answers), "a typed password is never saved to Common questions")
         edge.click("#submit_app")
         edge.wait_for_timeout(800)
         answers = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.answers")
-        learned = [a for a in answers if a.get("learned")]
-        check(any(a["q"] == "Do you enjoy working at early-stage startups?" and a["a"] == "Yes" for a in learned), f"answer learned on submit ({learned})")
         check(not any(a["q"] in ("First Name", "Are you comfortable traveling for work?") and a.get("learned") for a in answers) and
               not any("First Name" in a["q"] for a in answers), "profile-covered and already-saved questions aren't duplicated")
         check(not any(a["q"] in ("Preferred office", "Home state") for a in answers),

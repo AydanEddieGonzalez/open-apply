@@ -1,5 +1,7 @@
 // Thin wrappers over chrome.storage.local. Everything stays on the user's machine.
 
+import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
+
 export const DEFAULT_SETTINGS = {
   provider: "anthropic", // anthropic | openai | gemini
   models: {
@@ -179,9 +181,10 @@ export async function getAllJobArtifacts() {
 
 // ---- Tracker ----
 
+// Older entries may carry statuses from before the Simplify-style stages; read them as the new ones.
 export async function getTracker() {
   const { tracker } = await chrome.storage.local.get("tracker");
-  return tracker || [];
+  return (tracker || []).map((a) => (STAGES.includes(a.status) ? a : { ...a, status: normalizeStatus(a.status) }));
 }
 
 export function upsertApplication(app) {
@@ -189,8 +192,9 @@ export function upsertApplication(app) {
     const tracker = await getTracker();
     const key = jobKey(app.url);
     const i = tracker.findIndex((a) => jobKey(a.url) === key);
-    if (i >= 0) tracker[i] = { ...tracker[i], ...app, updatedAt: Date.now() };
-    else tracker.unshift({ status: "Saved", createdAt: Date.now(), updatedAt: Date.now(), ...app });
+    // Status changes are recorded (app.history), which the tracker's flow chart reads.
+    if (i >= 0) tracker[i] = { ...tracker[i], ...withHistory(tracker[i], app), updatedAt: Date.now() };
+    else tracker.unshift({ createdAt: Date.now(), updatedAt: Date.now(), ...withHistory(null, { status: "Saved", ...app }) });
     await chrome.storage.local.set({ tracker });
     return tracker;
   });

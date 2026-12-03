@@ -57,7 +57,8 @@ export function jobs({ force = false } = {}) {
   return store.jobsPromise;
 }
 
-export const streak = () => computeStreak(store.activity, store.tracker.filter((a) => a.status === "Applied").map((a) => a.appliedAt));
+// Every application counts toward its day, whatever stage it has moved on to since.
+export const streak = () => computeStreak(store.activity, store.tracker.map((a) => a.appliedAt));
 
 export const trackerEntry = (url, jobKeyFn) => store.tracker.find((a) => jobKeyFn(a.url) === jobKeyFn(url));
 

@@ -15,7 +15,7 @@ function steps() {
     { id: "profile", ic: "user", title: "Complete your profile", desc: "Add details to autofill more of every application.", done: !!(p.firstName && p.email && p.phone && hasStructuredResume(p)), href: "#profile" },
     { id: "prefs", ic: "target", title: "Set job preferences", desc: "Roles, job types, and locations shape your matches.", done: !!(prefs.roles?.length || prefs.jobTypes?.length), href: "#profile/preferences" },
     { id: "explore", ic: "list", title: "Explore your matches", desc: "Browse jobs picked for you from thousands of listings.", done: Object.keys(store.activity).length > 0, href: "#matches" },
-    { id: "apply", ic: "autopilot", title: "Autofill your first application", desc: "Open a posting and let OpenApply fill it. You review and submit.", done: store.tracker.some((a) => a.status !== "Saved"), href: "#jobs" },
+    { id: "apply", ic: "autopilot", title: "Autofill your first application", desc: "Open a posting and let OpenApply fill it. You review and submit.", done: store.tracker.some((a) => a.filledAt || a.status !== "Saved"), href: "#jobs" },
   ];
 }
 

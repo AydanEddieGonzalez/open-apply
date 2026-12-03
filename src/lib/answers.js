@@ -20,6 +20,14 @@ export const COMMON_QUESTIONS = [
 
 const MAX_ANSWERS = 200;
 
+// Secrets are never kept or reused: passwords (Workday's account step), PINs, verification codes,
+// security questions, and ID / card / bank numbers.
+const SENSITIVE_RE = /pass(word|code|phrase)|\bpin\b|verif(y|ication) code|one[- ]time|\botp\b|security (question|answer)|secret|social security|\bssn\b|\bsin\b|card number|credit card|\bcvv\b|\bcvc\b|routing|account number|\biban\b/i;
+export const isSensitiveQuestion = (q) => SENSITIVE_RE.test(String(q || ""));
+
+// The saved answers without any secret that got in before this filter existed.
+export const withoutSensitive = (answers = []) => answers.filter((x) => !isSensitiveQuestion(x.q));
+
 // Words that carry no meaning for matching questions to each other.
 const STOP = new Set(
   "a an the of in on at to for and or with by from is are am be been do does did you your yours i me my we our us this that these those it its if can could would will should please any have has had currently there here what which who how when where whether".split(" ")
@@ -55,8 +63,9 @@ export function similarity(a, b) {
 export function findAnswer(question, answers = []) {
   let best;
   let bestScore = 0;
+  if (isSensitiveQuestion(question)) return undefined;
   for (const it of answers) {
-    if (!String(it.a ?? "").trim()) continue;
+    if (!String(it.a ?? "").trim() || isSensitiveQuestion(it.q)) continue;
     const s = similarity(question, it.q);
     if (s > bestScore) {
       bestScore = s;
@@ -69,11 +78,11 @@ export function findAnswer(question, answers = []) {
 // Answers learned from an application, merged in: a question already saved (same wording or
 // close to it) gets the new answer; a new question is added and marked learned.
 export function mergeAnswers(existing = [], learned = [], now = Date.now()) {
-  const out = existing.map((x) => ({ ...x }));
+  const out = withoutSensitive(existing).map((x) => ({ ...x }));
   for (const { q, a, kind } of learned) {
     const question = String(q || "").replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim();
     const answer = String(a ?? "").trim();
-    if (!question || !answer || answer.length > 300) continue;
+    if (!question || !answer || answer.length > 300 || isSensitiveQuestion(question)) continue;
     const match = out.find((x) => x.q === question || similarity(question, x.q) >= 0.8);
     if (match) Object.assign(match, { a: answer, updatedAt: now });
     else out.push({ q: question, a: answer, kind: kind || (/^(yes|no)$/i.test(answer) ? "yesno" : "text"), learned: true, updatedAt: now });
@@ -85,5 +94,5 @@ export function mergeAnswers(existing = [], learned = [], now = Date.now()) {
 // question they don't have yet (unanswered).
 export function withCommonQuestions(answers = []) {
   const extra = COMMON_QUESTIONS.filter((c) => !answers.some((x) => x.q === c.q || similarity(c.q, x.q) >= 0.8)).map((c) => ({ ...c, a: "" }));
-  return [...answers, ...extra];
+  return [...withoutSensitive(answers), ...extra];
 }
