@@ -37,40 +37,7 @@
   --t-press: 100ms;
   --t-ui: 160ms;
   --material: color-mix(in srgb, var(--surface) 74%, transparent);
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111317;
-    --surface: #191c21;
-    --sunken: #15181c;
-    --chip: #242830;
-    --ink: #e9ebef;
-    --ink-2: #c4c9d1;
-    --muted: #9aa2ae;
-    --line: #2a2f37;
-    --line-strong: #39404a;
-    --brand: #2fa36b;
-    --brand-hover: #3bb87b;
-    --brand-soft: #173326;
-    --brand-softer: #14251d;
-    --brand-ink: #6fd3a0;
-    --band: #1d5a3c;
-    --on-brand: #06140d;
-    --ai: #a184ff;
-    --ai-soft: #2a2343;
-    --need: #e2a92b;
-    --need-ink: #f0c46a;
-    --need-soft: #352a12;
-    --danger: #ef6b63;
-    --danger-soft: #3a1c1a;
-    --info-soft: #1c2a40;
-    --info-ink: #8fb4f0;
-    --focus: #79a6ff;
-    --shadow: none;
-    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
-    color-scheme: dark;
-  }
+  color-scheme: light; /* light only, by design */
 }
 
 * { box-sizing: border-box; }
@@ -115,7 +82,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .ic.ok svg { fill: var(--brand); stroke: var(--surface); }
 .ic.warn { color: var(--need); width: 16px; height: 16px; }
 
-.logo-mark { width: 30px; height: 30px; border-radius: 8px; background: var(--brand); box-shadow: inset 0 -10px 0 var(--ai), inset 0 -15px 0 var(--need); flex: none; }
+/* The mark: a form checkbox left open at one corner, with the check leaving through it (src/icons/logo.svg). */
+.logo-mark { display: block; width: 30px; height: 30px; flex: none; }
 
 /* ---------- Top nav ---------- */
 /* Translucent material: content scrolls under the bar instead of being cut off by an opaque strip. */
@@ -126,7 +94,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 }
 .topnav-inner { max-width: 1480px; margin: 0 auto; padding: 0 32px; height: var(--nav-h); display: flex; align-items: stretch; gap: 28px; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 750; font-size: 1.3125rem; letter-spacing: -0.028em; }
-.brand .logo-mark { width: 26px; height: 26px; border-radius: 7px; }
+.brand .logo-mark { width: 28px; height: 28px; }
 .mainnav { display: flex; align-items: stretch; gap: 2px; margin-left: 8px; }
 .mainnav a {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0 14px;
@@ -612,6 +580,62 @@ h2.big { font-size: 1.3125rem; letter-spacing: -0.016em; margin-bottom: 22px; }
 .company-list { list-style: none; margin: 16px 0 0; padding: 0; }
 .company-list li { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
 
+/* ==================================================================================
+   Finish
+   Quiet by default: solid white surfaces, hairline borders, one soft shadow, and color only
+   where it means something (green = from your profile / primary, violet = AI, amber = needs you).
+   The one piece of glass is the floating nav, because content really does scroll under it.
+   ================================================================================== */
+:root {
+  --bg: #f4f5f7;
+  --line: #e5e7eb;
+  --line-strong: #d4d8dd;
+  --fill: rgba(15, 23, 42, 0.04);
+  --material: rgba(255, 255, 255, 0.84);
+  --nav-h: 72px;
+  --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+body { font-family: var(--font-text); -webkit-font-smoothing: antialiased; }
+h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .split-text h2, .gs-head h2, h2.big, .mode-btn {
+  font-family: var(--font-display);
+}
+
+/* Floating nav: the only glass on the page. */
+.topnav { padding: 12px 16px 0; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; pointer-events: none; }
+.topnav-inner {
+  pointer-events: auto; height: calc(var(--nav-h) - 12px); border-radius: 20px; padding: 0 12px 0 20px; gap: 20px; align-items: center;
+  background: var(--material); backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -14px rgba(15, 23, 42, 0.14);
+}
+.brand { font-size: 1.1875rem; }
+.mainnav { position: relative; isolation: isolate; align-self: center; height: 40px; padding: 3px; gap: 2px; margin-left: 4px; border-radius: 999px; background: var(--fill); }
+.mainnav a { flex-direction: row; gap: 7px; padding: 0 14px; border: 0; border-radius: 999px; font-size: 0.875rem; font-weight: 550; color: var(--muted); }
+.mainnav a .ic { width: 18px; height: 18px; }
+.mainnav a.active { color: var(--ink); font-weight: 600; border: 0; }
+/* The current page sits on a plain white pill that slides when you change pages. */
+.nav-lens {
+  position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 0; width: var(--w, 0); transform: translateX(var(--x, 0));
+  border-radius: 999px; background: var(--surface); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  opacity: 0; transition: transform 360ms var(--ease), width 360ms var(--ease), opacity 160ms ease;
+}
+.mainnav.lens-on .nav-lens { opacity: 1; }
+.mainnav.lens-still .nav-lens { transition: opacity 160ms ease; }
+
+/* Home: a plain welcome on the page, no colored band. */
+.home-band { background: none; padding: 40px 32px 0; }
+.home-band h1 { color: var(--ink); font-size: 2.25rem; margin-bottom: 20px; }
+.home-body { padding-top: 28px; }
+
+/* Company logos: the company's icon on a white tile; colored initials when there isn't one. */
+.co-logo { border-radius: 12px; overflow: hidden; }
+.co-logo.lg { border-radius: 14px; }
+.co-logo.sm { border-radius: 10px; }
+.co-logo img { display: none; width: 62%; height: 62%; object-fit: contain; }
+.co-logo.has-img { background: var(--surface) !important; box-shadow: inset 0 0 0 1px var(--line); }
+.co-logo.has-img img { display: block; }
+.co-logo.has-img .co-initials { display: none; }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1200px) {
   .jobs-split { grid-template-columns: 420px minmax(0, 1fr); }
@@ -628,7 +652,10 @@ h2.big { font-size: 1.3125rem; letter-spacing: -0.016em; margin-bottom: 22px; }
   .mainnav { margin-left: 0; overflow-x: auto; }
   .mainnav a { padding: 0 8px; font-size: 0.75rem; }
   .page, .home-body { padding: 20px 16px 64px; }
-  .home-band { padding: 32px 16px; }
+  :root { --nav-h: 64px; }
+  .topnav { padding: 8px 8px 0; }
+  .topnav-inner { border-radius: 18px; }
+  .home-band { padding: 24px 16px 0; }
   .home-band h1 { font-size: 1.875rem; }
   .card { padding: 22px 18px; }
   .jobs-split { grid-template-columns: 1fr; height: auto; }
@@ -656,13 +683,14 @@ h2.big { font-size: 1.3125rem; letter-spacing: -0.016em; margin-bottom: 22px; }
   *:active { transform: none !important; }
   #toast, #toast.show { transform: translate(-50%, 0); transition: opacity 200ms ease; }
   .sw::after, .progress i, .step > .ic.sm { transition: none; }
+  .nav-lens, .seg-thumb { transition: opacity 160ms ease !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   :root { --material: var(--surface); }
-  .topnav, .results-head, .pager.floating { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .topnav-inner, .results-head, .pager.floating { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
   :root { --material: var(--surface); --line: var(--line-strong); --muted: var(--ink-2); }
-  .topnav { box-shadow: 0 1px 0 var(--ink-2); backdrop-filter: none; }
+  .topnav-inner { backdrop-filter: none; -webkit-backdrop-filter: none; border-color: var(--ink-2); }
   .card, .step, .filter-pill, .search { border-color: var(--ink-2); }
 }

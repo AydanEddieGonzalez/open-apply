@@ -19,7 +19,7 @@ OA.registerAdapter({
       const og = document.querySelector("meta[property='og:site_name']")?.content;
       company = og || decodeURIComponent(location.pathname.split("/").filter(Boolean)[0] || "").replace(/[-_]/g, " ");
     }
-    const description = OA.text(document.querySelector(".job__description, #content, #job-description, .job-post-content, main")) || "";
+    const description = OA.textWithoutForms(document.querySelector(".job__description, #content, #job-description, .job-post-content, main")) || "";
     const location_ = OA.text(document.querySelector(".job__location, .location"));
     return { title, company, description: description.slice(0, 20000), location: location_ };
   },

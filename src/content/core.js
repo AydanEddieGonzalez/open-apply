@@ -29,12 +29,21 @@
   };
 
   OA.text = (el) => (el?.innerText || el?.textContent || "").replace(/\s+/g, " ").trim();
+  // Description text without any application form inside it. On apply pages the description's
+  // wrapper (#content, main) often holds the form too, and its labels aren't the job description.
+  OA.textWithoutForms = (el) => {
+    if (!el) return "";
+    if (!el.querySelector("form, input, select, textarea")) return OA.text(el);
+    const c = el.cloneNode(true);
+    c.querySelectorAll("form, input, select, textarea, label, button, fieldset, script, style").forEach((n) => n.remove());
+    return (c.textContent || "").replace(/\s+/g, " ").trim();
+  };
   OA.norm = (s) =>
     (s || "")
       .toLowerCase()
       .normalize("NFD")
       .replace(/[̀-ͯ]/g, "")
-      .replace(/[^a-z0-9+#]+/g, " ")
+      .replace(/[^\p{L}\p{N}+#]+/gu, " ") // letters and digits from any script, not just a-z
       .trim();
 
   OA.isVisible = (el) => {
@@ -191,9 +200,12 @@
     decline: ["decline", "prefer not", "do not wish", "don t wish", "choose not", "not to answer", "do not want", "don t want", "rather not", "not disclose", "i don t want to answer"],
   };
 
+  const STOPWORDS = new Set(["a", "an", "the", "of", "in", "and", "or", "to", "for", "at", "on", "with", "s", "my", "your"]);
+
   OA.matchOption = (options, value) => {
     if (value == null || value === "" || !options?.length) return -1;
     const v = OA.norm(String(value));
+    if (!v) return -1; // "-", "?", "N/A"-like punctuation: matching it would pick an arbitrary option
     const opts = options.map((o) => OA.norm(o));
     let i = opts.indexOf(v);
     if (i >= 0) return i;
@@ -202,24 +214,29 @@
       i = opts.findIndex((o) => SYNONYMS.decline.some((s) => o.includes(s)));
       if (i >= 0) return i;
     }
-    // Yes / No
-    for (const key of ["yes", "no"]) {
+    // Yes / No. "No" first: "i do not" also starts with the "yes" phrase "i do".
+    for (const key of ["no", "yes"]) {
       if (SYNONYMS[key].some((s) => v === s || v.startsWith(s + " "))) {
         i = opts.findIndex((o) => o === key || o.startsWith(key + " ") || o.startsWith(key + ","));
         if (i >= 0) return i;
       }
     }
-    // Prefix / containment
-    i = opts.findIndex((o) => o.startsWith(v) || v.startsWith(o));
+    // Prefix / containment on whole words, so "man" never matches "woman" or "asian" "caucasian".
+    // A multi-word value may end mid-word ("san francisco ca" -> "san francisco california").
+    const words = (s) => ` ${s} `;
+    const prefixOf = (a, b) => b.startsWith(a + " ") || (a.includes(" ") && b.startsWith(a));
+    i = opts.findIndex((o) => o && (prefixOf(v, o) || prefixOf(o, v)));
     if (i >= 0) return i;
-    i = opts.findIndex((o) => o.includes(v) || (o.length > 3 && v.includes(o)));
+    i = opts.findIndex((o) => o && (words(o).includes(words(v)) || (o.length > 3 && words(v).includes(words(o)))));
     if (i >= 0) return i;
-    // Token overlap
-    const vt = new Set(v.split(" "));
+    // Token overlap, ignoring filler words ("master of science" must not match "master of business administration").
+    const content = (s) => s.split(" ").filter((t) => t && !STOPWORDS.has(t));
+    const vt = new Set(content(v));
     let best = -1;
     let bestScore = 0;
     opts.forEach((o, idx) => {
-      const ot = o.split(" ");
+      const ot = content(o);
+      if (!ot.length || !vt.size) return;
       const overlap = ot.filter((t) => vt.has(t)).length / Math.max(ot.length, vt.size);
       if (overlap > bestScore) {
         bestScore = overlap;
@@ -306,12 +323,17 @@
     input.files = dt.files;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    // Some uploaders listen for drop events on a dropzone instead.
-    const zone = input.closest("[class*='drop' i], [data-automation-id*='drop' i]");
+    // Some uploaders only listen for drop events on a dropzone. Drop only on a real dropzone (not a
+    // "dropdown" or "backdrop"), and only if the change event didn't already register the file,
+    // or uploaders that handle both would attach it twice.
+    const zone = input.closest("[class*='dropzone' i], [class*='drop-zone' i], [class*='file-drop' i], [data-automation-id*='drop' i]");
     if (zone) {
-      try {
-        zone.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: dt }));
-      } catch {}
+      await OA.sleep(400);
+      if (!OA.text(document.body).includes(file.name)) {
+        try {
+          zone.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: dt }));
+        } catch {}
+      }
     }
     return true;
   };
@@ -363,6 +385,20 @@
     }
   };
 
+  // A react-select style combobox shows its choice in a sibling "single-value" element. Look a few
+  // levels up for it, but stop at a wrapper that also holds another dropdown: that value isn't ours.
+  OA.comboHasValue = (el) => {
+    if (el.value?.trim()) return true;
+    let node = el.parentElement;
+    for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
+      const others = [...node.querySelectorAll("input[role='combobox'], [role='combobox'] input")].some((x) => x !== el);
+      if (others) break;
+      const single = node.querySelector("[class*='single-value'], [class*='singleValue']");
+      if (single && OA.text(single)) return true;
+    }
+    return false;
+  };
+
   OA.hasValue = (field) => {
     if (field.hasValue) return field.hasValue();
     const el = field.el;
@@ -378,11 +414,8 @@
         const t = (el.options[el.selectedIndex]?.text || "").trim();
         return t !== "" && !/^(select|choose|please (select|choose)|--|-$|none selected)/i.test(t);
       }
-      case "combobox": {
-        const ctl = el.closest("[class*='select__control'], [class*='container' i]");
-        const single = ctl?.querySelector("[class*='single-value'], [class*='singleValue']");
-        return !!(single && OA.text(single)) || !!el.value;
-      }
+      case "combobox":
+        return OA.comboHasValue(el);
       default:
         return !!el.value?.trim();
     }
@@ -393,8 +426,8 @@
   const RULES = [
     { re: /preferred.{0,10}name|nick ?name/i, get: (p) => p.preferredName || p.firstName },
     { re: /\bpronoun/i, get: (p) => p.pronouns },
-    { re: /sponsor/i, get: (p) => p.needsSponsorship },
-    { re: /authori[sz]ed|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i, get: (p) => p.workAuthorized },
+    { re: /sponsor/i, get: (p, label) => sponsorshipAnswer(p, label) },
+    { re: /authori[sz]ed|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i, get: (p, label) => authorizationAnswer(p, label) },
     { re: /hispanic|latin[oax]/i, get: (p) => p.hispanic, eeo: true },
     { re: /\brace\b|ethnic/i, get: (p) => p.race, eeo: true },
     { re: /veteran/i, get: (p) => p.veteran, eeo: true },
@@ -404,7 +437,8 @@
     { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName },
     { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" ") },
     { re: /e-?mail/i, get: (p) => p.email },
-    { re: /phone|mobile|cell/i, get: (p) => p.phone },
+    // "Mobile" / "Cell" only as a short label or next to "phone"/"number", not "mobile development" or "excellence".
+    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone },
     { re: /linked\s?in/i, get: (p) => p.linkedin },
     { re: /github/i, get: (p) => p.github },
     { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github },
@@ -428,6 +462,27 @@
     { re: /location|where (are you|do you) (located|live|based)|current(ly)? (located|based)/i, get: (p) => [p.city, p.state].filter(Boolean).join(", ") },
   ];
 
+  // The profile's eligibility answers are about the US. A question about another country is left
+  // for the AI (which is told the same) or the user.
+  const US_RE = /united states|\bu\.?s\.?a?\b|\bamerica/i;
+  const OTHER_COUNTRY_RE = /\b(canada|united kingdom|\bu\.?k\.?\b|britain|england|ireland|germany|france|netherlands|spain|italy|switzerland|sweden|denmark|norway|poland|portugal|europe|european union|\beu\b|india|singapore|australia|new zealand|japan|china|hong kong|korea|taiwan|israel|mexico|brazil|philippines|uae|dubai)\b/i;
+  const foreignCountry = (label) => OTHER_COUNTRY_RE.test(label) && !US_RE.test(label);
+  const flip = (yn) => (yn === "Yes" ? "No" : yn === "No" ? "Yes" : undefined);
+
+  function sponsorshipAnswer(p, label) {
+    if (foreignCountry(label)) return undefined;
+    // "Can you work without sponsorship?" asks the opposite of "Do you need sponsorship?"
+    if (/without|not (need|require)/i.test(label)) return flip(p.needsSponsorship);
+    return p.needsSponsorship;
+  }
+
+  function authorizationAnswer(p, label) {
+    if (foreignCountry(label)) return undefined;
+    // "Will you require work authorization?" is a sponsorship question.
+    if (/\b(require|need)\w*\b.{0,40}authori/i.test(label)) return p.needsSponsorship;
+    return p.workAuthorized;
+  }
+
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";
     const name = field.name || "";
@@ -436,7 +491,7 @@
     for (const rule of RULES) {
       if (longLabel && !rule.eeo && !/sponsor|authori/.test(rule.re.source)) continue;
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
-        const v = rule.get(profile);
+        const v = rule.get(profile, label || name);
         if (v) return v;
         return undefined;
       }
@@ -450,8 +505,27 @@
     return undefined;
   };
 
+  // Consent / legal attestations are never filled unless the user opts in (settings.autoConsent).
+  OA.CONSENT_RE = /\b(i agree|agree to|i accept|accept the|acknowledge|consent|terms (and|&) conditions|privacy (policy|notice)|data (processing|protection)|gdpr|certify|attest|i confirm|confirm that|hereby|i understand|i declare|by (checking|clicking|submitting|signing)|electronic signature|signature|e-?sign)\b/i;
+  const AGREE_OPTION_RE = /\b(agree|accept|acknowledge|consent|certify|confirm|understand)\b/i;
+  // A field counts as consent only when the field itself is the agreement: a checkbox, a signature
+  // box, or a choice whose options agree / say Yes. An EEO dropdown whose disclaimer happens to
+  // mention "consent" is still a normal question.
+  OA.isConsentField = (f) => {
+    if (!OA.CONSENT_RE.test(f.label || "")) return false;
+    if (f.kind === "checkbox" || f.kind === "text" || f.kind === "textarea") return true;
+    const opts = f.options || [];
+    if (!opts.length) return true;
+    return opts.some((o) => AGREE_OPTION_RE.test(o)) || opts.every((o) => /^(yes|no)\b/i.test(o.trim()));
+  };
+
   OA.isResumeField = (f) => /resume|cv\b|curriculum/i.test(f.label + " " + f.name) && !/cover/i.test(f.label + " " + f.name);
   OA.isCoverLetterField = (f) => /cover.?letter/i.test(f.label + " " + f.name);
+  // Upload fields that want some other document. A lone file field only gets the resume when it isn't one of these.
+  OA.isOtherDocField = (f) =>
+    /transcript|portfolio|writing sample|work sample|sample of|certificat|reference|recommendation|letter|photo|headshot|passport|visa|\bid\b|identification|diploma|license|licence|additional|supporting|other (doc|file)/i.test(
+      f.label + " " + (f.name || "")
+    );
 
   // ---------------- UI helpers ----------------
 
@@ -464,9 +538,11 @@
 
   OA.banner = ({ title, lines = [], actions = [], tally = null }) => {
     if (window.top !== window && !document.querySelector("form")) return;
-    document.getElementById("oa-banner")?.remove();
+    const previous = document.getElementById("oa-banner");
+    previous?.remove();
     const div = document.createElement("div");
     div.id = "oa-banner";
+    if (previous) div.style.animation = "none"; // already on screen: update in place, don't re-enter
     div.dataset.oaUi = "1";
     div.setAttribute("role", "status");
     div.innerHTML = `<div class="oa-banner-head"><span class="oa-mark"></span><strong></strong><button class="oa-x" title="Dismiss" aria-label="Dismiss">×</button></div><div class="oa-tally"></div><ul></ul><div class="oa-actions"></div>`;

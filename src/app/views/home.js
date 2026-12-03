@@ -89,7 +89,7 @@ export async function render() {
         h("div", { class: "card-head" }, h("h2", {}, "Recent applications"), h("a", { class: "link", href: "#tracker" }, "Open tracker")),
         recent.length
           ? h("ul", { class: "mini-list" }, recent.map((a) =>
-              h("li", {}, companyLogo(a.company, "sm"), h("div", { class: "grow" }, h("div", { class: "strong" }, a.title || a.url), h("div", { class: "muted small" }, a.company || "")), h("span", { class: "status-pill s-" + slug(a.status) }, a.status), h("span", { class: "muted small nowrap" }, fmtDate(a.appliedAt || a.updatedAt)))
+              h("li", {}, companyLogo(a.company, "sm", { url: a.url }), h("div", { class: "grow" }, h("div", { class: "strong" }, a.title || a.url), h("div", { class: "muted small" }, a.company || "")), h("span", { class: "status-pill s-" + slug(a.status) }, a.status), h("span", { class: "muted small nowrap" }, fmtDate(a.appliedAt || a.updatedAt)))
             ))
           : h("p", { class: "muted" }, "Nothing yet. Jobs you save or apply to show up here.")
       )

@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS = {
     gemini: "gemini-2.5-flash-lite",
   },
   keys: { anthropic: "", openai: "", gemini: "" },
+  showLogos: true, // company icons from DuckDuckGo's icon service (it sees company names); off = initials
   autoFitScore: true, // score fit with AI automatically when a job is opened (once per job, cached)
   autoTailor: true, // tailor resume automatically before filling
   autoCoverLetter: false, // generate a cover letter when a field asks for one
@@ -115,12 +116,21 @@ export async function saveProfile(profile) {
 
 // ---- Per-job artifacts (tailored resume, cover letter), keyed by job key ----
 
+// Query params that identify the job itself (everything else, like utm_*, is dropped).
+const JOB_PARAMS = ["gh_jid", "jobid", "job_id", "jid", "jk", "posting_id", "req", "reqid", "requisitionid"];
+
 export function jobKey(url) {
   try {
     const u = new URL(url);
-    // Strip query/hash and trailing "/apply" or "/application" so job page and form share a key.
-    let path = u.pathname.replace(/\/(apply|application)(\/.*)?$/, "").replace(/\/$/, "");
-    return u.host + path;
+    const params = new Map([...u.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
+    // Greenhouse embeds (/embed/job_app?for=acme&token=123) are the same job as /acme/jobs/123.
+    if (/(^|\.)greenhouse\.io$/.test(u.host) && params.get("token") && params.get("for")) {
+      return `${u.host}/${params.get("for")}/jobs/${params.get("token")}`;
+    }
+    // Strip hash and trailing "/apply" or "/application" so job page and form share a key.
+    const path = u.pathname.replace(/\/(apply|application)(\/.*)?$/, "").replace(/\/$/, "");
+    const ids = JOB_PARAMS.filter((k) => params.get(k)).map((k) => `${k}=${params.get(k)}`);
+    return u.host + path + (ids.length ? "?" + ids.join("&") : "");
   } catch {
     return url;
   }
@@ -132,12 +142,38 @@ export async function getJobArtifacts(url) {
   return res[key] || {};
 }
 
-export async function saveJobArtifacts(url, patch) {
+// Read-modify-write updates to one key run one at a time. Without this, two saves that overlap
+// (the fit score and tailoring finishing together) each read the old record and the second
+// write drops the first one's changes.
+const locks = new Map();
+function withLock(name, fn) {
+  const run = (locks.get(name) || Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  locks.set(name, tail);
+  tail.then(() => locks.get(name) === tail && locks.delete(name));
+  return run;
+}
+
+export function saveJobArtifacts(url, patch) {
   const key = "job:" + jobKey(url);
-  const current = (await chrome.storage.local.get(key))[key] || {};
-  const next = { ...current, ...patch, updatedAt: Date.now() };
-  await chrome.storage.local.set({ [key]: next });
-  return next;
+  return withLock(key, async () => {
+    const current = (await chrome.storage.local.get(key))[key] || {};
+    const next = { ...current, ...patch, updatedAt: Date.now() };
+    await chrome.storage.local.set({ [key]: next });
+    return next;
+  });
+}
+
+// Every per-job record, as { "job:<key>": artifacts }. Reads only those keys: a plain get(null)
+// would also load the multi-megabyte jobs cache. getKeys() needs Chrome 130; older versions read everything.
+export async function getAllJobArtifacts() {
+  const area = chrome.storage.local;
+  if (typeof area.getKeys !== "function") {
+    const all = await area.get(null);
+    return Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("job:")));
+  }
+  const keys = (await area.getKeys()).filter((k) => k.startsWith("job:"));
+  return keys.length ? area.get(keys) : {};
 }
 
 // ---- Tracker ----
@@ -147,21 +183,25 @@ export async function getTracker() {
   return tracker || [];
 }
 
-export async function upsertApplication(app) {
-  const tracker = await getTracker();
-  const key = jobKey(app.url);
-  const i = tracker.findIndex((a) => jobKey(a.url) === key);
-  if (i >= 0) tracker[i] = { ...tracker[i], ...app, updatedAt: Date.now() };
-  else tracker.unshift({ status: "Saved", createdAt: Date.now(), updatedAt: Date.now(), ...app });
-  await chrome.storage.local.set({ tracker });
-  return tracker;
+export function upsertApplication(app) {
+  return withLock("tracker", async () => {
+    const tracker = await getTracker();
+    const key = jobKey(app.url);
+    const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (i >= 0) tracker[i] = { ...tracker[i], ...app, updatedAt: Date.now() };
+    else tracker.unshift({ status: "Saved", createdAt: Date.now(), updatedAt: Date.now(), ...app });
+    await chrome.storage.local.set({ tracker });
+    return tracker;
+  });
 }
 
-export async function removeApplication(url) {
-  const key = jobKey(url);
-  const tracker = (await getTracker()).filter((a) => jobKey(a.url) !== key);
-  await chrome.storage.local.set({ tracker });
-  return tracker;
+export function removeApplication(url) {
+  return withLock("tracker", async () => {
+    const key = jobKey(url);
+    const tracker = (await getTracker()).filter((a) => jobKey(a.url) !== key);
+    await chrome.storage.local.set({ tracker });
+    return tracker;
+  });
 }
 
 // ---- Queue ----
@@ -243,11 +283,13 @@ export function computeStreak(activity, appliedTimes = [], now = Date.now()) {
   const done = (d) => (activity[d]?.length || 0) >= STREAK_VIEWS || applied.has(d);
   const today = dayStr(now);
   let streak = 0;
-  let t = now;
-  if (!done(today)) t -= 86400000;
-  while (done(dayStr(t))) {
+  // Step back by calendar day from noon: subtracting 24 hours skips a day across a DST change.
+  const d = new Date(now);
+  d.setHours(12, 0, 0, 0);
+  if (!done(today)) d.setDate(d.getDate() - 1);
+  while (done(dayStr(d.getTime()))) {
     streak++;
-    t -= 86400000;
+    d.setDate(d.getDate() - 1);
   }
   return { streak, todayDone: done(today), todayViews: activity[today]?.length || 0 };
 }

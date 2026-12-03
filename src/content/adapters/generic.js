@@ -17,7 +17,7 @@ OA.registerAdapter({
   getJob() {
     const title = OA.text(document.querySelector("h1")) || document.title;
     const company = document.querySelector("meta[property='og:site_name']")?.content || location.host.replace(/^www\.|^jobs\.|^careers\./, "").split(".")[0];
-    const description = OA.text(document.querySelector("[class*='description' i], article, main")) || OA.text(document.body).slice(0, 15000);
+    const description = OA.textWithoutForms(document.querySelector("[class*='description' i], article, main")) || OA.textWithoutForms(document.body).slice(0, 15000);
     return { title, company, description: description.slice(0, 20000) };
   },
 
@@ -41,7 +41,9 @@ OA.registerAdapter({
 
   submitButton() {
     const root = this.formRoot();
-    return root.querySelector("button[type='submit'], input[type='submit']") || [...root.querySelectorAll("button")].find((b) => /submit|apply/i.test(OA.text(b)));
+    // The text fallback must read like a submit button, not "Apply filters" or "Submit a referral".
+    const SUBMIT_TEXT = /^(submit|send|apply)( (my|your))?( application| now)?!?$/i;
+    return root.querySelector("button[type='submit'], input[type='submit']") || [...root.querySelectorAll("button")].find((b) => SUBMIT_TEXT.test(OA.text(b)));
   },
 
   isConfirmation() {

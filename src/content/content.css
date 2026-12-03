@@ -7,25 +7,31 @@
 #oa-banner, #oa-banner * { all: revert; box-sizing: border-box; }
 #oa-banner {
   --oa-bg: #ffffff; --oa-ink: #15181e; --oa-muted: #5d6572; --oa-line: #dde1e6; --oa-sunken: #eceff2;
+  --oa-glass: rgba(255, 255, 255, 0.92); --oa-edge: rgba(15, 23, 42, 0.1); --oa-rim: rgba(255, 255, 255, 0.9);
   --oa-brand: #17804f; --oa-on-brand: #ffffff; --oa-ai: #7044dc; --oa-need: #c98a00;
   position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; width: 340px; max-width: calc(100vw - 32px);
   max-height: 60vh; overflow: auto; margin: 0;
-  background: var(--oa-bg); color: var(--oa-ink); border: 1px solid var(--oa-line); border-radius: 12px; padding: 14px;
-  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; text-align: left;
-  box-shadow: 0 12px 32px rgba(15, 25, 35, 0.18), 0 2px 6px rgba(15, 25, 35, 0.08);
+  /* Thick glass over the job site: the page stays visible behind it, so it reads as floating chrome. */
+  background: var(--oa-glass); color: var(--oa-ink); border: 1px solid var(--oa-edge); border-radius: 16px; padding: 16px;
+  backdrop-filter: blur(20px) saturate(160%); -webkit-backdrop-filter: blur(20px) saturate(160%);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; text-align: left;
+  -webkit-font-smoothing: antialiased;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 12px 32px -12px rgba(15, 23, 42, 0.24);
+  animation: oa-in 320ms cubic-bezier(0.2, 0.9, 0.3, 1);
   font-variant-numeric: tabular-nums;
 }
-@media (prefers-color-scheme: dark) {
-  #oa-banner {
-    --oa-bg: #1b1e24; --oa-ink: #e8eaee; --oa-muted: #9aa2ae; --oa-line: #2b3038; --oa-sunken: #16181d;
-    --oa-brand: #2fa36b; --oa-on-brand: #06140d; --oa-ai: #a184ff; --oa-need: #e2a92b;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-  }
+/* Rises into place once when filling starts. */
+@keyframes oa-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { #oa-banner { animation: none; } }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  #oa-banner { background: var(--oa-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 #oa-banner .oa-banner-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+/* The logo (src/icons/logo.svg) as a background: the reset above would strip an inline SVG's colors,
+   and a data URI needs no web_accessible_resources entry. */
 #oa-banner .oa-mark {
-  flex: none; width: 16px; height: 16px; border-radius: 4px; background: var(--oa-brand);
-  box-shadow: inset 0 -5px 0 var(--oa-ai), inset 0 -8px 0 var(--oa-need);
+  flex: none; display: block; width: 18px; height: 18px;
+  background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2317804F%22/%3E%3Cg fill=%22none%22 stroke=%22%23fff%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M15.5 10.5H10.5A3 3 0 0 0 7.5 13.5V21.5A3 3 0 0 0 10.5 24.5H18.5A3 3 0 0 0 21.5 21.5V16.5%22 stroke-width=%222.3%22/%3E%3Cpath d=%22M11 17.4 14.3 20.7 25.6 7%22 stroke-width=%223%22/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
 }
 #oa-banner strong { flex: 1; font-size: 14px; font-weight: 650; color: var(--oa-ink); }
 #oa-banner .oa-x {
@@ -54,9 +60,13 @@
 #oa-banner .oa-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 #oa-banner .oa-actions:empty { display: none; }
 #oa-banner .oa-actions button {
-  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 7px 12px;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; border-radius: 999px; padding: 7px 14px;
   background: var(--oa-bg); color: var(--oa-ink); border: 1px solid var(--oa-line);
+  transition: transform 100ms cubic-bezier(0.2, 0.9, 0.3, 1), background-color 160ms;
 }
 #oa-banner .oa-actions button:hover { border-color: var(--oa-muted); }
-#oa-banner .oa-actions button.oa-primary { background: var(--oa-brand); border-color: var(--oa-brand); color: var(--oa-on-brand); }
+#oa-banner .oa-actions button:active { transform: scale(0.97); }
+#oa-banner .oa-actions button.oa-primary {
+  background: var(--oa-brand); border-color: var(--oa-brand); color: var(--oa-on-brand);
+}
 #oa-banner button:focus-visible { outline: 2px solid #2f6fe0; outline-offset: 2px; }

@@ -60,8 +60,14 @@ export function profileToResumeText(p) {
 
 // Keep the flat autofill fields (school, degree, current title, ...) in step with the
 // structured sections, and regenerate resumeText. Returns a new profile object.
-export function syncDerived(profile) {
+// prev: the profile before this edit, so content the user just deleted doesn't linger in the
+// derived fields (which have no editor of their own).
+export function syncDerived(profile, prev = null) {
   const p = { ...profile };
+  if (prev?.education?.length && !p.education?.length) {
+    for (const k of ["school", "degree", "major", "gpa", "gradMonth", "gradYear"]) p[k] = "";
+  }
+  if (prev && hasStructuredResume(prev) && !hasStructuredResume(p)) p.resumeText = "";
   const edu = p.education?.[0];
   if (edu) {
     p.school = edu.school || p.school;
@@ -75,13 +81,38 @@ export function syncDerived(profile) {
       if (month) p.gradMonth = month;
     }
   }
-  const job = p.experience?.find((e) => /present|current|now/i.test(e.end || "")) || p.experience?.[0];
-  if (job) {
-    p.currentCompany = job.company || p.currentCompany;
-    p.currentTitle = job.title || p.currentTitle;
+  // Only a job that hasn't ended is "current". A past job must never answer "Current employer".
+  if (p.experience?.length || prev?.experience?.length) {
+    const job = (p.experience || []).find((e) => /\b(present|current|now)\b/i.test(e.end || ""));
+    p.currentCompany = job?.company || "";
+    p.currentTitle = job?.title || "";
   }
   if (hasStructuredResume(p)) p.resumeText = profileToResumeText(p);
   return p;
+}
+
+// Checks the AI's tailored resume before it can be uploaded anywhere. Strips code fences and chat
+// preambles ("Here's your tailored resume:"), splits off the notes, and throws when the result is
+// empty or clearly incomplete, so autofill falls back to the base resume instead.
+export function cleanTailoredResume(out, masterText = "") {
+  const [resumePart, notesPart = ""] = String(out || "").split("=== NOTES ===");
+  let lines = resumePart.replace(/```[a-z]*\n?/gi, "").split(/\r?\n/);
+  // Drop chatter before the first real resume line (the name, or the first section).
+  const masterName = (masterText.split("\n").find((l) => l.trim()) || "").trim().toLowerCase();
+  let start = lines.findIndex((l) => masterName && l.trim().replace(/^[#*\s]+|\*+$/g, "").toLowerCase() === masterName);
+  if (start < 0) start = lines.findIndex((l) => l.trim() && !/:\s*$/.test(l.trim()) && !/^(here|sure|below|certainly|of course)\b/i.test(l.trim()));
+  lines = start > 0 ? lines.slice(start) : lines;
+  // A markdown "# Name" heading becomes the plain name line the PDF writer expects.
+  if (lines[0] && /^#\s/.test(lines[0])) lines[0] = lines[0].replace(/^#\s+/, "");
+  const text = lines.join("\n").trim();
+
+  const sections = (text.match(/^## /gm) || []).length;
+  const masterSections = (masterText.match(/^## /gm) || []).length;
+  const tooShort = masterText.length > 600 && text.length < masterText.length * 0.35;
+  if (!text || (masterSections && !sections) || tooShort) {
+    throw new Error("The tailored resume came back incomplete, so your base resume is used instead.");
+  }
+  return { text, notes: notesPart.trim() };
 }
 
 // Merge AI-parsed resume data into a profile. Empty profile fields get filled; resume

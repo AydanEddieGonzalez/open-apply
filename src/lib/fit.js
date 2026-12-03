@@ -10,8 +10,9 @@ export function degreeOk(degrees, profile) {
   if (!mine.trim() || !degrees.length) return null;
   return degrees.some(
     (d) =>
-      (d === "Bachelor's" && /bachelor|b\.?s|b\.?a/.test(mine)) ||
-      (d === "Master's" && /master|m\.?s/.test(mine)) ||
+      // Word boundaries: "ms" inside "Information Systems" is not a Master's.
+      (d === "Bachelor's" && /bachelor|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b/.test(mine)) ||
+      (d === "Master's" && /master|\bm\.?s\.?c?\b|\bm\.?eng\b|\bmba\b/.test(mine)) ||
       (d === "PhD" && /ph\.?d|doctor/.test(mine))
   );
 }

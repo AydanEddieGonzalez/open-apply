@@ -12,14 +12,18 @@ export async function render(ctx) {
   const s = store.settings;
   const counts = q.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
   const done = (counts.applied || 0) + (counts.skipped || 0);
+  // Start also retries jobs that errored or were interrupted.
+  const startable = (counts.pending || 0) + (counts.error || 0) + (counts.running || 0);
   const savedJobs = store.tracker.filter((a) => a.status === "Saved" && !q.items.some((i) => jobKey(i.url) === jobKey(a.url)));
 
   const input = h("textarea", { rows: 4, placeholder: "Paste job links, one per line", "aria-label": "Job links" });
   const addLinks = async () => {
     const urls = input.value.split(/\s+/).map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x));
     if (!urls.length) return toast("Paste at least one job link.", "err");
-    await send("queueSet", { urls });
-    toast(`Added ${urls.length} job${urls.length === 1 ? "" : "s"}.`);
+    const before = q.items.length;
+    const added = (await send("queueSet", { urls })).items.length - before;
+    if (!added) return toast("Those links are already queued or aren't valid job links.", "err");
+    toast(`Added ${added} job${added === 1 ? "" : "s"}.`);
   };
 
   const setSetting = async (k, v) => {
@@ -37,8 +41,8 @@ export async function render(ctx) {
             h("button", { class: "btn", onclick: () => send("queueNext", { skip: true }) }, "Skip current"),
             h("button", { class: "btn", onclick: () => send("queueStop") }, "Pause")
           )
-        : counts.pending
-          ? h("button", { class: "btn primary lg", onclick: () => send("queueStart") }, icon("autopilot", "sm"), `Start Autopilot (${counts.pending})`)
+        : startable
+          ? h("button", { class: "btn primary lg", onclick: () => send("queueStart") }, icon("autopilot", "sm"), `Start Autopilot (${startable})`)
           : h("button", { class: "btn lg", disabled: true, title: "Add jobs to the queue first" }, icon("autopilot", "sm"), "Add jobs to start")
     ),
     h("div", { class: "ap-grid" },
@@ -54,10 +58,10 @@ export async function render(ctx) {
           ? h("ul", { class: "queue" }, q.items.map((it, idx) => {
               const current = q.running && idx === q.currentIndex;
               return h("li", { class: current ? "current" : "" },
-                companyLogo(it.company || it.title || "?", "sm"),
+                companyLogo(it.company || it.title || "?", "sm", { url: it.url, logo: !!it.company }),
                 h("div", { class: "grow" },
                   h("a", { href: it.url, target: "_blank", rel: "noopener", class: "strong" }, it.title || it.url),
-                  h("div", { class: "muted small" }, it.company || new URL(it.url).host),
+                  h("div", { class: "muted small" }, it.company || hostOf(it.url)),
                   it.error ? h("div", { class: "small err" }, it.error) : null,
                   it.summary?.missing?.length ? h("div", { class: "small need" }, "Needs you: " + it.summary.missing.slice(0, 3).join("; ")) : null
                 ),
@@ -90,6 +94,14 @@ export async function render(ctx) {
       )
     )
   );
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }
 
 function settingRow(title, desc, on, onChange, warn = false) {

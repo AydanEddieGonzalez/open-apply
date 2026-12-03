@@ -1,6 +1,7 @@
 // Tracker: every job you saved or applied to, grouped by status.
 
-import { h, icon, companyLogo, fmtDate, send, toast, modal, field } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, send, toast, modal, field, tempObjectUrl } from "../ui.js";
+import { trackerCsv } from "../../lib/csv.js";
 import { store } from "../app.js";
 import { slug } from "./home.js";
 
@@ -59,7 +60,7 @@ export async function render(ctx) {
                 await send("track", { app: patch });
               } }, [...new Set([...STATUSES, a.status])].map((s) => h("option", { value: s }, s)));
               return h("tr", {},
-                h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm"), h("div", {}, h("a", { href: a.url, target: "_blank", rel: "noopener", class: "strong" }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · "))))),
+                h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }), h("div", {}, h("a", { href: a.url, target: "_blank", rel: "noopener", class: "strong" }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · "))))),
                 h("td", {}, sel),
                 h("td", { class: "muted nowrap" }, fmtDate(a.appliedAt || a.updatedAt || a.createdAt)),
                 h("td", { class: "num" }, h("button", { class: "icon-btn", title: "Remove", "aria-label": `Remove ${a.title || "job"}`, onclick: async () => {
@@ -96,9 +97,6 @@ function addJob() {
 }
 
 function exportCsv() {
-  const cols = ["company", "title", "status", "location", "url", "createdAt", "appliedAt"];
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = store.tracker.map((a) => cols.map((c) => esc(/At$/.test(c) && a[c] ? new Date(a[c]).toISOString().slice(0, 10) : a[c])).join(","));
-  const blob = new Blob([[cols.join(","), ...rows].join("\n")], { type: "text/csv" });
-  h("a", { href: URL.createObjectURL(blob), download: "openapply-tracker.csv" }).click();
+  const blob = new Blob([trackerCsv(store.tracker)], { type: "text/csv" });
+  h("a", { href: tempObjectUrl(blob), download: "openapply-tracker.csv" }).click();
 }

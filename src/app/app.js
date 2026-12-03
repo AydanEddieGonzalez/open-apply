@@ -64,6 +64,15 @@ export const trackerEntry = (url, jobKeyFn) => store.tracker.find((a) => jobKeyF
 // ---------- Router ----------
 let renderSeq = 0;
 
+// A malformed escape in the hash ("#jobs/%") would throw and leave the page on "Loading…".
+const safeDecode = (s) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 export function go(hash) {
   if (location.hash === hash) route();
   else location.hash = hash;
@@ -81,7 +90,7 @@ async function route() {
   const slow = changed ? setTimeout(() => seq === renderSeq && root.replaceChildren(h("div", { class: "loading" }, "Loading…")), 120) : null;
   let node;
   try {
-    node = await mod.render({ store, go, refresh: route }, params.map(decodeURIComponent));
+    node = await mod.render({ store, go, refresh: route }, params.map(safeDecode));
   } catch (e) {
     console.error(e);
     node = h("div", { class: "page" }, h("div", { class: "card empty-state" }, h("h2", {}, "Something went wrong"), h("p", {}, e.message)));
@@ -111,6 +120,7 @@ function renderNav(active) {
     h("div", { class: "topnav-inner" },
       h("a", { class: "brand", href: "#home", "aria-label": "OpenApply home" }, logoMark(), h("span", {}, "OpenApply")),
       h("nav", { class: "mainnav", "aria-label": "Main" },
+        h("span", { class: "nav-lens", "aria-hidden": "true" }),
         NAV.map(([id, label]) =>
           h("a", { href: "#" + id, class: active === id ? "active" : "", "aria-current": active === id ? "page" : null }, icon(id), h("span", {}, label))
         )
@@ -122,7 +132,33 @@ function renderNav(active) {
       )
     )
   );
+  placeLens(document.querySelector(".mainnav"), NAV.findIndex(([id]) => id === active));
 }
+
+// The nav lens. The nav is rebuilt on every route, so the new lens starts where the old one was
+// and slides over; pages outside the nav fade it out in place.
+let lensIndex = -1;
+function placeLens(nav, i) {
+  const links = nav.querySelectorAll("a");
+  const from = lensIndex;
+  lensIndex = i;
+  const put = (j) => {
+    nav.style.setProperty("--x", `${links[j].offsetLeft}px`);
+    nav.style.setProperty("--w", `${links[j].offsetWidth}px`);
+  };
+  if (from < 0 && i < 0) return;
+  nav.classList.add("lens-still");
+  put(from >= 0 ? from : i);
+  if (from >= 0) nav.classList.add("lens-on");
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (i < 0) return nav.classList.remove("lens-still", "lens-on");
+    nav.classList.add("lens-on");
+    if (from < 0 || from === i) return;
+    nav.classList.remove("lens-still");
+    put(i);
+  }));
+}
+
 
 async function openSidePanel() {
   try {
@@ -143,7 +179,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (keys.includes("activity")) store.activity = await getActivity();
   if (keys.includes("hiddenJobs")) store.hidden = await getHiddenJobs();
   const view = (location.hash.slice(1) || "home").split("/")[0];
-  renderNav(VIEWS[view] ? view : "home");
+  // The nav shows the streak (activity, tracker) and the avatar (profile). Per-job saves, logo
+  // misses, and the jobs cache write often and don't change it.
+  if (keys.some((k) => ["profile", "activity", "tracker"].includes(k))) renderNav(VIEWS[view] ? view : "home");
   document.dispatchEvent(new CustomEvent("oa:store", { detail: keys }));
   // Views that mirror background state re-render themselves when it changes elsewhere.
   if ((keys.includes("queue") && view === "autopilot") || (keys.includes("tracker") && view === "tracker")) {

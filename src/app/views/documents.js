@@ -3,7 +3,7 @@
 
 import { h, icon, send, toast, menu, modal, field, timeAgo, fileToBase64, base64ToBlobUrl, downloadBase64 } from "../ui.js";
 import { store } from "../app.js";
-import { saveDocuments, saveProfile, saveJobArtifacts } from "../../lib/storage.js";
+import { saveDocuments, saveProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
 import { mergeParsedResume } from "../../lib/resume.js";
 import { segmented } from "./job-detail.js";
 
@@ -12,10 +12,10 @@ const state = { kind: "resume", q: "" };
 // All documents for a kind: uploads first, then generated ones newest first.
 async function collect(kind) {
   const uploads = store.documents.filter((d) => d.kind === kind).map((d) => ({ ...d, origin: "upload" }));
-  const all = await chrome.storage.local.get(null);
+  const all = await getAllJobArtifacts();
   const generated = [];
   for (const [k, art] of Object.entries(all)) {
-    if (!k.startsWith("job:") || !art) continue;
+    if (!art) continue;
     const job = art.job || {};
     const label = [job.company, job.title].filter(Boolean).join(" ") || k.slice(4);
     if (kind === "resume" && art.tailoredPdf) {
@@ -60,24 +60,30 @@ export function pickFile(accept = "application/pdf") {
   });
 }
 
-// Uploading a resume fills the profile from it right away (sections are replaced; contact info only fills blanks).
-export async function uploadDocument(kind, { autoImport = true } = {}) {
+// The default resume is the one autofill uploads, so it's also the one the profile is filled from
+// (sections are replaced; contact info only fills blanks). Another resume uploaded alongside it
+// is just stored. makeDefault: the upload replaces the default (Profile's "Upload resume").
+export async function uploadDocument(kind, { autoImport = true, makeDefault = false } = {}) {
   const file = await pickFile();
   if (!file) return null;
   if (file.type !== "application/pdf") return toast("Upload a PDF file.", "err"), null;
   const hasDefault = store.documents.some((d) => d.kind === kind && d.isDefault);
+  const isDefault = kind === "resume" && (makeDefault || !hasDefault);
   const doc = {
     id: "doc-" + Date.now().toString(36),
     kind,
     name: file.name.replace(/\.pdf$/i, ""),
     base64: await fileToBase64(file),
     createdAt: Date.now(),
-    isDefault: kind === "resume" && !hasDefault,
+    isDefault,
   };
-  store.documents = [doc, ...store.documents];
+  const others = isDefault ? store.documents.map((d) => (d.kind === kind ? { ...d, isDefault: false } : d)) : store.documents;
+  store.documents = [doc, ...others];
   await saveDocuments(store.documents);
-  toast(kind === "resume" ? "Resume uploaded." : "Cover letter uploaded.", "ok");
-  if (kind === "resume" && autoImport) await importResume(doc).catch((e) => toast(e.message, "err"));
+  if (kind !== "resume") toast("Cover letter uploaded.", "ok");
+  else if (!isDefault) toast("Resume uploaded. Set it as default to fill your profile from it and use it for autofill.", "ok", 5000);
+  else toast("Resume uploaded.", "ok");
+  if (isDefault && autoImport) await importResume(doc).catch((e) => toast(e.message, "err"));
   return doc;
 }
 
@@ -178,6 +184,8 @@ async function setDefault(d, ctx) {
   store.documents = store.documents.map((x) => (x.kind === "resume" ? { ...x, isDefault: x.id === d.id } : x));
   await saveDocuments(store.documents);
   toast("Default resume updated.");
+  // The profile follows the default resume, so tailoring starts from the same resume autofill uploads.
+  await importResume(store.documents.find((x) => x.id === d.id)).catch((e) => toast(e.message, "err"));
   ctx.refresh();
 }
 

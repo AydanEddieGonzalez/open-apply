@@ -28,20 +28,24 @@ const SKILLS = [
   ["Assembly", "\\bassembly\\b"],
   ["Julia", "\\bjulia\\b"],
   // Web / backend
-  ["React", "\\breact(\\.js|js)?\\b(?! native)"],
+  // Case-sensitive so the verb ("react to feedback") doesn't count.
+  ["React", "\\bReact(\\.js|JS)?\\b(?! Native)(?! (to|quickly|swiftly)\\b)|\\b[Rr]eact\\.?js\\b!cs"],
   ["React Native", "\\breact native\\b"],
   ["Next.js", "\\bnext\\.?js\\b"],
   ["Vue", "\\bvue(\\.js)?\\b"],
   ["Angular", "\\bangular\\b"],
   ["Node.js", "\\bnode(\\.js|js)?\\b"],
-  ["Express", "\\bexpress(\\.js)?\\b"],
+  // Only the framework: "Express.js", or "Express" in a list ("Node, Express"), not "express interest".
+  ["Express", "\\b[Ee]xpress\\.?js\\b|\\bExpress\\b(?=\\s*[,/)]|\\s+(and|or)\\s)|\\b[Nn]ode(\\.?js)?\\s*[/&,]\\s*[Ee]xpress\\b!cs"],
   ["Django", "\\bdjango\\b"],
   ["Flask", "\\bflask\\b"],
   ["FastAPI", "\\bfastapi\\b"],
-  ["Spring", "\\bspring( boot)?\\b"],
+  // Not the season ("Spring 2027 internship").
+  ["Spring", "\\bspring[ -]?(boot|framework|mvc|cloud|data|batch)\\b|\\bjava ?/ ?spring\\b|\\bspring ?/ ?hibernate\\b"],
   ["Rails", "\\brails\\b"],
   ["GraphQL", "\\bgraphql\\b"],
-  ["REST APIs", "\\brest(ful)?\\b( ?apis?)?"],
+  // Not "the rest of the team".
+  ["REST APIs", "\\bREST(ful)?\\b|\\b[Rr]estful\\b|\\b[Rr]est ?(API|api)s?\\b!cs"],
   ["gRPC", "\\bgrpc\\b"],
   ["Microservices", "\\bmicroservices?\\b"],
   // Data / ML
@@ -74,7 +78,8 @@ const SKILLS = [
   ["Tableau", "\\btableau\\b"],
   ["Power BI", "\\bpower ?bi\\b"],
   ["Looker", "\\blooker\\b"],
-  ["Excel", "\\bexcel\\b|\\bspreadsheets?\\b"],
+  // Not the verb ("you'll excel at").
+  ["Excel", "\\bexcel\\b(?! (at|in|as|with|when)\\b)|\\bspreadsheets?\\b"],
   ["Data Visualization", "\\bdata visuali[sz]ation\\b"],
   ["Data Analysis", "\\bdata analy(sis|tics)\\b"],
   // Databases
@@ -97,7 +102,8 @@ const SKILLS = [
   ["Git", "\\bgit\\b|\\bgithub\\b|\\bgitlab\\b"],
   ["Distributed Systems", "\\bdistributed systems?\\b"],
   ["Networking", "\\bnetworking\\b|\\btcp/ip\\b"],
-  ["Security", "\\bcyber ?security\\b|\\bsecurity\\b"],
+  // Not "Social Security" or "security clearance".
+  ["Security", "\\bcyber ?security\\b|\\b(application|network|information|cloud|software|web|data|product|infrastructure) security\\b|\\bsecurity (engineering|best practices|vulnerabilit\\w*)\\b"],
   // Mobile
   ["iOS", "\\bios\\b"],
   ["Android", "\\bandroid\\b"],

@@ -1,11 +1,11 @@
 // Profile: the career hub. Left column is your card and section nav; right column is
 // the section: Profile (resume sections), Personal Info, Job Preferences, or Settings.
 
-import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy } from "../ui.js";
+import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl } from "../ui.js";
 import { store, go } from "../app.js";
 import { saveProfile, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
-import { companyFromLink, fetchCompanyJobs, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
+import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
 
 const SECTIONS = [
@@ -16,7 +16,7 @@ const SECTIONS = [
 ];
 
 async function updateProfile(patch, msg = "Saved.") {
-  const p = syncDerived({ ...store.profile, ...patch });
+  const p = syncDerived({ ...store.profile, ...patch }, store.profile);
   await saveProfile(p);
   store.profile = p;
   if (msg) toast(msg, "ok");
@@ -95,7 +95,7 @@ function profileSection(ctx) {
           h("div", { class: "panel-line" }, icon("shield", "sm"), "Never invents experience or skills")
         ),
         h("div", { class: "panel" },
-          h("div", { class: "panel-head" }, icon("upload"), h("strong", { class: "grow" }, "Fill your profile from a resume"), h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload resume")),
+          h("div", { class: "panel-head" }, icon("upload"), h("strong", { class: "grow" }, "Fill your profile from a resume"), h("button", { class: "btn primary", onclick: () => uploadDocument("resume", { makeDefault: true }).then((d) => d && ctx.refresh()) }, "Upload resume")),
           h("p", { class: "muted" }, "Upload a PDF and your AI reads it into the sections below. You can edit everything after.")
         )
       )
@@ -104,7 +104,7 @@ function profileSection(ctx) {
       cardHead("Resume", () => go("#documents")),
       resume
         ? docRow("resume", resume.name, `Last uploaded: ${fmtDate(resume.createdAt)}`, h("button", { class: "btn", onclick: () => window.open(base64ToBlobUrl(resume.base64), "_blank") }, "Preview resume"), true)
-        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: () => uploadDocument("resume").then((d) => d && ctx.refresh()) }, "Upload resume"))
+        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: () => uploadDocument("resume", { makeDefault: true }).then((d) => d && ctx.refresh()) }, "Upload resume"))
     ),
     h("div", { class: "card" },
       cardHead("Cover letter", () => go("#documents/cover")),
@@ -162,7 +162,7 @@ function entriesCard(ctx, title, key, summary, fields) {
       ? h("ul", { class: "entries" }, list.map((e, i) => {
           const [main, sub, dates, extra] = summary(e);
           return h("li", {},
-            companyLogo(sub && key !== "projects" ? (key === "education" ? main : sub) : main, "sm"),
+            companyLogo(sub && key !== "projects" ? (key === "education" ? main : sub) : main, "sm", { logo: key === "experience" }),
             h("div", { class: "grow" },
               h("strong", {}, main || "Untitled"),
               sub ? h("div", {}, sub) : null,
@@ -404,11 +404,10 @@ function preferencesSection(ctx) {
   const addBtn = h("button", { class: "btn" }, "Follow");
   addBtn.onclick = () =>
     busy(addBtn, "Checking…", async () => {
-      const c = companyFromLink(linkInput.value.trim());
-      if (!c) throw new Error("Paste a Greenhouse, Lever, or Ashby careers link, like https://boards.greenhouse.io/stripe.");
-      if (prefs.companies.some((x) => x.kind === c.kind && x.board === c.board)) throw new Error("You already follow that company.");
-      const found = await fetchCompanyJobs(c);
-      if (found[0]?.company && found[0].company !== c.board) c.name = found[0].company;
+      const link = companyFromLink(linkInput.value.trim());
+      if (!link) throw new Error("Paste a Greenhouse, Lever, or Ashby careers link, like https://boards.greenhouse.io/stripe.");
+      if (prefs.companies.some((x) => x.kind === link.kind && x.board === link.board)) throw new Error("You already follow that company.");
+      const { company: c, jobs: found } = await followCompany(linkInput.value.trim());
       prefs.companies.push(c);
       linkInput.value = "";
       drawCompanies();
@@ -457,17 +456,20 @@ function settingsSection(ctx) {
       return [h("h3", { class: "full" }, label), field("API key", keyInputs[id]), field("Model", modelInputs[id]), field("Quick model (fit scores)", fastInputs[id])];
     })
   );
+  // Only the AI fields come from this form. Everything else is taken from the live settings, so
+  // a behavior toggled after this page rendered (e.g. "I agree" boxes) isn't reverted by Save.
   const saveAi = async () => {
-    s.provider = provider.value;
+    const next = structuredClone(store.settings);
+    next.provider = provider.value;
     for (const [id] of providers) {
-      s.keys[id] = keyInputs[id].value.trim();
-      s.models[id] = modelInputs[id].value.trim();
-      s.fastModels = { ...s.fastModels, [id]: fastInputs[id].value.trim() };
+      next.keys = { ...next.keys, [id]: keyInputs[id].value.trim() };
+      next.models = { ...next.models, [id]: modelInputs[id].value.trim() };
+      next.fastModels = { ...next.fastModels, [id]: fastInputs[id].value.trim() };
     }
-    store.settings = s;
-    await saveSettings(s);
+    store.settings = next;
+    await saveSettings(next);
     // A resume uploaded before there was a key gets read now.
-    const pending = s.keys[s.provider] && store.documents.find((d) => d.kind === "resume" && d.pendingImport);
+    const pending = next.keys[next.provider] && store.documents.find((d) => d.kind === "resume" && d.pendingImport);
     if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
   };
   const testBtn = h("button", { class: "btn" }, "Test current provider");
@@ -479,6 +481,7 @@ function settingsSection(ctx) {
     });
 
   const behaviors = [
+    ["showLogos", "Show company logos", "Icons come from DuckDuckGo's icon service, which sees the names of companies you browse. Off shows initials."],
     ["autoFitScore", "Score my fit with AI automatically", "When you open a job, the quick model scores it once and saves the result. Off shows only the free instant estimate."],
     ["autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume for this posting and upload it as a PDF."],
     ["autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field."],
@@ -572,7 +575,7 @@ function dataCard(ctx) {
       h("button", { class: "btn", onclick: async () => {
         const tracker = await getTracker();
         const blob = new Blob([JSON.stringify({ version: 2, profile: store.profile, tracker, documents: store.documents }, null, 2)], { type: "application/json" });
-        h("a", { href: URL.createObjectURL(blob), download: "openapply-export.json" }).click();
+        h("a", { href: tempObjectUrl(blob), download: "openapply-export.json" }).click();
       } }, "Export data"),
       h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),
       importInput

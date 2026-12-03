@@ -34,34 +34,6 @@
   interpolate-size: allow-keywords;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121418;
-    --surface: #1b1e24;
-    --sunken: #16181d;
-    --raised: #2a2f38;
-    --ink: #e8eaee;
-    --ink-2: #c4c9d1;
-    --muted: #9aa2ae;
-    --line: #2b3038;
-    --line-strong: #3a414b;
-    --brand: #2fa36b;
-    --brand-hover: #3bb87b;
-    --brand-soft: #173326;
-    --brand-ink: #6fd3a0;
-    --on-brand: #06140d;
-    --ai: #a184ff;
-    --ai-soft: #2a2343;
-    --need: #e2a92b;
-    --need-ink: #f0c46a;
-    --need-soft: #352a12;
-    --danger: #ef6b63;
-    --danger-soft: #3a1c1a;
-    --focus: #79a6ff;
-    --shadow-pop: 0 10px 28px rgba(0, 0, 0, 0.5);
-    color-scheme: dark;
-  }
-}
 
 * { box-sizing: border-box; }
 body {
@@ -89,10 +61,7 @@ p { margin: 0 0 10px; }
 .chrome.scrolled::after { opacity: 0.9; }
 .topbar { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 10px; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.9375rem; letter-spacing: -0.02em; }
-.mark {
-  width: 18px; height: 18px; border-radius: 5px; background: var(--brand); position: relative;
-  box-shadow: inset 0 -6px 0 var(--ai), inset 0 -9px 0 var(--need);
-}
+.mark { display: block; width: 20px; height: 20px; flex: none; }
 .top-actions { display: flex; align-items: center; gap: 2px; }
 .dash-link {
   background: none; border: 1px solid var(--line); color: var(--ink); font: inherit; font-size: 0.75rem; font-weight: 550; padding: 4px 11px; border-radius: 999px; cursor: pointer;
@@ -316,6 +285,15 @@ select[data-status="Rejected"], select[data-status="Withdrawn"] { color: var(--m
   .list li .x { opacity: 0; }
   .list li:hover .x, .list li:focus-within .x { opacity: 1; }
 }
+
+body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.brand, .job-title { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+/* Company icon on a white tile; initials when there isn't one (same as the dashboard). */
+.avatar { overflow: hidden; }
+.avatar img { display: none; width: 62%; height: 62%; object-fit: contain; }
+.avatar.has-img { background: var(--surface) !important; box-shadow: inset 0 0 0 1px var(--line); }
+.avatar.has-img img { display: block; }
+.avatar.has-img .co-initials { display: none; }
 
 /* ---------- Accessibility ---------- */
 @media (prefers-reduced-motion: reduce) {

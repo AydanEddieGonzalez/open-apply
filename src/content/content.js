@@ -8,9 +8,10 @@
   const supported = adapter.name !== "generic";
   let running = false;
   let lastJob = null;
-
-  // Consent / legal attestations are never auto-checked unless the user opts in.
-  const CONSENT_RE = /\b(i agree|agree to|acknowledge|consent|terms (and|&) conditions|privacy (policy|notice)|certify|attest|i understand|electronic signature|signature)\b/i;
+  // Queue runs advance multi-step forms on their own; these stop a run that isn't getting anywhere.
+  const MAX_AUTO_STEPS = 15;
+  let autoSteps = 0;
+  const stepSignature = () => `${location.pathname}|${adapter.stepName?.() || ""}`;
 
   async function currentJob() {
     const scraped = adapter.getJob();
@@ -60,7 +61,7 @@
       let uploadedResume = false;
       for (const f of fileFields) {
         if (OA.hasValue(f)) continue;
-        if (OA.isResumeField(f) || (fileFields.length === 1 && !OA.isCoverLetterField(f))) {
+        if (OA.isResumeField(f) || (fileFields.length === 1 && !OA.isCoverLetterField(f) && !OA.isOtherDocField(f))) {
           const file = await OA.send("getResumeFile", { url });
           if (file) {
             await OA.uploadFile(f.el, file);
@@ -105,7 +106,8 @@
         if (OA.hasValue(f)) continue;
         // Fields inside a filled section entry belong to that entry, not to the flat profile rules or the AI.
         if (f.el.closest("[data-oa-section]")) continue;
-        if (!settings.autoConsent && CONSENT_RE.test(f.label)) {
+        // Consent / legal attestations are never auto-checked unless the user opts in.
+        if (!settings.autoConsent && OA.isConsentField(f)) {
           continue; // left for the user
         }
         // Cover letter textareas
@@ -178,10 +180,16 @@
         if (adapter.multiStep && !adapter.isReviewStep()) {
           const next = adapter.nextButton();
           if (next) {
+            if (++autoSteps > MAX_AUTO_STEPS) throw new Error(`Stopped after ${MAX_AUTO_STEPS} steps. Check the form and continue yourself.`);
+            const before = stepSignature();
             await OA.sleep(800);
             next.click();
             running = false;
             await OA.sleep(3000);
+            // Still on the same step: the site rejected something (validation error). Don't click again.
+            if (stepSignature() === before) {
+              throw new Error("The site didn't move to the next step. Check the page for errors, fix them, then continue.");
+            }
             return fillPage({ auto: true });
           }
         } else if (settings.autoSubmit) {
@@ -278,6 +286,20 @@
     }
   }
 
+  // Opens the application form. "here" = the form is on this page now, "navigating" = a real page
+  // load is coming (the next page continues), "missing" = no form and nothing happened.
+  // Single-page apps (Workday's "Apply Manually", apply modals) change the route without a page
+  // load, so after the adapter says "navigating" we wait to see if the form shows up right here.
+  async function reachForm() {
+    const startUrl = location.href;
+    const r = await adapter.goToApplication();
+    if (r === true) return "here";
+    if (r !== "navigating") return "missing";
+    const here = await OA.waitFor(() => adapter.isApplicationPage() && collect().length >= 2, { timeout: 10000, interval: 300 });
+    if (here) return "here";
+    return location.href === startUrl ? "missing" : "navigating";
+  }
+
   // ---------------- Auto-run (queue) ----------------
 
   async function autoRun() {
@@ -294,10 +316,10 @@
       if (!ok) return;
     }
     if (!adapter.isApplicationPage()) {
-      const r = await adapter.goToApplication();
+      const r = await reachForm();
       if (r === "navigating") return; // the next page load picks up from here
-      if (!r) {
-        OA.send("autoRunError", { error: "Couldn't find the application form on this page." }).catch(() => {});
+      if (r === "missing") {
+        OA.send("autoRunError", { error: "Couldn't find the application form on this page. It may have opened in a new tab." }).catch(() => {});
         return;
       }
       await OA.sleep(1500);
@@ -308,10 +330,16 @@
 
   // ---------------- Messages from the side panel ----------------
 
+  // A company careers page that embeds a supported ATS form in an iframe: the iframe answers, so the
+  // generic top frame must not also fill (two fills, two tailoring calls) or claim the page.
+  const ATS_FRAME_RE = /^https:\/\/([a-z0-9-]+\.)*(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|myworkdaysite\.com)\//i;
+  const hasAtsFrame = () => [...document.querySelectorAll("iframe[src]")].some((f) => ATS_FRAME_RE.test(f.src));
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     // Only the frame that actually hosts a supported page (or the top frame) answers.
     if (!isTop && !supported) return false;
     if (!isTop && supported && !adapter.isApplicationPage()) return false;
+    if (isTop && !supported && hasAtsFrame()) return false;
 
     if (msg.type === "oa:detect") {
       const job = adapter.getJob();
@@ -329,9 +357,9 @@
     if (msg.type === "oa:fill") {
       (async () => {
         if (!adapter.isApplicationPage()) {
-          const r = await adapter.goToApplication();
+          const r = await reachForm();
           if (r === "navigating") return sendResponse({ ok: true, navigating: true });
-          await OA.sleep(1200);
+          await OA.sleep(1200); // "missing": the user asked, so still fill whatever is on the page
         }
         const summary = await fillPage({ auto: false });
         sendResponse({ ok: true, summary });

@@ -14,8 +14,9 @@ import {
 } from "./lib/storage.js";
 import { completeJSON, complete } from "./lib/llm.js";
 import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt } from "./lib/prompts.js";
-import { resumeToPdf, letterToPdf, bytesToBase64 } from "./lib/pdf.js";
+import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { resumeHash } from "./lib/fit.js";
+import { cleanTailoredResume } from "./lib/resume.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
 
@@ -57,8 +58,10 @@ const handlers = {
   },
   async testKey() {
     const settings = await getSettings();
-    const text = await complete({ settings, system: "Reply with exactly: ok", prompt: "ping", maxTokens: 20 });
-    return { ok: true, reply: text.trim().slice(0, 50) };
+    const text = (await complete({ settings, system: "Reply with exactly: ok", prompt: "ping", maxTokens: 50 })).trim();
+    // An empty answer isn't a working setup: autofill and tailoring would come back empty too.
+    if (!text) throw new Error(`Your key connected, but ${settings.models?.[settings.provider]} returned an empty answer. Check the model name in Settings.`);
+    return { ok: true, reply: text.slice(0, 50) };
   },
 
   // Reads an uploaded resume PDF with the user's AI provider and returns structured sections.
@@ -100,12 +103,11 @@ const handlers = {
     job = await mergeJob(url, job);
     const { system, prompt } = tailorResumePrompt({ profile, job });
     const out = await complete({ settings, system, prompt, maxTokens: 4000 });
-    const [resumePart, notesPart = ""] = out.split("=== NOTES ===");
-    const tailoredText = resumePart.trim();
+    const { text: tailoredText, notes } = cleanTailoredResume(out, profile.resumeText);
     const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile) });
     return saveJobArtifacts(url, {
       tailoredText,
-      tailoredNotes: notesPart.trim(),
+      tailoredNotes: notes,
       tailoredPdf: bytesToBase64(pdf),
     });
   },
@@ -131,11 +133,13 @@ const handlers = {
       job = await mergeJob(url, job);
       const { system, prompt } = matchScorePrompt({ profile, job });
       const raw = await completeJSON({ settings, system, prompt, maxTokens: 400, fast: true });
+      // Models sometimes return a single string instead of a list; never slice a string into characters.
+      const list = (x) => (Array.isArray(x) ? x : x ? [x] : []).map(String).filter((s) => s.trim()).slice(0, 3);
       const match = {
         score: Math.max(0, Math.min(100, Math.round(Number(raw.score)))),
-        verdict: raw.verdict,
-        strengths: (raw.strengths || []).slice(0, 3),
-        gaps: (raw.gaps || []).slice(0, 3),
+        verdict: ["apply", "stretch", "skip"].includes(raw.verdict) ? raw.verdict : undefined,
+        strengths: list(raw.strengths),
+        gaps: list(raw.gaps),
         source: "ai",
         resumeHash: hash,
       };
@@ -164,11 +168,11 @@ const handlers = {
   // Files the content script uploads into <input type=file>.
   async getResumeFile({ url }) {
     const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
-    const name = `${fileSafe(profile.firstName)}_${fileSafe(profile.lastName)}_Resume.pdf`.replace(/^_+/, "");
-    if (art.tailoredPdf) return { name: name || "Resume.pdf", base64: art.tailoredPdf, tailored: true };
-    if (profile.resumePdf?.base64) return { name: profile.resumePdf.name, base64: profile.resumePdf.base64, tailored: false };
+    const name = pdfFileName(profile.firstName, profile.lastName, "Resume");
+    if (art.tailoredPdf) return { name, base64: art.tailoredPdf, tailored: true };
+    if (profile.resumePdf?.base64) return { name: pdfFileName(profile.resumePdf.name), base64: profile.resumePdf.base64, tailored: false };
     if (profile.resumeText) {
-      return { name: name || "Resume.pdf", base64: bytesToBase64(resumeToPdf(profile.resumeText)), tailored: false };
+      return { name, base64: bytesToBase64(resumeToPdf(profile.resumeText)), tailored: false };
     }
     return null;
   },
@@ -176,7 +180,7 @@ const handlers = {
     const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
     if (!art.coverLetterPdf) return null;
     return {
-      name: `${fileSafe(profile.firstName)}_${fileSafe(profile.lastName)}_Cover_Letter.pdf`.replace(/^_+/, ""),
+      name: pdfFileName(profile.firstName, profile.lastName, "Cover_Letter"),
       base64: art.coverLetterPdf,
       text: art.coverLetter,
     };
@@ -187,6 +191,11 @@ const handlers = {
     return getTracker();
   },
   async track({ app }) {
+    // Moving a job to "Applied" from any UI dates it, so the streak and tracker dates line up.
+    if (app.status === "Applied" && !app.appliedAt) {
+      const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(app.url));
+      if (!existing?.appliedAt) app = { ...app, appliedAt: Date.now() };
+    }
     return upsertApplication(app);
   },
   async untrack({ url }) {
@@ -256,7 +265,7 @@ const handlers = {
     const queue = await getQueue();
     const existing = new Set(queue.items.map((i) => i.url));
     for (const it of [...urls.map((url) => ({ url })), ...items]) {
-      if (!it.url || existing.has(it.url)) continue;
+      if (!isJobUrl(it.url) || existing.has(it.url)) continue;
       existing.add(it.url);
       queue.items.push({ url: it.url, title: it.title, company: it.company, status: "pending" });
     }
@@ -272,15 +281,31 @@ const handlers = {
   },
   async queueRemove({ url }) {
     const queue = await getQueue();
-    queue.items = queue.items.filter((i) => i.url !== url);
+    const idx = queue.items.findIndex((i) => i.url === url);
+    if (idx < 0) return queue;
+    queue.items.splice(idx, 1);
+    // Keep currentIndex pointing at the same job. Removing the job being worked on moves to the next one.
+    const removedCurrent = queue.running && idx === queue.currentIndex;
+    if (idx <= queue.currentIndex) queue.currentIndex--;
     await saveQueue(queue);
+    if (removedCurrent) await advanceQueue();
     broadcast({ type: "queueChanged" });
-    return queue;
+    return getQueue();
   },
   async queueStart() {
     const queue = await getQueue();
+    if (queue.running) return queue;
+    // Jobs left mid-run (paused, or the worker restarted) and jobs that hit an error get another try.
+    for (const item of queue.items) {
+      if (item.status === "running" || item.status === "error") {
+        item.status = "pending";
+        delete item.error;
+      }
+    }
     queue.running = true;
     queue.currentIndex = -1;
+    // A new run gets its own tab: the last run's tab may be one the user is now using for something else.
+    queue.tabId = null;
     await saveQueue(queue);
     await advanceQueue();
     return getQueue();
@@ -288,6 +313,8 @@ const handlers = {
   async queueStop() {
     const queue = await getQueue();
     queue.running = false;
+    const item = queue.items[queue.currentIndex];
+    if (item?.status === "running") item.status = "pending"; // picked up again on the next Start
     await saveQueue(queue);
     broadcast({ type: "queueChanged" });
     return queue;
@@ -364,23 +391,28 @@ async function ensureInjected(tabId, url) {
   if (isSupportedHost(url)) return;
   const has = await chrome.permissions.contains({ origins: ["<all_urls>"] });
   if (!has) return;
-  const listener = async (id, info) => {
-    if (id !== tabId || info.status !== "complete") return;
+  // The tab starts at about:blank, whose own "complete" can arrive first. Wait for the job page.
+  const listener = async (id, info, tab) => {
+    if (id !== tabId || info.status !== "complete" || !/^https?:/.test(tab?.url || "")) return;
     chrome.tabs.onUpdated.removeListener(listener);
+    clearTimeout(giveUp);
     try {
       await handlers.injectInto({ tabId });
     } catch {}
   };
   chrome.tabs.onUpdated.addListener(listener);
+  const giveUp = setTimeout(() => chrome.tabs.onUpdated.removeListener(listener), 120000);
 }
 
+// True when the manifest's content scripts already run on this URL. Read from the manifest itself
+// so it can't drift from the "matches" list.
+let contentMatchers = null;
 function isSupportedHost(url) {
-  try {
-    const h = new URL(url).host;
-    return /(^|\.)greenhouse\.io$|^jobs\.lever\.co$|^jobs\.ashbyhq\.com$|\.myworkdayjobs\.com$|\.myworkdaysite\.com$/.test(h);
-  } catch {
-    return false;
-  }
+  contentMatchers ||= chrome.runtime
+    .getManifest()
+    .content_scripts.flatMap((c) => c.matches)
+    .map((m) => new RegExp("^" + m.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"));
+  return contentMatchers.some((re) => re.test(url));
 }
 
 // If the queue tab is closed, pause the queue.
@@ -397,6 +429,16 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 // ---------------- helpers ----------------
 
+// Only real web links go in the queue ("https://" alone, "javascript:", or a typo would break the run).
+function isJobUrl(url) {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) && u.hostname.includes(".");
+  } catch {
+    return false;
+  }
+}
+
 async function mergeJob(url, job) {
   const saved = (await getJobArtifacts(url)).job || {};
   const merged = { ...saved };
@@ -410,10 +452,6 @@ async function mergeJob(url, job) {
 async function resumeTitle(profile) {
   profile = profile || (await getProfile());
   return `${profile.firstName} ${profile.lastName} Resume`.trim();
-}
-
-function fileSafe(s) {
-  return (s || "").replace(/[^A-Za-z0-9-]+/g, "_");
 }
 
 function broadcast(msg) {

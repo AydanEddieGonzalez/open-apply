@@ -1,7 +1,7 @@
 // Lever: jobs.lever.co/<company>/<id> (posting) and /<id>/apply (form).
 OA.registerAdapter({
   name: "lever",
-  detect: (loc) => loc.host === "jobs.lever.co",
+  detect: (loc) => /^jobs(\.eu)?\.lever\.co$/.test(loc.host),
 
   isApplicationPage() {
     return /\/apply\/?$/.test(location.pathname) || !!document.querySelector("form#application-form, .application-form form, form[action*='apply']");
@@ -13,7 +13,8 @@ OA.registerAdapter({
     let company = document.title.split(" - ")[0];
     if (!company || company === title) company = companySlug.replace(/[-_]/g, " ");
     const description = [...document.querySelectorAll("[data-qa='job-description'], .posting-page .section-wrapper .section, .section.page-centered")]
-      .map(OA.text)
+      .map(OA.textWithoutForms)
+      .filter(Boolean)
       .join("\n\n");
     const location_ = OA.text(document.querySelector(".posting-categories .location, .sort-by-location"));
     return { title, company, description: description.slice(0, 20000), location: location_ };

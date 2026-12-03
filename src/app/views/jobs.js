@@ -172,7 +172,7 @@ export async function render() {
         else await send("track", { app: trackPayload(j, "Saved") });
       };
       const li = h("li", { class: "job-row " + (j.id === state.selected ? "selected" : ""), tabindex: "0" },
-        companyLogo(j.company),
+        companyLogo(j.company, "", { url: j.url }),
         h("div", { class: "jr-body" },
           h("div", { class: "jr-title" }, j.title),
           h("div", { class: "jr-company" }, j.company),

@@ -44,8 +44,22 @@ OA.registerAdapter({
     return OA.text(active) || OA.text(this.q("h2"));
   },
 
+  // Only Workday's own step marker counts: the h2 fallback in stepName() can be the job title
+  // ("Code Review Engineer"), which would stop a run early.
   isReviewStep() {
-    return /review/i.test(this.stepName()) || !!this.q("[data-automation-id='reviewJobApplicationPage']");
+    return /review/i.test(OA.text(this.q("[data-automation-id='progressBarActiveStep']"))) || !!this.q("[data-automation-id='reviewJobApplicationPage']");
+  },
+
+  // Escape first; click the button again only if the list really is still open (clicking it
+  // blindly would re-open a list that Escape already closed).
+  async closeListbox(btn) {
+    const isOpen = () => [...document.querySelectorAll("[role='listbox']")].some(OA.isVisible);
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await OA.sleep(150);
+    if (isOpen()) {
+      btn.click();
+      await OA.sleep(150);
+    }
   },
 
   // Workday dropdowns are buttons that open a listbox.
@@ -68,9 +82,7 @@ OA.registerAdapter({
           btn.click();
           const list = await OA.waitFor(() => document.querySelector("[role='listbox'] [role='option']"), { timeout: 2500 });
           const labels = list ? [...document.querySelectorAll("[role='listbox'] [role='option']")].map(OA.text).filter(Boolean) : [];
-          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-          btn.click();
-          await OA.sleep(150);
+          await this.closeListbox(btn);
           return labels.slice(0, 80);
         },
         apply: async (value) => {
@@ -87,7 +99,7 @@ OA.registerAdapter({
             await OA.sleep(250);
             return true;
           }
-          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          await this.closeListbox(btn);
           return false;
         },
         hasValue: () => !!current() && !/^select( one)?$/i.test(current()),

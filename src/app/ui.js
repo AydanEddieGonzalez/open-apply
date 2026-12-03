@@ -1,5 +1,7 @@
 // Small DOM helpers shared by every view. No framework.
 
+import { attachLogo } from "../lib/logos.js";
+
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   let value;
@@ -80,18 +82,22 @@ export function icon(name, cls = "") {
 }
 
 export function logoMark(cls = "") {
-  return h("span", { class: "logo-mark " + cls, "aria-hidden": "true" });
+  return h("img", { class: "logo-mark " + cls, src: "../icons/logo.svg", alt: "", "aria-hidden": "true" });
 }
 
-// Company "logo": initials on a color picked from the name, so it's stable per company.
+// Company tile: the company's icon when one is available (lib/logos.js), otherwise initials on
+// a color picked from the name, so it's stable per company. url = the posting link, if known.
+// logo: false keeps initials (e.g. schools, where a guessed ".com" would be wrong).
 const LOGO_COLORS = ["#2f6f5e", "#3b5f9e", "#8a4f9e", "#a4543c", "#2f7d8c", "#7a6a2d", "#5a5f6e", "#9a3f62", "#4f7a34", "#3d4e8a"];
-export function companyLogo(name, size = "") {
+export function companyLogo(name, size = "", { url = "", logo = true } = {}) {
   const n = (name || "?").trim();
   let hash = 0;
   for (const c of n) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
   const words = n.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w));
   const initials = (words.length > 1 ? words[0][0] + words[1][0] : n.slice(0, 2)).toUpperCase();
-  return h("div", { class: "co-logo " + size, style: { background: LOGO_COLORS[hash % LOGO_COLORS.length] }, "aria-hidden": "true" }, initials);
+  const tile = h("div", { class: "co-logo " + size, style: { background: LOGO_COLORS[hash % LOGO_COLORS.length] }, "aria-hidden": "true" }, h("span", { class: "co-initials" }, initials));
+  if (logo && name) attachLogo(tile, n, url);
+  return tile;
 }
 
 export function initials(profile) {
@@ -118,11 +124,19 @@ export function locationLabel(locs = []) {
   return `${locs.length} locations`;
 }
 
+// Object URL for a one-off open or download, released after the browser has had time to use it.
+export const REVOKE_AFTER_MS = 30000;
+export function tempObjectUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
+  return url;
+}
+
 export function base64ToBlobUrl(base64, type = "application/pdf") {
   const bin = atob(base64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return URL.createObjectURL(new Blob([bytes], { type }));
+  return tempObjectUrl(new Blob([bytes], { type }));
 }
 
 export async function fileToBase64(file) {
@@ -168,14 +182,29 @@ export async function busy(btn, label, fn) {
 
 // Popover menu anchored to a button. items: [{ label, onClick, danger }]
 export function menu(anchor, items) {
-  document.querySelector(".menu")?.remove();
+  // Clicking the trigger of an open menu closes it.
+  const open = document.querySelector(".menu");
+  if (open) {
+    open._close ? open._close() : open.remove();
+    if (open._anchor === anchor) return;
+  }
+  // One way to close, so the document listener is always removed with the menu.
+  const close = () => {
+    m.remove();
+    document.removeEventListener("mousedown", onDown);
+  };
+  const onDown = (e) => {
+    if (!m.contains(e.target) && !anchor.contains(e.target)) close();
+  };
   const m = h(
     "div",
     { class: "menu", role: "menu" },
     items.map((it) =>
-      h("button", { role: "menuitem", class: it.danger ? "danger" : "", onclick: () => (m.remove(), it.onClick()) }, it.label)
+      h("button", { role: "menuitem", class: it.danger ? "danger" : "", onclick: () => (close(), it.onClick()) }, it.label)
     )
   );
+  m._close = close;
+  m._anchor = anchor;
   document.body.append(m);
   const r = anchor.getBoundingClientRect();
   const left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8));
@@ -184,14 +213,8 @@ export function menu(anchor, items) {
   m.style.transformOrigin = `${r.left + r.width / 2 - left}px top`; // grow out of the trigger
 
   m.querySelector("button")?.focus();
-  const close = (e) => {
-    if (!m.contains(e.target) && e.target !== anchor) {
-      m.remove();
-      document.removeEventListener("mousedown", close);
-    }
-  };
-  setTimeout(() => document.addEventListener("mousedown", close));
-  m.addEventListener("keydown", (e) => e.key === "Escape" && (m.remove(), anchor.focus()));
+  setTimeout(() => m.isConnected && document.addEventListener("mousedown", onDown));
+  m.addEventListener("keydown", (e) => e.key === "Escape" && (close(), anchor.focus()));
 }
 
 // Modal dialog. Returns the <dialog>; body is any node. actions: [{label, primary, onClick -> false to keep open}]
@@ -201,7 +224,7 @@ export function modal(title, body, actions = []) {
     { class: "modal" },
     h("div", { class: "modal-head" }, h("h2", {}, title), h("button", { class: "icon-btn", "aria-label": "Close", onclick: () => d.close() }, icon("x"))),
     h("div", { class: "modal-body" }, body),
-    actions.length &&
+    actions.length > 0 &&
       h(
         "div",
         { class: "modal-actions" },

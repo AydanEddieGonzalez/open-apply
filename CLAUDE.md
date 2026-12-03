@@ -13,10 +13,10 @@ It autofills job applications from a saved profile. It also tailors the resume p
 ## Non-negotiable product rules
 
 1. **Review gate.** Never submit an application unless the user has explicitly enabled `settings.autoSubmit`. Even then, only submit in queue mode and only when no required field is empty. The default is to stop at the submit button.
-2. **Never auto-check consent or legal attestations** ("I agree", "I certify", terms, signatures) unless `settings.autoConsent` is on. The regex is `CONSENT_RE` in `src/content/content.js`.
+2. **Never auto-check consent or legal attestations** ("I agree", "I certify", terms, signatures) unless `settings.autoConsent` is on. The check is `OA.isConsentField` (with `OA.CONSENT_RE`) in `src/content/core.js`.
 3. **No fabrication.** Every prompt in `src/lib/prompts.js` includes `TRUTH_RULE`. The AI may reorder, rephrase, and trim, but it must never invent employers, dates, skills, tools, or metrics. If a question can't be answered truthfully, leave it empty for the user. Don't weaken this.
 4. **No LinkedIn Easy Apply automation.** Automating it violates LinkedIn's terms and risks account bans. This is a deliberate exclusion.
-5. **Privacy.** All data stays in `chrome.storage.local`. Don't add analytics, telemetry, or any server. Export must keep excluding API keys.
+5. **Privacy.** All data stays in `chrome.storage.local`. Don't add analytics, telemetry, or any server. Export must keep excluding API keys. One owner-approved exception: company logos load from DuckDuckGo's icon service (it sees company domains), behind `settings.showLogos` in Settings → Behavior.
 6. **No build step and no runtime dependencies.** It's plain JS that loads unpacked. Keep it that way unless the owner asks otherwise.
 
 ## Architecture
@@ -37,6 +37,7 @@ src/content/content.css    field outlines (green filled / purple AI / yellow mis
 src/lib/jobs.js            job sources: community listings.json feeds + followed companies (public Greenhouse/Lever/Ashby
                            APIs), description fetchers (incl. Workday CXS JSON), local relevance ranking
 src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y keywords found on your resume"
+src/lib/logos.js           company logo tiles: domain from the posting link or a name guess, DuckDuckGo icons, initials fallback
 src/lib/fit.js             quickFit(): instant local fit score (no AI); the AI score (matchScore, fast model, cached per job) replaces it
 src/lib/resume.js          structured resume sections -> resumeText (the ## / ### format pdf.js renders); syncDerived()
 src/app/                   full-tab dashboard (Simplify-style layout): app.js hash router + store, ui.js helpers,
@@ -44,7 +45,11 @@ src/app/                   full-tab dashboard (Simplify-style layout): app.js ha
 src/sidepanel/             on-page copilot: Apply / Queue / Tracker tabs
 tests/unit.test.mjs        node:test, covering the PDF writer, jobKey, and JSON parsing
 tests/dashboard.test.mjs   keywords, resume sections, job source parsing, relevance, streak
+src/lib/csv.js             tracker CSV export (shared by dashboard + side panel; guards against formula injection)
 tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
+tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scripts into a fake window
+tests/background.test.mjs  background.js against an in-memory chrome.* mock (queue, tracker, fit score, key test)
+tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
 ```
 
@@ -90,6 +95,7 @@ The queue lives in `chrome.storage.local.queue`. `advanceQueue()` creates the ta
 ```bash
 npm test                                   # unit tests (node --test tests/*.test.mjs)
 python3 tests/e2e.py                       # e2e; needs `pip install playwright` + chromium
+python3 tests/render_icons.py              # regenerate src/icons/icon{16,48,128}.png from src/icons/logo.svg
 ```
 To load it manually: open `chrome://extensions`, turn on Developer mode, use Load unpacked on the repo root, and reload after edits.
 

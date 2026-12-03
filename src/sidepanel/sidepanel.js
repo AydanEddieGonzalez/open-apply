@@ -1,5 +1,7 @@
 import { quickFit } from "../lib/fit.js";
 import { typeFromTitle } from "../lib/jobs.js";
+import { attachLogo } from "../lib/logos.js";
+import { trackerCsv } from "../lib/csv.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -24,6 +26,7 @@ function placeThumb(animate = true) {
   if (!animate) requestAnimationFrame(() => tabsEl.classList.remove("still"));
 }
 new ResizeObserver(() => placeThumb(false)).observe(tabsEl);
+
 
 addEventListener("scroll", () => $("chrome").classList.toggle("scrolled", scrollY > 2), { passive: true });
 
@@ -65,26 +68,31 @@ async function busy(btn, label, fn) {
   }
 }
 
-// Company "logo": initials on a color picked from the name. Same palette and hash as the
-// dashboard's companyLogo() in src/app/ui.js, so a company looks the same in both places.
+// Company tile: the company's icon when available (lib/logos.js), otherwise initials on a color
+// picked from the name. Same palette and hash as the dashboard's companyLogo() in src/app/ui.js,
+// so a company looks the same in both places. url = the posting link, if known.
 const LOGO_COLORS = ["#2f6f5e", "#3b5f9e", "#8a4f9e", "#a4543c", "#2f7d8c", "#7a6a2d", "#5a5f6e", "#9a3f62", "#4f7a34", "#3d4e8a"];
-function paintAvatar(el, name) {
+function paintAvatar(el, name, url = "") {
   const n = (name || "").trim();
   el.textContent = "";
   el.style.background = "";
+  el.classList.remove("has-img");
+  delete el.dataset.logo;
   if (!n) return;
   let hash = 0;
   for (const c of n) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
   const words = n.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w));
-  el.textContent = (words.length > 1 ? words[0][0] + words[1][0] : n.slice(0, 2)).toUpperCase();
+  const initials = Object.assign(document.createElement("span"), { className: "co-initials", textContent: (words.length > 1 ? words[0][0] + words[1][0] : n.slice(0, 2)).toUpperCase() });
+  el.append(initials);
   el.style.background = LOGO_COLORS[hash % LOGO_COLORS.length];
+  attachLogo(el, n, url);
 }
 
-function avatar(name) {
+function avatar(name, url = "") {
   const d = document.createElement("div");
   d.className = "avatar";
   d.setAttribute("aria-hidden", "true");
-  paintAvatar(d, name);
+  paintAvatar(d, name, url);
   return d;
 }
 
@@ -142,6 +150,13 @@ async function checkSetup() {
 }
 
 // ---------- Detect current page ----------
+// Pages the manifest's content scripts are meant to run on.
+const contentMatchers = chrome.runtime
+  .getManifest()
+  .content_scripts.flatMap((c) => c.matches)
+  .map((m) => new RegExp("^" + m.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"));
+const isSupportedUrl = (url) => contentMatchers.some((re) => re.test(url || ""));
+
 async function refresh() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
@@ -164,6 +179,15 @@ async function refresh() {
   try {
     info = await chrome.tabs.sendMessage(tab.id, { type: "oa:detect" });
   } catch {}
+  // A supported page with no live content script: it was open before the extension was installed,
+  // updated, or reloaded. Inject (we already have permission there) instead of asking for more.
+  if (!info && isSupportedUrl(tab.url)) {
+    try {
+      await send("injectInto", { tabId: tab.id });
+      await new Promise((r) => setTimeout(r, 300));
+      info = await chrome.tabs.sendMessage(tab.id, { type: "oa:detect" });
+    } catch {}
+  }
   if (!info) {
     $("site").textContent = new URL(tab.url).host;
     $("unsupported").hidden = false;
@@ -176,7 +200,7 @@ async function refresh() {
   $("site").textContent = info.isApplicationPage ? `${site} application, ${info.fieldCount} fields` : `${site} job posting`;
   $("job-title").textContent = info.job?.title || "";
   $("job-company").textContent = info.job?.company || "";
-  paintAvatar($("job-avatar"), info.job?.company || info.job?.title);
+  paintAvatar($("job-avatar"), info.job?.company || info.job?.title, current.url);
   $("actions").hidden = false;
   $("btn-fill").querySelector(".label").textContent = info.isApplicationPage ? "Autofill & stop for review" : "Go to application & autofill";
   autoFit(await loadArtifacts()).catch(() => {});
@@ -302,26 +326,32 @@ $("btn-track").onclick = () =>
     setStatus("Saved to tracker.", "ok");
   });
 
-$("save-tailored").onclick = async () => {
-  await send("saveArtifacts", { url: current.url, patch: { tailoredText: $("tailored-text").value } });
-  setStatus("Edits saved. The PDF was regenerated.", "ok");
-};
-$("dl-tailored").onclick = async () => {
-  const art = await send("getArtifacts", { url: current.url });
-  if (art.tailoredPdf) download(art.tailoredPdf, `Resume_${slug(job().company)}.pdf`);
-};
-$("save-cover").onclick = async () => {
-  await send("saveArtifacts", { url: current.url, patch: { coverLetter: $("cover-text").value } });
-  setStatus("Edits saved.", "ok");
-};
-$("copy-cover").onclick = async () => {
-  await navigator.clipboard.writeText($("cover-text").value);
-  setStatus("Copied.", "ok");
-};
-$("dl-cover").onclick = async () => {
-  const art = await send("getArtifacts", { url: current.url });
-  if (art.coverLetterPdf) download(art.coverLetterPdf, `Cover_Letter_${slug(job().company)}.pdf`);
-};
+// busy() shows any failure in the status line instead of dropping it silently.
+$("save-tailored").onclick = () =>
+  busy($("save-tailored"), "Saving…", async () => {
+    await send("saveArtifacts", { url: current.url, patch: { tailoredText: $("tailored-text").value } });
+    setStatus("Edits saved. The PDF was regenerated.", "ok");
+  });
+$("dl-tailored").onclick = () =>
+  busy($("dl-tailored"), "Preparing…", async () => {
+    const art = await send("getArtifacts", { url: current.url });
+    if (art.tailoredPdf) download(art.tailoredPdf, `Resume_${slug(job().company)}.pdf`);
+  });
+$("save-cover").onclick = () =>
+  busy($("save-cover"), "Saving…", async () => {
+    await send("saveArtifacts", { url: current.url, patch: { coverLetter: $("cover-text").value } });
+    setStatus("Edits saved.", "ok");
+  });
+$("copy-cover").onclick = () =>
+  busy($("copy-cover"), "Copying…", async () => {
+    await navigator.clipboard.writeText($("cover-text").value);
+    setStatus("Copied.", "ok");
+  });
+$("dl-cover").onclick = () =>
+  busy($("dl-cover"), "Preparing…", async () => {
+    const art = await send("getArtifacts", { url: current.url });
+    if (art.coverLetterPdf) download(art.coverLetterPdf, `Cover_Letter_${slug(job().company)}.pdf`);
+  });
 
 $("enable-here").onclick = async () => {
   const ok = await chrome.permissions.request({ origins: ["<all_urls>"] });
@@ -398,7 +428,7 @@ async function renderQueue() {
       m.textContent = `Needs you: ${item.summary.missing.slice(0, 3).join("; ")}`;
       body.appendChild(m);
     }
-    li.append(avatar(item.company || item.title || "?"), body);
+    li.append(avatar(item.company || item.title || "?", item.company ? item.url : ""), body);
     ul.appendChild(li);
   });
 }
@@ -475,23 +505,19 @@ async function renderTracker() {
     };
     meta.append(co, date, del);
     body.append(top, meta);
-    li.append(avatar(app.company || app.title || "?"), body);
+    li.append(avatar(app.company || app.title || "?", app.company ? app.url : ""), body);
     ul.appendChild(li);
   }
 }
 
 $("tracker-csv").onclick = async () => {
   const list = await send("getTracker");
-  const cols = ["company", "title", "status", "url", "createdAt", "appliedAt"];
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = list.map((a) =>
-    cols.map((c) => esc(/At$/.test(c) && a[c] ? new Date(a[c]).toISOString().slice(0, 10) : a[c])).join(",")
-  );
-  const blob = new Blob([[cols.join(","), ...rows].join("\n")], { type: "text/csv" });
+  const blob = new Blob([trackerCsv(list)], { type: "text/csv" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = "openapply-tracker.csv";
   link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 };
 
 // ---------- Live updates ----------

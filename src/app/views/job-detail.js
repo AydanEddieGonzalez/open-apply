@@ -147,7 +147,7 @@ export function renderJobDetail(job, { onHide } = {}) {
 
   const el = h("article", { class: "job-detail" },
     h("div", { class: "jd-head" },
-      companyLogo(job.company, "lg"),
+      companyLogo(job.company, "lg", { url: job.url }),
       h("div", { class: "jd-co" }, h("div", { class: "jd-company" }, job.company), h("div", { class: "jd-sub" }, locationLabel(job.locations) || "Location not listed")),
       h("div", { class: "jd-actions" }, moreBtn, bookmarkBtn, applyBtn)
     ),
@@ -409,7 +409,10 @@ export function segmented(labels, active, onChange, { from = active } = {}) {
     wrap.classList.add("seg-still");
     place(from);
     wrap.classList.add("seg-ready");
-    requestAnimationFrame(() => requestAnimationFrame(() => (wrap.classList.remove("seg-still"), place(active))));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      wrap.classList.remove("seg-still");
+      place(active);
+    }));
   }).observe(wrap);
   return wrap;
 }

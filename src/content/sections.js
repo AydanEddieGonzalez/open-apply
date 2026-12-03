@@ -28,6 +28,10 @@
     if (/present|current|now|today/i.test(s)) return { present: true };
     let m = s.match(/^(\d{1,2})[/-](\d{4})$/);
     if (m) return { month: +m[1], year: m[2] };
+    m = s.match(/^(\d{4})[/-](\d{1,2})([/-]\d{1,2})?$/); // ISO: 2026-09, 2026-09-01
+    if (m) return { month: +m[2], year: m[1] };
+    m = s.match(/^(\d{1,2})[/-]\d{1,2}[/-](\d{4})$/); // US month/day/year: 9/1/2026
+    if (m) return { month: +m[1], year: m[2] };
     m = s.match(/([A-Za-z]{3,})\.?\s*,?\s*(\d{4})/);
     if (m) {
       const i = MONTHS.findIndex((x) => x.toLowerCase().startsWith(m[1].toLowerCase().slice(0, 3)));
@@ -227,10 +231,7 @@
     if (el.type === "checkbox" || el.type === "radio") return el.checked;
     if (el.tagName === "BUTTON") return !!OA.text(el) && !/^select( one)?$/i.test(OA.text(el));
     if (el.tagName === "SELECT") return el.selectedIndex > 0 && !!el.value;
-    if (el.getAttribute("role") === "combobox") {
-      const single = el.closest("[class*='select__control'], [class*='container' i]")?.querySelector("[class*='single-value'], [class*='singleValue']");
-      if (single && OA.text(single)) return true;
-    }
+    if (el.getAttribute("role") === "combobox") return OA.comboHasValue(el);
     return !!el.value?.trim();
   }
 
@@ -266,6 +267,48 @@
     return filled;
   }
 
+  // Which profile item goes in which entry. Sites that parse the uploaded resume (Workday) create and
+  // half-fill entries in their own order; an entry that already names a company / school gets the
+  // profile item it names, so its empty fields aren't filled from a different job. Empty entries
+  // take the remaining items in order. A pre-filled entry matching nothing is left alone.
+  const IDENTITY = { experience: ["company", "title"], education: ["school"] };
+  function entryIdentity(cfg, group, i) {
+    const vals = [];
+    for (const f of cfg.fields) {
+      if (!(IDENTITY[cfg.key] || []).includes(f.value)) continue;
+      const el = query(group, f.path, i) || (f.label && byLabel(group, f.label));
+      const v = el ? (el.tagName === "BUTTON" ? OA.text(el) : el.value) : "";
+      if (v && !/^select( one)?$/i.test(v)) vals.push(OA.norm(v));
+    }
+    return vals.filter(Boolean);
+  }
+  function pairEntries(cfg, groups, list) {
+    const used = new Set();
+    const pairs = [];
+    const free = [];
+    groups.forEach((group, index) => {
+      const ident = entryIdentity(cfg, group, index);
+      if (!ident.length) return free.push({ group, index });
+      const k = list.findIndex((item, j) => {
+        if (used.has(j)) return false;
+        const mine = (IDENTITY[cfg.key] || []).map((f) => OA.norm(item[f] || "")).filter(Boolean);
+        return ident.some((a) => mine.some((b) => a === b || a.includes(b) || b.includes(a)));
+      });
+      if (k >= 0) {
+        used.add(k);
+        pairs.push({ group, index, item: list[k] });
+      }
+    });
+    let next = 0;
+    for (const { group, index } of free) {
+      while (used.has(next)) next++;
+      if (next >= list.length) break;
+      used.add(next);
+      pairs.push({ group, index, item: list[next] });
+    }
+    return pairs.sort((a, b) => a.index - b.index);
+  }
+
   /**
    * Fill every repeatable section the adapter knows about.
    * Returns [{ label, wanted, entries, fields }] for the review banner.
@@ -295,9 +338,10 @@
         groups = entries(cfg, container);
       }
       let fields = 0;
-      for (let i = 0; i < Math.min(groups.length, want); i++) {
-        groups[i].dataset.oaSection = cfg.key;
-        fields += await fillEntry(cfg, groups[i], i, OA.entryValues(cfg.key, list[i]));
+      const pairs = pairEntries(cfg, groups, list.slice(0, want));
+      for (const { group, item, index } of pairs) {
+        group.dataset.oaSection = cfg.key;
+        fields += await fillEntry(cfg, group, index, OA.entryValues(cfg.key, item));
       }
       out.push({ key: cfg.key, label: cfg.label, wanted: want, entries: Math.min(groups.length, want), fields });
     }

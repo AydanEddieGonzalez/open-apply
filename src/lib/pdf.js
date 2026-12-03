@@ -30,6 +30,20 @@ const WIN_ANSI = {
   " ": 0x20,
 };
 
+// The rest of Windows-1252's 0x80-0x9F range.
+Object.assign(WIN_ANSI, {
+  "€": 0x80, "‚": 0x82, "ƒ": 0x83, "„": 0x84, "†": 0x86, "‡": 0x87, "ˆ": 0x88, "‰": 0x89, "Š": 0x8a, "‹": 0x8b,
+  "Œ": 0x8c, "Ž": 0x8e, "˜": 0x98, "™": 0x99, "š": 0x9a, "›": 0x9b, "œ": 0x9c, "ž": 0x9e, "Ÿ": 0x9f,
+});
+
+// Letters with no accent to strip (so NFD can't reduce them) and common symbols, as plain text,
+// instead of "?" in someone's name or bullet.
+const TRANSLIT = {
+  "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ı": "i", "ŋ": "ng", "ħ": "h", "Ħ": "H", "ŧ": "t", "ĸ": "k",
+  "→": "->", "←": "<-", "↔": "<->", "⇒": "=>", "≥": ">=", "≤": "<=", "≠": "!=", "≈": "~", "−": "-",
+  "‐": "-", "‑": "-", "‒": "-", "―": "-", "′": "'", "″": "\"", "✓": "", "✔": "", "◦": "-", "▪": "-", "‣": "-",
+};
+
 function toWinAnsi(str) {
   let out = "";
   for (const ch of str.normalize("NFC")) {
@@ -38,6 +52,8 @@ function toWinAnsi(str) {
     else if (code >= 32 && code <= 126) out += ch;
     else if (code >= 0xa0 && code <= 0xff) out += ch; // Latin-1 (é, ñ, á...) maps 1:1 in WinAnsi
     else if (code === 9) out += " ";
+    else if (TRANSLIT[ch] !== undefined) out += TRANSLIT[ch];
+    else if (code < 32) continue; // other control characters (e.g. form feeds from PDF text)
     else {
       // Strip accents from anything else, then fall back to "?"
       const base = ch.normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -63,8 +79,24 @@ export function textWidth(s, size, bold = false) {
   return (w / 1000) * size;
 }
 
+// Splits a word wider than the line (a long URL) into pieces that fit.
+function breakLongWord(word, size, maxWidth, bold) {
+  if (textWidth(word, size, bold) <= maxWidth) return [word];
+  const parts = [];
+  let cur = "";
+  for (const c of word) {
+    if (cur && textWidth(cur + c, size, bold) > maxWidth) {
+      parts.push(cur);
+      cur = "";
+    }
+    cur += c;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
 function wrap(text, size, maxWidth, bold = false) {
-  const words = text.split(/\s+/).filter(Boolean);
+  const words = text.split(/\s+/).filter(Boolean).flatMap((w) => breakLongWord(w, size, maxWidth, bold));
   const lines = [];
   let line = "";
   for (const word of words) {
@@ -268,6 +300,16 @@ function buildPdf(pages, title) {
   const bytes = new Uint8Array(out.length);
   for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 0xff;
   return bytes;
+}
+
+// A safe upload file name that always ends in ".pdf" (ATS uploaders check the extension).
+// Accents are stripped rather than replaced, so "José" stays readable as "Jose".
+export function pdfFileName(...parts) {
+  const name = parts
+    .map((p) => String(p || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\.pdf$/i, "").replace(/[^A-Za-z0-9-]+/g, "_").replace(/^_+|_+$/g, ""))
+    .filter(Boolean)
+    .join("_");
+  return (name || "Resume") + ".pdf";
 }
 
 export function bytesToBase64(bytes) {

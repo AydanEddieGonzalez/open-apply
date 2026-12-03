@@ -10,7 +10,7 @@ OA.registerAdapter({
   getJob() {
     const title = OA.text(document.querySelector("h1[class*='title'], h1"));
     const company = decodeURIComponent(location.pathname.split("/").filter(Boolean)[0] || "").replace(/[-_]/g, " ");
-    const description = OA.text(document.querySelector("[class*='descriptionText'], [class*='_description'], #overview, main")) || "";
+    const description = OA.textWithoutForms(document.querySelector("[class*='descriptionText'], [class*='_description'], #overview, main")) || "";
     const location_ = OA.text(document.querySelector("[class*='location'] p, [class*='_location']"));
     return { title, company, description: description.slice(0, 20000), location: location_ };
   },
@@ -42,15 +42,17 @@ OA.registerAdapter({
     groups.forEach((g, i) => {
       const buttons = [...g.querySelectorAll("button")];
       if (buttons.length < 2) return;
-      const entry = g.closest("[class*='fieldEntry'], [class*='field-entry'], fieldset, div");
-      const labelEl = entry?.querySelector("label, legend, [class*='label' i]");
-      const label = OA.text(labelEl) || OA.text(entry).slice(0, 200);
+      // Start above the group: closest() also tests the element itself, and the group is a div.
+      const entry = g.parentElement?.closest("[class*='fieldEntry'], [class*='field-entry'], fieldset") || g.parentElement;
+      const labelEl = [...(entry?.querySelectorAll("label, legend, [class*='label' i]") || [])].find((el) => !g.contains(el) && OA.text(el));
+      const buttonText = new Set(buttons.map(OA.text));
+      const label = OA.text(labelEl) || OA.text(entry).replace(/\s+/g, " ").split(" ").filter((w) => !buttonText.has(w)).join(" ").slice(0, 200);
       if (!g.dataset.oaId) g.dataset.oaId = "ay" + i + Math.random().toString(36).slice(2, 6);
       fields.push({
         id: g.dataset.oaId,
         kind: "radio",
         label,
-        required: /\*/.test(label),
+        required: /\*/.test(label) || !!entry?.querySelector("[aria-required='true'], [class*='required' i]"),
         options: buttons.map(OA.text),
         el: g,
         apply: async (value) => {

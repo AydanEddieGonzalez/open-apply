@@ -4,7 +4,7 @@ manifest's content scripts match). The Anthropic API is mocked too.
 
 Run: python3 tests/e2e.py
 """
-import json, os, sys, tempfile, time, ssl, subprocess, threading
+import json, os, sys, tempfile, time, ssl, subprocess, threading, struct, zlib
 from http.server import ThreadingHTTPServer as HTTPServer, BaseHTTPRequestHandler
 from playwright.sync_api import sync_playwright
 
@@ -89,8 +89,8 @@ def mock_anthropic(route):
     elif "Tailor this candidate" in prompt:
         text = "Aydan Gonzalez\naydan@example.com | github.com/AydanEddieGonzalez\n## Experience\n### ML Intern | IPick.AI | 2026\n- Built an LLM portfolio tool in Python and PyTorch\n=== NOTES ===\n- matched Python, PyTorch"
     elif "Answer these application questions" in prompt:
-        start = prompt.index("QUESTIONS") + len("QUESTIONS")
-        qs = json.loads(prompt[start:prompt.index("JOB\nTitle")].strip())
+        start = prompt.index("<application_questions>") + len("<application_questions>")
+        qs = json.loads(prompt[start:prompt.index("</application_questions>")].strip())
         answers = []
         for q in qs:
             if "graduate" in q["question"]:
@@ -167,6 +167,107 @@ document.querySelectorAll(".add").forEach((btn) => btn.addEventListener("click",
 }}));
 </script></body></html>"""
 
+# Edge cases from the bug hunt: a lone transcript upload, consent wording the old regex missed,
+# a "without sponsorship" question, a non-US authorization question, and an essay mentioning "excellence".
+GH_EDGE_PAGE = """<!doctype html><html><head><title>Edge</title></head><body>
+<h1 class="app-title">Analyst Intern</h1>
+<form id="application-form">
+  <label for="first_name">First Name *</label><input id="first_name" required>
+  <label for="transcript">Unofficial transcript</label><input type="file" id="transcript">
+  <label for="nosponsor">Are you able to work in the US without visa sponsorship? *</label>
+  <select id="nosponsor" required><option>Select...</option><option>Yes</option><option>No</option></select>
+  <fieldset><legend>Are you authorized to work in Canada?</legend>
+    <label><input type="radio" name="ca" value="1">Yes</label><label><input type="radio" name="ca" value="0">No</label></fieldset>
+  <label for="excel">What does engineering excellence mean to you?</label><textarea id="excel"></textarea>
+  <label><input type="checkbox" id="gdpr"> I accept the data processing notice</label>
+  <div class="questions-container">
+    <div><label for="st">Home state *</label><div class="_singleValue_x">California</div><input id="st" role="combobox" required></div>
+    <div><label for="office">Preferred office *</label><input id="office" role="combobox" required></div>
+  </div>
+  <button id="submit_app" type="button">Submit Application</button>
+</form></body></html>"""
+
+# Ashby: yes/no questions are button pairs inside hashed-class divs.
+ASHBY_APP = """<!doctype html><html><head><title>Acme Ashby</title></head><body>
+<h1 class="_title_x1">Platform Intern</h1>
+<div class="_application-form_a1"><form>
+  <div class="_fieldEntry_k2"><label class="_label_z9" for="nm">Name *</label><input id="nm" name="_systemfield_name" required></div>
+  <div class="_fieldEntry_k2"><label class="_label_z9">Will you now or in the future require visa sponsorship? *</label>
+    <div class="_yesno_abc12"><button type="button">Yes</button><button type="button">No</button></div></div>
+  <div class="_fieldEntry_k2"><label class="_label_z9">Have you worked at Acme before? *</label>
+    <div class="_yesno_abc12"><button type="button">Yes</button><button type="button">No</button></div></div>
+  <button type="button" class="ashby-application-form-submit-button">Submit Application</button>
+</form></div>
+<script>
+document.querySelectorAll("[class*=yesno] button").forEach((b) => b.addEventListener("click", () => {
+  b.parentElement.querySelectorAll("button").forEach((x) => x.classList.remove("_active_q1"));
+  b.classList.add("_active_q1");
+}));
+</script></body></html>"""
+
+# Workday step whose Next button never advances (like a validation error): the queue must stop, not loop.
+WD_STUCK = """<!doctype html><html><head><title>Workday</title></head><body>
+<div data-automation-id="applyFlowPage">
+  <div data-automation-id="progressBarActiveStep">My Information</div>
+  <div data-automation-id="formField-firstName"><label for="fn">First Name *</label><input id="fn" required></div>
+  <div data-automation-id="formField-lastName"><label for="ln">Last Name *</label><input id="ln" required></div>
+  <div data-automation-id="formField-team"><label>Which team interests you?</label>
+    <button aria-haspopup="listbox" id="teambtn" type="button"
+      onclick="var l = document.getElementById('lb'); l.style.display = l.style.display === 'none' ? 'block' : 'none'">Select One</button></div>
+  <div role="listbox" id="lb" style="display:none"><div role="option">Data</div><div role="option">Infra</div></div>
+  <script>document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.getElementById("lb").style.display = "none"; });</script>
+  <button data-automation-id="bottom-navigation-next-button" type="button"
+    onclick="this.dataset.clicks = +(this.dataset.clicks || 0) + 1">Save and Continue</button>
+</div></body></html>"""
+
+# Workday posting where Apply -> Apply Manually changes the route client-side (no page load).
+WD_SPA = """<!doctype html><html><head><title>Workday</title></head><body>
+<h2 data-automation-id="jobPostingHeader">Data Intern</h2>
+<div data-automation-id="jobPostingDescription">Work with Python and SQL on data pipelines.</div>
+<a data-automation-id="adventureButton" href="#" onclick="event.preventDefault();
+  document.body.insertAdjacentHTML('beforeend', '<button data-automation-id=applyManually>Apply Manually</button>');
+  document.querySelector('[data-automation-id=applyManually]').onclick = () => {
+    history.pushState({}, '', location.pathname + '/apply/applyManually');
+    document.body.innerHTML = '<div data-automation-id=applyFlowPage><div data-automation-id=reviewJobApplicationPage></div>'
+      + '<div data-automation-id=formField-firstName><label for=fn>First Name *</label><input id=fn required></div>'
+      + '<div data-automation-id=formField-lastName><label for=ln>Last Name *</label><input id=ln required></div></div>';
+  };">Apply</a>
+</body></html>"""
+
+# A company careers page (generic) with its own newsletter form, embedding a Greenhouse form in an iframe.
+COMPANY_PAGE = """<!doctype html><html><head><title>Careers at Acme</title></head><body>
+<h1>Careers</h1>
+<form id="newsletter"><label>Name<input id="nl-name"></label><label>Email<input id="nl-email" type="email"></label>
+  <label>Company<input id="nl-co"></label><button type="submit">Subscribe</button></form>
+<iframe id="gh" src="https://job-boards.greenhouse.io/acme/jobs/3" style="width:900px;height:900px"></iframe>
+</body></html>"""
+
+# Same form, but the site's resume parser already put the user's *second* job in entry 0.
+GH_SECTIONS_PREFILLED = GH_SECTIONS_PAGE.replace(
+    '<input id="company-name-0">', '<input id="company-name-0" value="Berkeley Tutoring">').replace(
+    '<input id="title-0">', '<input id="title-0" value="Tutor">')
+
+# Classic Greenhouse layout: #content wraps both the description and the application form.
+GH_CLASSIC = """<!doctype html><html><head><title>Classic</title></head><body>
+<div id="content"><h1 class="app-title">Backend Intern</h1>
+  <p>You will build APIs in Go and Postgres for our payments team.</p>
+  <form id="application_form"><label for="first_name">First Name *</label><input id="first_name" name="job_application[first_name]">
+  <label for="resume">Resume</label><input type="file" id="resume"></form></div>
+</body></html>"""
+
+# A dropzone uploader that handles both the input's change event and drop (like react-dropzone).
+GH_DROPZONE = """<!doctype html><html><head><title>Dropzone</title></head><body>
+<h1 class="app-title">Design Intern</h1>
+<form id="application-form">
+  <label for="first_name">First Name *</label><input id="first_name" required>
+  <div class="dropzone" id="dz"><label for="cv">Resume *</label><input type="file" id="cv"><ul id="files"></ul></div>
+</form>
+<script>
+const add = (f) => { const li = document.createElement("li"); li.textContent = f.name; document.getElementById("files").append(li); };
+document.getElementById("cv").addEventListener("change", (e) => [...e.target.files].forEach(add));
+document.getElementById("dz").addEventListener("drop", (e) => [...e.dataTransfer.files].forEach(add));
+</script></body></html>"""
+
 NOW = int(time.time())
 LISTINGS = [
     {"id": "gx-7", "company_name": "Globex", "title": "Machine Learning Intern", "active": True, "is_visible": True,
@@ -191,7 +292,15 @@ JSON_PAGES = {
 }
 
 PAGES = {
+    "/acme/jobs/3": GH_EDGE_PAGE,
+    "/careers": COMPANY_PAGE,
+    "/acme/jobs/5": GH_CLASSIC,
+    "/acme/jobs/6": GH_DROPZONE,
+    "/External/job/Remote/Intern_R1/apply": WD_STUCK,
+    "/External/job/Remote/Spa_R2": WD_SPA,
+    "/acme/plat-1/application": ASHBY_APP,
     "/acme/jobs/2": GH_SECTIONS_PAGE,
+    "/acme/jobs/4": GH_SECTIONS_PREFILLED,
     "/acme/jobs/1": GH_PAGE,
     "/acme/jobs/1/submit": GH_CONFIRM,
     "/acme/abc-123": LEVER_JOB,
@@ -199,9 +308,27 @@ PAGES = {
     "/acme/abc-123/thanks": LEVER_THANKS,
 }
 
+def png(size, rgb=(23, 128, 79)):
+    """A solid-color PNG, so the logo tests don't need an image library."""
+    row = b"\x00" + bytes(rgb) * size
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(row * size)) + chunk(b"IEND", b"")
+
+# Mock DuckDuckGo icon service: Globex has a sharp icon, Initech only a 16px one (too small to use),
+# anything else is a 404 with a grey placeholder image, like the real service.
+ICONS = {"/ip3/globex.com.ico": png(64), "/ip3/initech.com.ico": png(16)}
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path.startswith("/ip3/"):
+            body = ICONS.get(path) or png(48, (200, 200, 200))  # the real 404 carries a full-size placeholder
+            self.send_response(200 if path in ICONS else 404)
+            self.send_header("content-type", "image/png")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path in JSON_PAGES:
             self.send_response(200)
             self.send_header("content-type", "application/json")
@@ -237,7 +364,9 @@ def main():
         ctx = p.chromium.launch_persistent_context(udd, headless=True, channel="chromium", ignore_https_errors=True, args=[
             f"--disable-extensions-except={ROOT}", f"--load-extension={ROOT}",
             f"--host-resolver-rules=MAP job-boards.greenhouse.io 127.0.0.1:{port}, MAP jobs.lever.co 127.0.0.1:{port}, "
-            f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}",
+            f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
+            f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
+            f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}",
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -346,6 +475,11 @@ def main():
         kw = app.inner_text(".kw-box")
         check("out of" in kw and "keywords found" in kw, "keyword match shown")
         check(app.locator(".chip-sk.have", has_text="Python").count() >= 1, "resume skills highlighted")
+        # Company logos: a sharp icon replaces the initials; a tiny or missing one keeps them.
+        app.wait_for_selector(".job-row .co-logo.has-img", timeout=10000)
+        check(app.locator(".job-row", has_text="Globex").locator(".co-logo.has-img").count() == 1, "Globex shows its logo")
+        app.wait_for_timeout(500)
+        check(app.locator(".job-row", has_text="Initech").locator(".co-logo.has-img").count() == 0, "tiny icon falls back to initials")
         # Fit score runs on its own: instant local estimate, then the AI score replaces it.
         check(app.locator("text=Get AI fit score").count() == 0, "no fit score button")
         app.wait_for_selector(".fit-box .ring", timeout=5000)
@@ -379,6 +513,20 @@ def main():
         check(bool(prof.get("resumePdf")) and prof["resumePdf"]["name"] == "Aydan_Resume", "default resume mirrored for autofill uploads")
         app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
         check(app.locator(".doc-card").count() >= 3, "documents shows upload + tailored resume")
+        # A second resume is only stored: it doesn't replace the profile or the default.
+        parses_before = sum("Read the attached resume" in c for c in llm_calls)
+        alt_path = os.path.join(udd, "Hardware_Resume.pdf")
+        with open(alt_path, "wb") as f:
+            f.write(b"%PDF-1.4\n% alt\n%%EOF\n")
+        with app.expect_file_chooser() as fc:
+            app.click(".doc-card.new")
+        fc.value.set_files(alt_path)
+        app.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('Set it as default')", timeout=10000)
+        app.wait_for_timeout(500)
+        docs = sw.evaluate("async () => (await chrome.storage.local.get('documents')).documents")
+        alt = next(d for d in docs if d["name"] == "Hardware_Resume")
+        check(not alt["isDefault"] and sum("Read the attached resume" in c for c in llm_calls) == parses_before,
+              "#24 a second resume is stored without overwriting the profile")
         shot("documents")
 
         app.goto(base + "#profile"); app.wait_for_selector(".profile-name")
@@ -389,12 +537,65 @@ def main():
         check(app.eval_on_selector("[name=needsSponsorship]", "e => e.value") == "No", "personal info loads eligibility")
         app.goto(base + "#profile/settings"); app.wait_for_selector("#key-anthropic")
         check(app.eval_on_selector("#key-anthropic", "e => e.value") == "sk-ant-test", "settings loads API key")
+        # Toggle a behavior, then save the AI card: the toggle must survive.
+        app.locator(".setting-row", has_text="Check \"I agree\"").locator("label.switch").click()
+        app.wait_for_timeout(300)
+        app.locator(".card", has_text="AI provider").locator("button.btn.primary", has_text="Save").click()
+        app.wait_for_timeout(500)
+        st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
+        check(st.get("autoConsent") is True and st["keys"]["anthropic"] == "sk-ant-test", "#20 saving the AI card keeps a behavior toggled after render")
+        sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); settings.autoConsent = false; await chrome.storage.local.set({ settings }); }")
 
         app.goto(base + "#tracker"); app.wait_for_selector(".table")
         check(app.locator(".table tbody tr").count() >= 2, "tracker lists applications")
+        app.wait_for_timeout(800)
+        check(app.locator(".table .co-logo.has-img").count() == 0, "404 icon (Acme) keeps initials, not the placeholder")
         shot("tracker")
         app.goto(base + "#autopilot"); app.wait_for_selector(".ap-grid")
         shot("autopilot")
+        # A bad link stored before validation existed still renders.
+        sw.evaluate("() => chrome.storage.local.set({queue: {items: [{url: 'https://', status: 'pending'}], running: false, currentIndex: -1, tabId: null}})")
+        app.goto(base + "#home"); app.goto(base + "#autopilot")
+        try:
+            app.wait_for_selector(".ap-grid .queue li", timeout=5000); ok = True
+        except Exception:
+            ok = False
+        check(ok, "#39 Autopilot renders with a malformed queued link")
+        sw.evaluate("() => chrome.storage.local.set({queue: {items: [], running: false, currentIndex: -1, tabId: null}})")
+        app.goto(base + "#jobs/%E0%A4%A")
+        try:
+            app.wait_for_selector(".jobs-page .job-row", timeout=10000); ok = True
+        except Exception:
+            ok = False
+        check(ok, "#38 a malformed hash still renders the page")
+        app.click(".avatar-btn")
+        check(app.locator(".menu").count() == 1, "#41 account menu opens")
+        app.click(".avatar-btn .ic")  # the icon inside the trigger, which used to close and instantly reopen it
+        app.wait_for_timeout(200)
+        check(app.locator(".menu").count() == 0, "#41 clicking the trigger again closes the menu")
+        txt = app.evaluate("""async () => {
+            const { modal } = await import(chrome.runtime.getURL('src/app/ui.js'));
+            const d = modal('Note', 'Just text');
+            const t = d.innerText; d.close(); return t;
+        }""")
+        check("0" not in txt, f"#41 modal without actions has no stray 0 ({txt!r})")
+        revoked = app.evaluate("""async () => {
+            const ui = await import(chrome.runtime.getURL('src/app/ui.js'));
+            const real = window.setTimeout;
+            window.setTimeout = (fn, ms, ...a) => real(fn, ms === ui.REVOKE_AFTER_MS ? 0 : ms, ...a);
+            const url = ui.base64ToBlobUrl(btoa('%PDF-1.4'));
+            window.setTimeout = real;
+            await new Promise((r) => real(r, 50));
+            return fetch(url).then(() => false, () => true);
+        }""")
+        check(revoked, "#42 preview blob URL is released after use")
+        app.evaluate("() => document.querySelector('.topnav-inner').dataset.probe = '1'")
+        sw.evaluate("() => chrome.storage.local.set({'job:x.co/1': {updatedAt: 1}, logoMisses: {}})")
+        app.wait_for_timeout(400)
+        check(app.evaluate("() => document.querySelector('.topnav-inner')?.dataset.probe") == "1", "#40 nav not rebuilt for unrelated storage writes")
+        sw.evaluate("async () => { const { activity = {} } = await chrome.storage.local.get('activity'); await chrome.storage.local.set({ activity: { ...activity, '2000-01-01': ['probe'] } }); }")
+        app.wait_for_timeout(400)
+        check(app.evaluate("() => document.querySelector('.topnav-inner')?.dataset.probe") is None, "#40 nav still refreshes when the streak data changes")
 
         # ---------- Repeatable sections: every experience and school gets its own entry ----------
         sw.evaluate("""async () => {
@@ -432,6 +633,165 @@ def main():
         banner = sec.inner_text("#oa-banner")
         check("Work experience: 2 of 2 added" in banner and "Education: 2 of 2 added" in banner, "review banner reports sections")
         sec.screenshot(path="/tmp/oa-sections.png", full_page=True)
+
+        # ---------- Edge cases from the bug hunt ----------
+        def fill(url):
+            pg = ctx.new_page()
+            pg.goto(url)
+            pg.wait_for_timeout(1200)
+            r = sw.evaluate("""async (u) => {
+                const [tab] = await chrome.tabs.query({url: u});
+                return await chrome.tabs.sendMessage(tab.id, {type: "oa:fill"});
+            }""", url)
+            return pg, r
+
+        classic = ctx.new_page()
+        classic.goto("https://job-boards.greenhouse.io/acme/jobs/5")
+        classic.wait_for_timeout(1200)
+        det = sw.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/acme/jobs/5"});
+            return await chrome.tabs.sendMessage(tab.id, {type: "oa:detect"});
+        }""")
+        d = det["job"]["description"]
+        check("payments team" in d and "First Name" not in d and "Resume" not in d, f"#23 description excludes the form's labels ({d!r})")
+        classic.close()
+
+        dz, res = fill("https://job-boards.greenhouse.io/acme/jobs/6")
+        n = dz.eval_on_selector("#files", "e => e.children.length")
+        check(n == 1, f"#28 dropzone got the resume once, not twice ({n})")
+        dz.close()
+
+        pre, res = fill("https://job-boards.greenhouse.io/acme/jobs/4")
+        pv = lambda sel: pre.eval_on_selector(sel, "e => e.value")
+        check(pv("#company-name-0") == "Berkeley Tutoring" and pv("#end-date-year-0") == "2026",
+              f"#18 site-prefilled entry completed from the matching job ({pv('#company-name-0')}, end {pv('#end-date-year-0')})")
+        check(pv("#company-name-1") == "IPick.AI" and pre.eval_on_selector("#current-role-1_1", "e => e.checked"),
+              f"#18 the other job went into the new entry ({pv('#company-name-1')})")
+        pre.close()
+
+        edge, res = fill("https://job-boards.greenhouse.io/acme/jobs/3")
+        check(res and res.get("ok"), "edge form fill returned ok")
+        check(edge.eval_on_selector("#transcript", "e => e.files.length") == 0, "#8 resume not put in a lone transcript field")
+        check(edge.eval_on_selector("#nosponsor", "e => e.options[e.selectedIndex].text") == "Yes", "#2 'without sponsorship' answered Yes")
+        check(not edge.eval_on_selector("input[name=ca][value='1']", "e => e.checked"), "#2 Canada authorization not claimed")
+        check(edge.eval_on_selector("#excel", "e => e.value") == "", "#3 'excellence' essay not filled with a phone number")
+        check(not edge.eval_on_selector("#gdpr", "e => e.checked"), "#7 'I accept the data processing notice' left unchecked")
+        check(edge.eval_on_selector("#office", "e => e.classList.contains('oa-missing')"), "#25 empty dropdown isn't mistaken as filled by its neighbor's value")
+        check(not edge.eval_on_selector("#st", "e => e.classList.contains('oa-missing')"), "#25 dropdown with a chosen value counts as filled")
+        edge.close()
+
+        ash, res = fill("https://jobs.ashbyhq.com/acme/plat-1/application")
+        check(res and res.get("ok"), "ashby fill returned ok")
+        groups = ash.eval_on_selector_all("[class*=yesno]", "gs => gs.map(g => [...g.querySelectorAll('button')].find(b => /active/.test(b.className))?.textContent || '')")
+        check(groups[0] == "No", f"#9 ashby sponsorship yes/no answered from its label ({groups})")
+        check("Have you worked at Acme before" in ash.inner_text("#oa-banner"), "#9 unanswered required ashby question listed as missing")
+        ash.close()
+
+        # Company page + Greenhouse iframe, after "Enable here" injected the scripts into every frame.
+        # raw.githubusercontent.com stands in for a company site: host permission, but no manifest content scripts.
+        co = ctx.new_page()
+        co.goto("https://raw.githubusercontent.com/careers")
+        co.wait_for_timeout(1500)
+        tailors_before = sum("Tailor" in c for c in llm_calls)
+        res = sw.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://raw.githubusercontent.com/careers"});
+            await chrome.scripting.insertCSS({ target: { tabId: tab.id, allFrames: true }, files: ["src/content/content.css"] });
+            await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: [
+              "src/content/core.js", "src/content/sections.js", "src/content/adapters/greenhouse.js", "src/content/adapters/lever.js",
+              "src/content/adapters/ashby.js", "src/content/adapters/workday.js", "src/content/adapters/generic.js", "src/content/content.js"] });
+            await new Promise((r) => setTimeout(r, 500));
+            const detect = await chrome.tabs.sendMessage(tab.id, {type: "oa:detect"});
+            const fill = await chrome.tabs.sendMessage(tab.id, {type: "oa:fill"});
+            return { detect, fill };
+        }""")
+        co.wait_for_timeout(1500)
+        check(res["detect"]["adapter"] == "greenhouse", f"#17 the ATS iframe answers detect ({res['detect']['adapter']})")
+        check(co.eval_on_selector("#nl-email", "e => e.value") == "", "#17 company page's own form left alone")
+        gh_frame = next(f for f in co.frames if "job-boards.greenhouse.io" in f.url)
+        check(gh_frame.eval_on_selector("#first_name", "e => e.value") == "Aydan", "#17 iframe form filled")
+        check(sum("Tailor" in c for c in llm_calls) - tailors_before <= 1, "#17 one fill, not two")
+        co.close()
+
+        # Workday queue run on a step whose Next never advances.
+        wd_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Intern_R1/apply"
+        sw.evaluate("""async (u) => {
+            await chrome.storage.local.set({queue: {items: [{url: u, status: "pending"}], running: false, currentIndex: -1, tabId: null}});
+        }""", wd_url)
+        ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStart'})")
+        wd = None
+        for _ in range(80):
+            wd = next((pg for pg in ctx.pages if "myworkdayjobs" in pg.url), None)
+            if wd: break
+            ext.wait_for_timeout(250)
+        check(wd is not None, "queue opened the Workday step")
+        if wd:
+            wd.wait_for_function("() => document.querySelector('#fn').value !== ''", timeout=20000)
+            ext.wait_for_timeout(14000)
+            clicks = wd.eval_on_selector("[data-automation-id=bottom-navigation-next-button]", "b => +(b.dataset.clicks || 0)")
+            check(clicks == 1, f"#10 stuck Next clicked once, not in a loop ({clicks} clicks)")
+            check(wd.eval_on_selector("#lb", "e => e.style.display") == "none", "#19 dropdown closed after reading its options")
+            qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+            item = qstate["items"][0]
+            check(item["status"] == "error" and "next step" in item.get("error", ""), f"#10 queue item explains it stopped ({item.get('status')}: {item.get('error')})")
+            sw.evaluate("() => chrome.storage.local.set({queue: {items: [], running: false, currentIndex: -1, tabId: null}})")
+            wd.close()
+
+        # Workday SPA: Apply Manually changes the route without a page load; the queue must keep going.
+        spa_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Spa_R2"
+        sw.evaluate("""async (u) => {
+            await chrome.storage.local.set({queue: {items: [{url: u, status: "pending"}], running: false, currentIndex: -1, tabId: null}});
+        }""", spa_url)
+        ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStart'})")
+        spa = None
+        for _ in range(80):
+            spa = next((pg for pg in ctx.pages if "Spa_R2" in pg.url), None)
+            if spa: break
+            ext.wait_for_timeout(250)
+        if spa:
+            try:
+                spa.wait_for_function("() => document.querySelector('#fn')?.value === 'Aydan'", timeout=25000)
+                filled = True
+            except Exception:
+                filled = False
+            check(filled and "/apply/applyManually" in spa.url, "#14 queue kept going after a client-side route change")
+            for _ in range(60):
+                qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+                if qstate["items"][0]["status"] != "running": break
+                ext.wait_for_timeout(250)
+            check(qstate["items"][0]["status"] == "review", f"#14 Workday SPA job waiting for review ({qstate['items'][0]['status']})")
+            sw.evaluate("() => chrome.storage.local.set({queue: {items: [], running: false, currentIndex: -1, tabId: null}})")
+            spa.close()
+        else:
+            check(False, "#14 queue opened the Workday SPA posting")
+
+        # Side panel on a supported page whose content script is gone (extension reloaded): it re-injects.
+        sw.evaluate("() => chrome.storage.local.set({'job:job-boards.greenhouse.io/acme/jobs/5': {tailoredText: 'Aydan Gonzalez\\n## Skills\\nGo'}})")
+        orphan = ctx.new_page()
+        orphan.goto("https://job-boards.greenhouse.io/acme/jobs/5")
+        orphan.wait_for_timeout(1000)
+        sp = ctx.new_page()
+        sp.add_init_script("""(() => {
+            if (!location.href.includes('sidepanel')) return;
+            const realQuery = chrome.tabs.query.bind(chrome.tabs);
+            chrome.tabs.query = (q) => q.active ? realQuery({ url: 'https://job-boards.greenhouse.io/acme/jobs/5' }) : realQuery(q);
+            const realRuntimeSend = chrome.runtime.sendMessage.bind(chrome.runtime);
+            chrome.runtime.sendMessage = (m, ...a) => m?.type === 'saveArtifacts' ? Promise.resolve({ ok: false, error: 'Storage is full' }) : realRuntimeSend(m, ...a);
+            const realSend = chrome.tabs.sendMessage.bind(chrome.tabs);
+            let failed = false;
+            chrome.tabs.sendMessage = (id, m) => {
+                if (m.type === 'oa:detect' && !failed) { failed = true; return Promise.reject(new Error('Receiving end does not exist.')); }
+                return realSend(id, m);
+            };
+        })()""")
+        sp.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html")
+        sp.wait_for_timeout(2500)
+        site = sp.inner_text("#site")
+        check("Greenhouse" in site and sp.eval_on_selector("#unsupported", "e => e.hidden"), f"#44 side panel recovers a supported page with no content script ({site!r})")
+        sp.evaluate("() => document.getElementById('save-tailored').click()")
+        sp.wait_for_timeout(400)
+        st = sp.inner_text("#apply-status")
+        check("Storage is full" in st, f"#45 a failed save shows in the side panel ({st!r})")
+        sp.close(); orphan.close()
 
         ext.reload(); ext.wait_for_timeout(600)
         ext.click("nav button[data-tab=tracker]"); ext.wait_for_timeout(400)

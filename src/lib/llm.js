@@ -3,6 +3,9 @@
 
 export class LLMError extends Error {}
 
+const CUT_OFF = "The AI's answer was cut off before it finished. Try again, or pick a model with a larger output limit.";
+const REASONING_HEADROOM = 6000;
+
 // files: optional [{ base64, mime: "application/pdf", name }] sent alongside the prompt.
 // fast: short, latency-sensitive calls. Uses settings.fastModels and turns off extended reasoning.
 export async function complete({ settings, system, prompt, maxTokens = 4000, json = false, files = [], fast = false }) {
@@ -30,7 +33,7 @@ async function anthropic({ key, model, system, prompt, maxTokens, files }) {
         { type: "text", text: prompt },
       ]
     : prompt;
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const res = await fetchWithRetry("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -47,6 +50,8 @@ async function anthropic({ key, model, system, prompt, maxTokens, files }) {
     }),
   });
   const data = await readJSON(res, "Anthropic");
+  if (data.stop_reason === "max_tokens") throw new LLMError(CUT_OFF);
+  if (data.stop_reason === "refusal") throw new LLMError("Anthropic declined to answer this request.");
   return (data.content || [])
     .filter((b) => b.type === "text")
     .map((b) => b.text)
@@ -66,18 +71,32 @@ async function openai({ key, model, system, prompt, maxTokens, json, files, fast
       { role: "system", content: system },
       { role: "user", content },
     ],
-    max_completion_tokens: maxTokens,
+    // Reasoning models spend completion tokens on reasoning first, so leave room for the answer.
+    max_completion_tokens: /^(gpt-5|o\d)/.test(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
   };
   if (json) body.response_format = { type: "json_object" };
   // GPT-5 models reason before answering by default; for quick calls that's most of the wait.
-  if (fast && /^gpt-5/.test(model)) body.reasoning_effort = "minimal";
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify(body),
-  });
-  const data = await readJSON(res, "OpenAI");
-  return data.choices?.[0]?.message?.content || "";
+  const effort = fast && openaiFastEffort(model);
+  if (effort) body.reasoning_effort = effort;
+  const post = () =>
+    fetchWithRetry("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+    }).then((res) => readJSON(res, "OpenAI"));
+  let data;
+  try {
+    data = await post();
+  } catch (e) {
+    // Supported effort values differ between model versions; the setting is only a speed-up, so drop it.
+    if (!effort || !/reasoning/i.test(e.message)) throw e;
+    delete body.reasoning_effort;
+    data = await post();
+  }
+  const choice = data.choices?.[0];
+  if (choice?.finish_reason === "length") throw new LLMError(CUT_OFF);
+  if (choice?.message?.refusal) throw new LLMError("OpenAI declined: " + choice.message.refusal);
+  return choice?.message?.content || "";
 }
 
 async function gemini({ key, model, system, prompt, maxTokens, json, files, fast }) {
@@ -85,19 +104,79 @@ async function gemini({ key, model, system, prompt, maxTokens, json, files, fast
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const generationConfig = { maxOutputTokens: maxTokens };
   if (json) generationConfig.responseMimeType = "application/json";
-  // Flash models "think" by default; a zero budget skips it for quick calls (Pro can't turn it off).
-  if (fast && /flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts }],
-      generationConfig,
-    }),
-  });
-  const data = await readJSON(res, "Gemini");
-  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+  // Gemini models "think" by default; quick calls turn it down. Thinking counts against
+  // maxOutputTokens, so any call that may still think gets headroom for the answer.
+  const thinking = fast && geminiFastThinking(model);
+  if (thinking) generationConfig.thinkingConfig = thinking;
+  if (thinking?.thinkingBudget !== 0) generationConfig.maxOutputTokens = maxTokens + REASONING_HEADROOM;
+  const post = () =>
+    fetchWithRetry(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts }],
+        generationConfig,
+      }),
+    }).then((res) => readJSON(res, "Gemini"));
+  let data;
+  try {
+    data = await post();
+  } catch (e) {
+    if (!thinking || !/think/i.test(e.message)) throw e;
+    delete generationConfig.thinkingConfig;
+    generationConfig.maxOutputTokens = maxTokens + REASONING_HEADROOM;
+    data = await post();
+  }
+  const cand = data.candidates?.[0];
+  if (!cand && data.promptFeedback?.blockReason) throw new LLMError(`Gemini blocked the request (${data.promptFeedback.blockReason}).`);
+  if (cand?.finishReason === "MAX_TOKENS") throw new LLMError(CUT_OFF);
+  if (cand?.finishReason && !["STOP", "MAX_TOKENS"].includes(cand.finishReason) && !cand.content?.parts?.length) {
+    throw new LLMError(`Gemini stopped without an answer (${cand.finishReason}).`);
+  }
+  return (cand?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+}
+
+// Lowest reasoning setting each OpenAI model family accepts: original GPT-5 models take "minimal",
+// GPT-5.1 takes "none", later ones start at "low". null = not a reasoning model.
+export function openaiFastEffort(model) {
+  if (/^gpt-5(-mini|-nano)?(-\d{4}-\d{2}-\d{2})?$/.test(model)) return "minimal";
+  if (/^gpt-5\.1/.test(model)) return "none";
+  if (/^(gpt-5|o\d)/.test(model)) return "low";
+  return null;
+}
+
+// Gemini 2.5 Flash turns thinking off with a zero budget; Gemini 3+ uses levels instead
+// (Flash goes down to "minimal", Pro to "low"). 2.5 Pro can't turn it down at all.
+export function geminiFastThinking(model) {
+  if (/gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
+  if (/gemini-([3-9]|\d{2})/.test(model)) return { thinkingLevel: /flash|lite/.test(model) ? "minimal" : "low" };
+  return null;
+}
+
+// fetch with a time limit (a hung request would leave autofill stuck on "filling…") and a couple
+// of retries when the provider is rate limited or overloaded.
+const TIMEOUT_MS = 120000;
+const RETRY_STATUS = new Set([429, 500, 502, 503, 529]);
+export const retryConfig = { delays: [2000, 5000] }; // ms; exported so tests can shorten them
+
+async function fetchWithRetry(url, init) {
+  for (let attempt = 0; ; attempt++) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    let res;
+    try {
+      res = await fetch(url, { ...init, signal: ctl.signal });
+    } catch (e) {
+      if (e.name === "AbortError") throw new LLMError(`The AI didn't answer within ${TIMEOUT_MS / 1000} seconds. Try again.`);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!RETRY_STATUS.has(res.status) || attempt >= retryConfig.delays.length) return res;
+    const after = Number(res.headers?.get?.("retry-after")) * 1000;
+    await new Promise((r) => setTimeout(r, Math.min(after || retryConfig.delays[attempt], 10000)));
+  }
 }
 
 async function readJSON(res, name) {

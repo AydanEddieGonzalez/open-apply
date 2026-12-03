@@ -17,8 +17,9 @@ export const CATEGORIES = ["Software", "AI/ML/Data", "Hardware", "Product", "Qua
 
 function normCategory(c, title = "") {
   const s = `${c || ""} ${title}`.toLowerCase();
-  if (/quant|trad(er|ing)/.test(s)) return "Quant";
-  if (/\bai\b|ml|machine learning|data|analytics|scien/.test(s)) return "AI/ML/Data";
+  // Whole words: "ml" must not match "html", nor "quant" "quantum".
+  if (/\bquant(itative)?\b|\btrad(er|ing)\b/.test(s)) return "Quant";
+  if (/\bai\b|\bml\b|machine learning|\bdata\b|analytics|scien/.test(s)) return "AI/ML/Data";
   if (/hardware|electrical|embedded|fpga|asic|silicon|mechanical|firmware/.test(s)) return "Hardware";
   if (/product/.test(s)) return "Product";
   if (/software|engineer|developer|swe|frontend|backend|full.?stack|infra|platform/.test(s)) return "Software";
@@ -27,7 +28,8 @@ function normCategory(c, title = "") {
 
 export function typeFromTitle(title = "") {
   if (/\bintern(ship)?\b|\bco-?op\b/i.test(title)) return "Internship";
-  if (/new grad|graduate|university|entry|junior|early career|associate/i.test(title)) return "New grad";
+  // "Associate" only as an entry-level job title, not "Associate Director".
+  if (/new grad|graduate|university|\bentry\b|junior|early career|\bassociate (software|engineer|developer|analyst|consultant|data|scientist|product)/i.test(title)) return "New grad";
   return "Full-time";
 }
 
@@ -115,7 +117,7 @@ export function atsFromUrl(url) {
     if (parts[0] && !parts[1]) return { kind: "greenhouse", board: parts[0] };
     return null;
   }
-  if (u.host === "jobs.lever.co" && parts[0]) return { kind: "lever", board: parts[0], id: parts[1] };
+  if (/^jobs(\.eu)?\.lever\.co$/.test(u.host) && parts[0]) return { kind: "lever", board: parts[0], id: parts[1] };
   if (u.host === "jobs.ashbyhq.com" && parts[0]) return { kind: "ashby", board: parts[0], id: parts[1] };
   if (/\.myworkdayjobs\.com$/.test(u.host)) {
     // https://{tenant}.wd5.myworkdayjobs.com/{locale?}/{site}/job/{...}
@@ -138,6 +140,17 @@ export function companyFromLink(link) {
   const ats = atsFromUrl(/^https?:/.test(link) ? link : "https://" + link);
   if (!ats || !["greenhouse", "lever", "ashby"].includes(ats.kind) || !ats.board) return null;
   return { kind: ats.kind, board: ats.board, name: ats.board.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) };
+}
+
+// Resolves a careers link to a followed company and its open roles. Jobs are fetched without a
+// name so the board's real company name (Greenhouse sends company_name) can replace the one
+// guessed from the URL slug.
+export async function followCompany(link) {
+  const c = companyFromLink(link);
+  if (!c) return null;
+  const jobs = await fetchCompanyJobs({ ...c, name: "" });
+  const real = jobs.find((j) => j.company && j.company !== c.board)?.company;
+  return { company: { ...c, name: real || c.name }, jobs };
 }
 
 export function decodeEntities(s) {
@@ -265,8 +278,10 @@ export function relevance(job, prefs = {}) {
   const title = job.title.toLowerCase();
   const roles = (prefs.roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
   if (roles.length) {
-    if (roles.some((r) => title.includes(r))) s += 40;
-    else if (roles.some((r) => r.split(/\s+/).filter((w) => w.length > 2).some((w) => title.includes(w)))) s += 20;
+    // Whole words, so the role "AI" doesn't match "Maintenance" or "ML" "HTML".
+    const hasWord = (w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(title);
+    if (roles.some(hasWord)) s += 40;
+    else if (roles.some((r) => r.split(/\s+/).filter((w) => w.length > 2).some(hasWord))) s += 20;
   } else s += 15;
   const types = prefs.jobTypes || [];
   if (!types.length || types.includes(job.type)) s += 15;
@@ -301,7 +316,8 @@ export function experienceLevel(job) {
 export function degreesFromText(text) {
   const out = [];
   if (/bachelor|\bb\.?s\.?\b|\bb\.?a\.?\b|undergraduate/i.test(text)) out.push("Bachelor's");
-  if (/master|\bm\.?s\.?\b(?! office)|\bmba\b/i.test(text)) out.push("Master's");
+  // "MS" alone, but not Microsoft products ("MS Excel", "MS Teams").
+  if (/master|\bm\.?s\.?\b(?! ?(office|excel|word|teams|access|sql|project|azure|dynamics|outlook|powerpoint|365))|\bmba\b/i.test(text)) out.push("Master's");
   if (/\bph\.?d\b|doctor(ate|al)/i.test(text)) out.push("PhD");
   return out;
 }
