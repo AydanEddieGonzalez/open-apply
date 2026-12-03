@@ -323,6 +323,29 @@ GH_CLASSIC = """<!doctype html><html><head><title>Classic</title></head><body>
 </body></html>"""
 
 # A dropzone uploader that handles both the input's change event and drop (like react-dropzone).
+# New Greenhouse boards' upload boxes (Dec 2026): the file input's own label is just "Attach", and
+# "Resume/CV *" sits on the group around it. The cover letter box has no group, only a label above it.
+GH_UPLOAD_BUTTONS = """<!doctype html><html><head><title>Uploads</title></head><body>
+<h1 class="app-title">Accounts Provisioning Intern</h1>
+<form id="application-form">
+  <label for="first_name">First Name *</label><input id="first_name" required>
+  <div class="file-upload" role="group" aria-labelledby="upload-label-resume">
+    <div class="label upload-label" id="upload-label-resume">Resume/CV<span>*</span></div>
+    <div class="file-upload__wrapper">
+      <div class="button-container"><button type="button" class="btn btn--pill">Attach</button>
+        <label for="resume" class="visually-hidden">Attach</label><input id="resume" class="visually-hidden" type="file"></div>
+      <button type="button" class="btn btn--pill">Dropbox</button><button type="button" class="btn btn--pill">Enter manually</button>
+    </div>
+  </div>
+  <div class="file-upload">
+    <div class="label upload-label">Cover Letter</div>
+    <div class="file-upload__wrapper">
+      <div class="button-container"><button type="button" class="btn btn--pill">Attach</button>
+        <label for="cl" class="visually-hidden">Attach</label><input id="cl" class="visually-hidden" type="file"></div>
+    </div>
+  </div>
+</form></body></html>"""
+
 GH_DROPZONE = """<!doctype html><html><head><title>Dropzone</title></head><body>
 <h1 class="app-title">Design Intern</h1>
 <form id="application-form">
@@ -495,6 +518,7 @@ PAGES = {
     "/careers": COMPANY_PAGE,
     "/acme/jobs/5": GH_CLASSIC,
     "/acme/jobs/6": GH_DROPZONE,
+    "/acme/jobs/9": GH_UPLOAD_BUTTONS,
     "/acme/jobs/8": GH_REACT_SELECT,
     "/External/job/Remote/Intern_R1/apply": WD_STUCK,
     "/External/job/Remote/Spa_R2": WD_SPA,
@@ -1079,6 +1103,13 @@ def main():
         n = dz.eval_on_selector("#files", "e => e.children.length")
         check(n == 1, f"#28 dropzone got the resume once, not twice ({n})")
         dz.close()
+
+        up, res = fill("https://job-boards.greenhouse.io/acme/jobs/9")
+        files = up.evaluate("() => [document.getElementById('resume').files.length, document.getElementById('cl').files.length]")
+        check(files == [1, 0], f"resume found behind an 'Attach' button by its group label, cover letter box left alone ({files})")
+        labels = [(f["label"], f["required"]) for f in (res or {}).get("summary", {}).get("fields", []) if "Attach" in f["label"] or "Resume" in f["label"] or "Cover" in f["label"]]
+        check(("Resume/CV", True) in labels and ("Cover Letter", False) in labels and not any(l == "Attach" for l, _ in labels), f"upload boxes listed by their real names ({labels})")
+        up.close()
 
         pre, res = fill("https://job-boards.greenhouse.io/acme/jobs/4")
         pv = lambda sel: pre.eval_on_selector(sel, "e => e.value")

@@ -90,6 +90,31 @@
     return parts.join(" ").slice(0, 500);
   };
 
+  // An upload box's own label is often just its button ("Attach", "Upload", "Choose file"), with the
+  // real question ("Resume/CV *") on the group around it. Greenhouse's new boards do this, and the
+  // resume slot went unrecognized. Look past button words to the group's label or heading.
+  const UPLOAD_WORDS_RE = /^(attach|upload|browse|choose|select|add)( (a |your )?(file|files|document|resume))?$|^(choose|select) (a )?file|^drag|^drop /i;
+  function fileLabel(el, label) {
+    if (label && !UPLOAD_WORDS_RE.test(label.trim())) return label;
+    const group = el.closest("[role='group'][aria-labelledby], fieldset");
+    if (group) {
+      const ids = group.getAttribute("aria-labelledby");
+      const t = ids ? ids.split(/\s+/).map((id) => OA.text(document.getElementById(id))).join(" ") : OA.text(group.querySelector(":scope > legend"));
+      if (t?.trim()) return t.replace(/\s+/g, " ").trim().slice(0, 500);
+    }
+    // Walk up: the closest label-like element (or heading) before the box that isn't a button word.
+    // Closest = the last one before it, so a cover letter box doesn't take the resume's label above it.
+    let node = el.parentElement;
+    for (let i = 0; i < 6 && node; i++, node = node.parentElement) {
+      const before = [...node.querySelectorAll(":scope > label, :scope > legend, :scope > [class*='label' i], :scope > h3, :scope > h4, :scope > [id*='label' i]")]
+        .filter((lab) => !lab.contains(el) && lab.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && !lab.querySelector("input, button"))
+        .map((lab) => OA.text(lab).replace(/\s+/g, " ").trim())
+        .filter((t) => t && !UPLOAD_WORDS_RE.test(t));
+      if (before.length) return before[before.length - 1].slice(0, 500);
+    }
+    return label;
+  }
+
   OA.isRequired = (el, label) =>
     !!(el.required || el.getAttribute("aria-required") === "true" || /\*\s*$|\(required\)|\*\s/.test(label || ""));
 
@@ -148,7 +173,9 @@
         const options = [...el.options].map((o) => o.text.trim()).filter((t) => t && !/^(select|choose|--|please select)/i.test(t));
         fields.push({ id: tag(el), kind: "select", label, name: el.name, required: OA.isRequired(el, label), options, el });
       } else if (type === "file") {
-        fields.push({ id: tag(el), kind: "file", label, name: el.name, required: OA.isRequired(el, label), el });
+        const fl = fileLabel(el, label);
+        // The id is the best hint some sites give (Greenhouse: id="resume", id="cover_letter").
+        fields.push({ id: tag(el), kind: "file", label: fl, name: el.name || el.id, required: OA.isRequired(el, fl), el });
       } else if (el.getAttribute("role") === "combobox" || el.closest("[class*='select__control']")) {
         fields.push({ id: tag(el), kind: "combobox", label, name: el.name, required: OA.isRequired(el, label), el });
       } else if (el.tagName === "TEXTAREA") {

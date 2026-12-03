@@ -70,6 +70,10 @@ Every prompt tells the model never to invent employers, titles, dates, skills, t
 
 LinkedIn Easy Apply isn't supported on purpose, since automating it violates LinkedIn's terms and can get accounts restricted.
 
+## In progress
+
+**Inbox check (opt-in).** Each morning, OpenApply looks through the last 24 hours of your Gmail for replies from companies you've applied to. Your AI key reads each reply and moves the job in your tracker (Screen, Interviewing, Offer, or Rejected), with a "Checked by AI" flag so you know it wasn't you. You can undo any move. It's off unless you turn it on, and only emails from companies in your tracker are ever read by the AI.
+
 ## Development
 
 ```
