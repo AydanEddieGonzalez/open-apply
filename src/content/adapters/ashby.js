@@ -31,8 +31,24 @@ OA.registerAdapter({
     return false;
   },
 
+  // The form itself. Ashby puts its own "Autofill from resume" box above the form, and its classes
+  // (ashby-application-form-autofill-pane) also start with "application-form": picking it found one
+  // file input and filled nothing. So: the form container, else whichever candidate (outside that
+  // box) holds the most fields.
   formRoot() {
-    return document.querySelector("[class*='application-form'], form") || document;
+    const main = document.querySelector(".ashby-application-form-container");
+    if (main) return main;
+    let best = null;
+    let most = 0;
+    for (const el of document.querySelectorAll("[class*='application-form'], form")) {
+      if (el.closest("[class*='autofill' i]")) continue;
+      const n = el.querySelectorAll("input, textarea, select").length;
+      if (n > most) {
+        best = el;
+        most = n;
+      }
+    }
+    return best || document;
   },
 
   // Ashby renders Yes/No questions as button pairs instead of radios.

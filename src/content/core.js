@@ -120,10 +120,13 @@
       if (!OA.isVisible(el)) continue;
 
       if (type === "radio" || type === "checkbox") {
-        const groupKey = el.name ? `${type}:${el.name}` : null;
-        const groupEls = groupKey
-          ? [...root.querySelectorAll(`input[type="${type}"][name="${CSS.escape(el.name)}"]`)]
-          : [el];
+        // A group shares a name. When it doesn't (Ashby names each checkbox after its own option),
+        // boxes inside the same small fieldset are one question ("Which terms are you available
+        // for?"), not a yes/no each.
+        const named = el.name ? [...root.querySelectorAll(`input[type="${type}"][name="${CSS.escape(el.name)}"]`)] : [el];
+        const box = named.length === 1 && choiceGroup(el, type);
+        const groupKey = box || (el.name ? `${type}:${el.name}` : null);
+        const groupEls = box ? [...box.querySelectorAll(`input[type="${type}"]`)] : named;
         if (groupKey && seenGroups.has(groupKey)) continue;
         if (groupKey) seenGroups.add(groupKey);
         const container = commonGroupContainer(groupEls);
@@ -153,6 +156,17 @@
     }
     return fields;
   };
+
+  // The fieldset (or role=group) holding a checkbox / radio and its sibling options, when it holds
+  // only choices: several of them, and no text boxes or dropdowns (that would be a whole form section).
+  function choiceGroup(el, type) {
+    const box = el.closest("fieldset, [role='group'], [role='radiogroup']");
+    if (!box) return null;
+    const choices = box.querySelectorAll(`input[type="${type}"]`);
+    if (choices.length < 2 || choices.length > 40) return null;
+    if (box.querySelector("textarea, select, input:not([type='checkbox']):not([type='radio']):not([type='hidden'])")) return null;
+    return box;
+  }
 
   function commonGroupContainer(els) {
     if (els.length === 1) return els[0].closest("fieldset, [role='radiogroup'], [role='group']") || els[0].parentElement?.parentElement;
@@ -644,7 +658,9 @@
 
   OA.mark = (el, status) => {
     if (!el) return;
-    const target = el.type === "file" ? el.closest("div") || el : el.type === "radio" || el.type === "checkbox" ? el.closest("fieldset, [role='radiogroup'], div") || el : el;
+    // A choice outlines its whole question (the fieldset of options), not just its first option's row.
+    const choice = el.type === "radio" || el.type === "checkbox";
+    const target = el.type === "file" ? el.closest("div") || el : choice ? choiceGroup(el, el.type) || el.closest("fieldset, [role='radiogroup'], div") || el : el;
     target.classList.remove("oa-filled", "oa-ai", "oa-missing");
     if (status) target.classList.add("oa-" + status);
   };

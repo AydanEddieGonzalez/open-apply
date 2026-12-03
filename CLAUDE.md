@@ -120,7 +120,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 
 1. **Live-site testing.** Try real Greenhouse (both `boards.` and `job-boards.`, plus embedded iframes on company sites), Lever, Ashby, and Workday postings. Expect selector fixes, especially:
    - Greenhouse new boards use react-select comboboxes (location, school, degree). Check that `OA.fillCombobox` picks options.
-   - Ashby's class names are hashed (`_yesno_abc12`), so the adapter matches `[class*='yesno' i]`. Verify that.
+   - Ashby's class names are hashed (`_yesno_abc12`), so the adapter matches `[class*='yesno' i]`. Checked live on a real Ashby form (Netic, Dec 2026): the yes/no match works. Ashby also has stable `ashby-application-form-*` classes. The form is `.ashby-application-form-container`. Ashby's own "Autofill from resume" box (`ashby-application-form-autofill-pane`) sits above it and must be skipped. Checkbox groups name each box after its own option, so they're grouped by their fieldset (`choiceGroup` in core.js).
    - Workday's `data-automation-id` selectors and the step flow are the most fragile.
 2. **Verify model IDs.** The defaults in `storage.js` (`claude-sonnet-5-5`, `gpt-5-mini`, `gemini-2.5-flash`) are editable in settings, but check that they're current.
 3. Verify the `sections` configs live: Workday "My Experience" (Add / Add Another, MM/YYYY date spinbuttons, school and field-of-study prompts) and Greenhouse employment/education ids. They're written from known DOM patterns and tested only against a mock Greenhouse form.

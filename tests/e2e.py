@@ -95,6 +95,8 @@ def mock_anthropic(route):
         for q in qs:
             if "graduate" in q["question"]:
                 answers.append({"id": q["id"], "value": "2030"})
+            elif "internship terms" in q["question"]:
+                answers.append({"id": q["id"], "value": ["Summer 2027"] if "Summer 2027" in (q.get("options") or []) else "Yes"})
             elif "Why" in q["question"]:
                 answers.append({"id": q["id"], "value": "I build ML ranking systems and want to do it at Acme."})
             else:
@@ -195,7 +197,13 @@ GH_EDGE_PAGE = """<!doctype html><html><head><title>Edge</title></head><body>
 # Ashby: yes/no questions are button pairs inside hashed-class divs.
 ASHBY_APP = """<!doctype html><html><head><title>Acme Ashby</title></head><body>
 <h1 class="_title_x1">Platform Intern</h1>
-<div class="_application-form_a1"><form>
+<!-- Ashby's own "Autofill from resume" box sits above the form and also has application-form classes. -->
+<div class="_autofillPane_1 ashby-application-form-autofill-pane"><h3>Autofill from resume</h3><input type="file" id="autofill-resume"></div>
+<div class="_application-form_a1 ashby-application-form-container"><form>
+  <fieldset class="_fieldEntry_k2 ashby-application-form-input-checkbox-group"><label class="_label_z9">Which internship terms are you available for? *</label>
+    <div><span><input type="checkbox" id="t0" name="Spring 2027"></span><label for="t0">Spring 2027</label></div>
+    <div><span><input type="checkbox" id="t1" name="Summer 2027"></span><label for="t1">Summer 2027</label></div>
+    <div><span><input type="checkbox" id="t2" name="Fall 2027"></span><label for="t2">Fall 2027</label></div></fieldset>
   <div class="_fieldEntry_k2"><label class="_label_z9" for="nm">Name *</label><input id="nm" name="_systemfield_name" required></div>
   <div class="_fieldEntry_k2"><label class="_label_z9">Will you now or in the future require visa sponsorship? *</label>
     <div class="_yesno_abc12"><button type="button">Yes</button><button type="button">No</button></div></div>
@@ -1003,6 +1011,10 @@ def main():
         check(groups[0] == "No", f"#9 ashby sponsorship yes/no answered from its label ({groups})")
         missing = [f["label"] for f in res["summary"]["fields"] if f["status"] == "missing"]
         check(any("Have you worked at Acme before" in m for m in missing), f"#9 unanswered required ashby question listed as missing ({missing})")
+        check(ash.eval_on_selector("#nm", "e => e.value") != "", "ashby form found past its own Autofill-from-resume box")
+        check(ash.eval_on_selector("#autofill-resume", "e => e.files.length") == 0, "resume isn't uploaded into Ashby's autofill box")
+        terms = ash.eval_on_selector_all("fieldset input[type=checkbox]", "els => els.map(e => e.checked)")
+        check(terms == [False, True, False], f"ashby checkbox group (one name per box) asked as one question and filled ({terms})")
         ash.close()
 
         # Company page + Greenhouse iframe, after "Enable here" injected the scripts into every frame.
