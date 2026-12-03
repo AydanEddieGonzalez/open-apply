@@ -1,6 +1,9 @@
 // Inbox check: parsing for Gmail's Atom feed and printable thread view.
 // Regex/string code only: this runs in the service worker and in Node tests, and Gmail blocks DOMParser.
 
+import { companyDomain } from "./logos.js";
+import { normalizeStatus } from "./tracker.js";
+
 const NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 // Decodes the common named entities plus decimal and hex numeric ones. "&amp;" goes through the same
@@ -59,4 +62,68 @@ export function printViewToText(html) {
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<[^>]*>/g, " ");
   return decodeEntities(stripped).replace(/\s+/g, " ").trim();
+}
+
+// ---- Matching emails to tracked jobs, and the rules for moving them ----
+
+export const ATS_SENDERS = [
+  "greenhouse.io", "greenhouse-mail.io", "lever.co", "hire.lever.co", "ashbyhq.com",
+  "myworkday.com", "myworkdayjobs.com", "smartrecruiters.com", "icims.com",
+];
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const hostMatches = (host, domain) => host === domain || host.endsWith("." + domain);
+
+// Tracked apps (not Archived) this email could be about: the sender is on the company's own domain
+// (subdomains count), or it came through an ATS and the company name appears as a whole word.
+export function matchEntry(entry, tracker) {
+  const host = String(entry.fromEmail || "").split("@")[1]?.trim().toLowerCase() || "";
+  if (!host) return [];
+  const viaAts = ATS_SENDERS.some((d) => hostMatches(host, d));
+  const text = `${entry.fromName || ""}\n${entry.subject || ""}`;
+  return (tracker || []).filter((app) => {
+    if (normalizeStatus(app.status) === "Archived") return false;
+    const domain = companyDomain(app.company || "", app.url || "");
+    if (domain && hostMatches(host, domain)) return true;
+    const name = String(app.company || "").trim();
+    return viaAts && name.length > 0 && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, "iu").test(text);
+  });
+}
+
+const FORWARD = ["Saved", "Applied", "Screen", "Interviewing", "Offer"];
+const MOVE_TARGETS = ["Screen", "Interviewing", "Offer", "Rejected"];
+const FROZEN = ["Accepted", "Archived", "Rejected"];
+
+// Applies the move rules to the AI's answer. Returns { app, status } or null (no move).
+export function decideMove(candidates, result) {
+  if (!result || result.confidence !== "high" || !MOVE_TARGETS.includes(result.stage)) return null;
+  const list = candidates || [];
+  const app = result.jobUrl ? list.find((a) => a.url === result.jobUrl) : list.length === 1 ? list[0] : null;
+  if (!app) return null;
+  const from = normalizeStatus(app.status);
+  if (FROZEN.includes(from) || from === result.stage) return null;
+  if (result.stage !== "Rejected" && FORWARD.indexOf(result.stage) <= FORWARD.indexOf(from)) return null;
+  return { app, status: result.stage };
+}
+
+// Patch for upsertApplication: the new status plus a log of what the AI saw, so it can be shown and undone.
+export function aiMovePatch(app, { status, entry, reason, accountIndex = 0, now = Date.now() }) {
+  const check = {
+    from: entry.fromName ? `${entry.fromName} <${entry.fromEmail}>` : entry.fromEmail,
+    subject: entry.subject,
+    date: entry.issued,
+    reason,
+    prevStatus: normalizeStatus(app.status),
+    status,
+    threadUrl: `https://mail.google.com/mail/u/${accountIndex}/#all/${entry.id}`,
+    at: now,
+  };
+  return { url: app.url, status, aiChecks: [...(app.aiChecks || []), check] };
+}
+
+// Pops the last AI move and restores the status it replaced. null when there is nothing to undo.
+export function undoPatch(app, now = Date.now()) {
+  const checks = app.aiChecks || [];
+  if (!checks.length) return null;
+  return { url: app.url, status: checks[checks.length - 1].prevStatus, aiChecks: checks.slice(0, -1) };
 }

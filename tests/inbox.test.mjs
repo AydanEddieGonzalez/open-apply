@@ -33,3 +33,85 @@ test("printViewToText drops styles and tags", () => {
   assert.ok(!text.includes("<"));
   assert.ok(!/\s{2}/.test(text));
 });
+
+const { ATS_SENDERS, matchEntry, decideMove, aiMovePatch, undoPatch } = await import("../src/lib/inbox.js");
+
+const mkEntry = (o = {}) => ({ id: "m1", fromName: "Acme Recruiting", fromEmail: "recruiting@acme.com", subject: "Hello", snippet: "", issued: "2026-12-03T10:00:00Z", ...o });
+
+test("ATS_SENDERS lists the known ATS domains", () => {
+  assert.ok(ATS_SENDERS.includes("greenhouse.io"));
+  assert.equal(ATS_SENDERS.length, 9);
+});
+
+test("matchEntry by company domain", () => {
+  const app = { company: "Acme", url: "https://acme.com/careers/1", status: "Applied" };
+  assert.deepEqual(matchEntry(mkEntry(), [app]), [app]);
+  assert.deepEqual(matchEntry(mkEntry({ fromEmail: "jobs@jobs.mail.acme.com" }), [app]), [app]);
+  assert.deepEqual(matchEntry(mkEntry({ fromEmail: "x@notacme.com" }), [app]), []);
+});
+
+test("matchEntry via ATS needs a whole-word name", () => {
+  const app = { company: "Meta", url: "https://boards.greenhouse.io/meta/jobs/1", status: "Applied" };
+  const from = { fromName: "Recruiting", fromEmail: "no-reply@greenhouse.io" };
+  assert.deepEqual(matchEntry(mkEntry({ ...from, subject: "Your Meta application" }), [app]), [app]);
+  assert.deepEqual(matchEntry(mkEntry({ ...from, subject: "metadata export ready" }), [app]), []);
+  assert.deepEqual(matchEntry(mkEntry({ fromName: "Meta Careers", fromEmail: "no-reply@us.greenhouse-mail.io", subject: "Hi" }), [app]), [app]);
+});
+
+test("matchEntry ignores Archived and unknown senders", () => {
+  const archived = { company: "Acme", url: "https://acme.com/1", status: "Archived" };
+  assert.deepEqual(matchEntry(mkEntry(), [archived]), []);
+  const live = { company: "Acme", url: "https://acme.com/1", status: "Applied" };
+  assert.deepEqual(matchEntry(mkEntry({ fromEmail: "news@random.org" }), [live]), []);
+  assert.deepEqual(matchEntry(mkEntry({ fromEmail: "" }), [live]), []);
+});
+
+test("decideMove applies the move rules", () => {
+  const a = { url: "https://acme.com/1", status: "Applied" };
+  const b = { url: "https://acme.com/2", status: "Interviewing" };
+  const hi = (o) => ({ jobUrl: a.url, stage: "Rejected", confidence: "high", reason: "r", ...o });
+  assert.deepEqual(decideMove([a], hi()), { app: a, status: "Rejected" });
+  assert.equal(decideMove([a], hi({ confidence: "low" })), null);
+  assert.equal(decideMove([a], hi({ stage: "none" })), null);
+  assert.equal(decideMove([a, b], hi({ jobUrl: null })), null);
+  assert.equal(decideMove([a], hi({ jobUrl: "https://other.com/x" })), null);
+  assert.equal(decideMove([b], hi({ jobUrl: b.url, stage: "Screen" })), null);
+  assert.equal(decideMove([a], hi({ stage: "Hired" })), null);
+  assert.equal(decideMove([a], hi({ stage: "Applied" })), null);
+  assert.equal(decideMove([a], hi({ stage: "Screen" })).status, "Screen");
+  for (const status of ["Accepted", "Archived", "Rejected"]) {
+    assert.equal(decideMove([{ ...a, status }], hi({ stage: "Offer" })), null);
+  }
+  assert.equal(decideMove([{ ...a, status: "Offer" }], hi()).status, "Rejected");
+});
+
+test("decideMove picks the only candidate when jobUrl is null", () => {
+  const a = { url: "https://acme.com/1", status: "Applied" };
+  const r = decideMove([a], { jobUrl: null, stage: "Screen", confidence: "high", reason: "r" });
+  assert.deepEqual(r, { app: a, status: "Screen" });
+});
+
+test("aiMovePatch then undoPatch twice walks back both moves", () => {
+  const entry = mkEntry({ id: "abc" });
+  let app = { url: "https://acme.com/1", status: "Applied" };
+  const apply = (status, now) => {
+    app = { ...app, ...aiMovePatch(app, { status, entry, reason: "why", accountIndex: 1, now }) };
+  };
+  apply("Screen", 100);
+  apply("Rejected", 200);
+  assert.equal(app.status, "Rejected");
+  assert.equal(app.aiChecks.length, 2);
+  assert.deepEqual(app.aiChecks[0], {
+    from: "Acme Recruiting <recruiting@acme.com>", subject: "Hello", date: "2026-12-03T10:00:00Z",
+    reason: "why", prevStatus: "Applied", status: "Screen", threadUrl: "https://mail.google.com/mail/u/1/#all/abc", at: 100,
+  });
+  let p = undoPatch(app, 300);
+  assert.equal(p.status, "Screen");
+  assert.equal(p.url, app.url);
+  app = { ...app, ...p };
+  p = undoPatch(app, 400);
+  assert.equal(p.status, "Applied");
+  app = { ...app, ...p };
+  assert.deepEqual(app.aiChecks, []);
+  assert.equal(undoPatch(app, 500), null);
+});
