@@ -61,6 +61,7 @@ test("moves a matched job and flags it", async () => {
   assert.equal(h.status, "Rejected");
   assert.equal(h.ai, true);
   assert.equal(app.historyExtra, undefined);
+  assert.equal((await getInboxState()).seenAt, 0);
   assert.ok(gmailCalls.every((u) => !u.includes("view=pt") || u.includes("th=18c2f0a1b2c3d4e5")));
 });
 
@@ -100,6 +101,8 @@ test("malformed AI answer moves nothing and marks processed", async () => {
   aiAnswer = "not json at all";
   const last = await run();
   assert.equal(last.moved, 0);
+  assert.equal(last.error, "Couldn't sort a reply with AI this time.");
+  assert.ok(last.detail);
   assert.equal((await getTracker())[0].status, "Applied");
   assert.ok((await getInboxState()).processed.includes("18c2f0a1b2c3d4e5"));
   await run();
@@ -113,6 +116,9 @@ test("no AI key moves nothing", async () => {
   assert.equal(last.error, "Add an AI key in Settings so replies can be sorted.");
   assert.equal(aiCalls, 0);
   assert.equal((await getTracker())[0].status, "Applied");
+  const { processed } = await getInboxState();
+  assert.ok(!processed.includes("18c2f0a1b2c3d4e5"));
+  assert.ok(processed.includes("18c2f0a1b2c3d4e6"));
 });
 
 test("account reordered is found again by address", async () => {

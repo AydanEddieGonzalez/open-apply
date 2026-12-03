@@ -72,6 +72,7 @@ export function runInboxCheck({ fetchFn = fetch, now = Date.now() } = {}) {
     let found = 0;
     let moved = 0;
     let error;
+    let detail;
 
     for (const entry of fresh) {
       const candidates = matchEntry(entry, await getTracker());
@@ -111,17 +112,17 @@ export function runInboxCheck({ fetchFn = fetch, now = Date.now() } = {}) {
           moved++;
         }
       } catch (e) {
-        error = error || e.message;
+        error = error || "Couldn't sort a reply with AI this time.";
+        detail = detail || e.message;
       }
       done.push(entry.id); // classified once, even when the AI failed or said no
     }
 
-    const lastCheck = { at: now, ok: !error, found, moved, ...(error ? { error } : {}) };
+    const lastCheck = { at: now, ok: !error, found, moved, ...(error ? { error } : {}), ...(detail ? { detail } : {}) };
     await updateInboxState((s) => ({
       ...s,
       processed: [...s.processed, ...done].slice(-PROCESSED_CAP),
       lastCheck,
-      seenAt: now,
     }));
     return lastCheck;
   });
