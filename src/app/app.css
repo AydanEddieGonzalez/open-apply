@@ -723,3 +723,15 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   :root { --frame-pad: 8px; --frame-top: 20px; }
   .page, .page.wide, .home-body { padding-bottom: 64px; }
 }
+
+/* Common questions (Career hub): question, answer, remove. */
+.qa-list { display: flex; flex-direction: column; margin: 16px 0 18px; border-top: 1px solid var(--line); }
+.qa-row { display: grid; grid-template-columns: minmax(0, 1fr) 240px 36px; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.qa-q { font-weight: 550; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.qa-q .tag { font-size: 0.75rem; padding: 2px 8px; background: var(--brand-soft); color: var(--brand-ink); }
+.qa-row select, .qa-row input { width: 100%; }
+.qa-spacer { width: 36px; }
+@media (max-width: 900px) {
+  .qa-row { grid-template-columns: minmax(0, 1fr) 36px; }
+  .qa-row > :nth-child(2) { grid-column: 1; }
+}

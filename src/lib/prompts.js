@@ -126,6 +126,9 @@ ${profileSummary(profile)}
 ADDITIONAL CONTEXT FROM CANDIDATE
 ${truncate(profile.extraContext, 3000) || "(none)"}
 
+CANDIDATE'S OWN ANSWERS TO COMMON QUESTIONS (use them when a question asks the same thing)
+${savedAnswersText(profile.answers) || "(none)"}
+
 CANDIDATE RESUME
 ${truncate(resumeText || profile.resumeText, 8000)}`,
   };
@@ -205,6 +208,16 @@ export function focusDescription(s, n) {
     }
   }
   return parts.filter((p) => keep.has(p.i)).map((p) => p.t).join("\n") || s.slice(0, n);
+}
+
+function savedAnswersText(answers = []) {
+  return truncate(
+    (answers || [])
+      .filter((x) => String(x.a ?? "").trim())
+      .map((x) => `Q: ${x.q}\nA: ${x.a}`)
+      .join("\n"),
+    3000
+  );
 }
 
 function truncate(s, n) {

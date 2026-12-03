@@ -75,6 +75,7 @@ export const DEFAULT_PROFILE = {
   salaryExpectation: "",
   startDate: "",
   extraContext: "", // free text: anything the AI may use when answering questions
+  answers: [], // common questions: [{ q, a, kind, learned? }] (Career hub -> Common questions; learned on submit)
   resumeText: "", // plain text generated from the sections below; what the AI tailors from
   resumePdf: null, // { name, base64 } default resume PDF (mirrors the default document)
   // Structured resume, filled from an uploaded PDF and editable on the Profile page.

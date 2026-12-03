@@ -141,6 +141,21 @@
         }
       }
 
+      // 4b. The user's own saved answers (Career hub -> Common questions) before the AI.
+      if (pending.length) {
+        try {
+          const { answers } = await OA.send("savedAnswers", { questions: pending.map((f) => ({ id: f.id, question: f.label || f.name || "" })) });
+          for (const f of [...pending]) {
+            const v = answers[f.id];
+            if (v !== undefined && (await OA.applyValue(f, v))) {
+              markAs(f, "filled");
+              summary.filled++;
+              pending.splice(pending.indexOf(f), 1);
+            }
+          }
+        } catch {}
+      }
+
       // 5. AI for everything the rules couldn't handle.
       if (settings.answerCustomQuestions && pending.length) {
         progress(`Answering ${pending.length} question${pending.length > 1 ? "s" : ""} with AI…`);
@@ -288,6 +303,53 @@
     } catch {}
   }
 
+  // ---------------- Learning answers (Common questions) ----------------
+
+  // The answer showing in a field, as text, or "" when there isn't one worth keeping.
+  function answerText(f) {
+    const el = f.el;
+    if (f.kind === "select") {
+      const t = el.tagName === "SELECT" ? el.options[el.selectedIndex]?.text || "" : OA.text(el);
+      return OA.hasValue(f) && !/^(select|choose)/i.test(t.trim()) ? t.trim() : "";
+    }
+    if (f.kind === "radio") {
+      if (f.els) {
+        const i = f.els.findIndex((e) => e.checked);
+        return i >= 0 ? f.options?.[i] || "" : "";
+      }
+      const on = [...el.querySelectorAll("button")].find((b) => /active|selected/i.test(b.className) || b.getAttribute("aria-pressed") === "true");
+      return on ? OA.text(on) : ""; // Ashby yes/no buttons
+    }
+    if (f.kind === "checkbox") {
+      if (f.single) return el.checked ? "Yes" : ""; // an unchecked box isn't an answer
+      return f.els.map((e, i) => (e.checked ? f.options[i] : "")).filter(Boolean).join(", ");
+    }
+    if (f.kind === "combobox") return OA.comboText(el); // react-select's chosen value, not a neighbor's
+    if (f.kind === "text") return (el.value || "").trim().length <= 150 ? (el.value || "").trim() : "";
+    return ""; // textareas (essays), files, custom widgets
+  }
+
+  // Saves the user's answers on this page for next time (Career hub -> Common questions). Runs when
+  // they submit or move to the next step. Questions the profile already answers (name, email, EEO,
+  // sponsorship, ...) and consent boxes aren't kept; neither are work / education entries.
+  let lastRemembered = 0;
+  function rememberAnswers() {
+    if (Date.now() - lastRemembered < 1500) return; // a click and a submit event for one action
+    lastRemembered = Date.now();
+    let snapshot = [];
+    try {
+      snapshot = collect()
+        .filter((f) => !f.el.closest("[data-oa-section]") && !OA.isConsentField(f))
+        .map((f) => ({ label: (f.label || "").replace(/\s*\*\s*$/, "").trim(), name: f.name, kind: f.kind, a: answerText(f) }))
+        .filter((x) => x.a && x.label.length >= 6 && x.label.length <= 200);
+    } catch {}
+    if (!snapshot.length) return;
+    const answers = snapshot
+      .filter((x) => !OA.ruleCovers({ label: x.label, name: x.name }))
+      .map((x) => ({ q: x.label, a: x.a, kind: /^(yes|no)$/i.test(x.a) ? "yesno" : "text" }));
+    if (answers.length) OA.send("rememberAnswers", { answers }).catch(() => {});
+  }
+
   // ---------------- Submit detection ----------------
 
   let watching = false;
@@ -295,6 +357,7 @@
     if (watching) return;
     watching = true;
     const onSubmitIntent = () => {
+      rememberAnswers(); // before the page navigates away
       try {
         sessionStorage.setItem("oaPendingSubmit", JSON.stringify({ url: location.href, job, t: Date.now() }));
       } catch {}
@@ -306,6 +369,9 @@
       (e) => {
         const btn = adapter.submitButton();
         if (btn && (e.target === btn || btn.contains(e.target))) onSubmitIntent();
+        // Multi-step forms: this step's answers are kept when moving on (the step's fields go away).
+        const next = adapter.multiStep && adapter.nextButton?.();
+        if (next && next !== btn && (e.target === next || next.contains(e.target))) rememberAnswers();
       },
       true
     );
@@ -414,6 +480,7 @@
         const next = adapter.nextButton();
         if (!next) return sendResponse({ ok: false, error: "Couldn't find this step's Next button." });
         const before = stepSignature();
+        rememberAnswers();
         next.click();
         const moved = await OA.waitFor(() => stepSignature() !== before, { timeout: 8000, interval: 250 });
         if (!moved) return sendResponse({ ok: false, error: "The site didn't move to the next step. Check the page for errors, fix them, then continue." });
@@ -459,6 +526,8 @@
     checkConfirmation();
     try {
       if (supported) await currentJob();
+      // Learn the user's answers on submit / next step even if they never press Autofill.
+      if (supported && adapter.isApplicationPage()) watchForSubmit(lastJob);
       const { autoRun: shouldRun } = await OA.send("contentReady", { url: location.href });
       if (shouldRun && (isTop || adapter.isApplicationPage())) autoRun().catch((e) => OA.send("autoRunError", { error: e.message }).catch(() => {}));
     } catch {}

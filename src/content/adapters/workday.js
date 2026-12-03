@@ -66,6 +66,30 @@ OA.registerAdapter({
     }
   },
 
+  // Types one value into a Workday search prompt, presses Enter, and picks the matching result.
+  // strict (lists like skills): only an actual match counts. Otherwise a lone result is taken,
+  // which suits single questions whose wording differs from the profile's answer.
+  async addPromptValue(inp, wrap, value, { strict = false } = {}) {
+    const chosen = [...(wrap?.querySelectorAll("[data-automation-id='selectedItem']") || [])].map((el) => OA.norm(OA.text(el)));
+    if (chosen.some((c) => c === OA.norm(value) || c.startsWith(OA.norm(value) + " "))) return true; // already there
+    OA.setNativeValue(inp, String(value), { commit: false });
+    inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const opt = await OA.waitFor(() => {
+      const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
+      const idx = OA.matchOption(opts.map(OA.text), value);
+      return idx >= 0 ? opts[idx] : !strict && opts.length === 1 ? opts[0] : null;
+    }, { timeout: 3000 });
+    if (opt) {
+      opt.click();
+      await OA.sleep(250);
+      return true;
+    }
+    // No match: clear what was typed so the next value starts fresh.
+    OA.setNativeValue(inp, "", { commit: false });
+    inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return false;
+  },
+
   // Workday dropdowns are buttons that open a listbox.
   extraFields(root) {
     const fields = [];
@@ -122,20 +146,13 @@ OA.registerAdapter({
         label,
         required: /\*/.test(label),
         el: inp,
+        // One value ("How did you hear about us?") or a list (Workday's "Type to Add Skills"):
+        // each is typed, searched with Enter, and its matching result picked.
         apply: async (value) => {
-          OA.setNativeValue(inp, String(value), { commit: false });
-          inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-          const opt = await OA.waitFor(() => {
-            const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
-            const idx = OA.matchOption(opts.map(OA.text), value);
-            return idx >= 0 ? opts[idx] : opts.length === 1 ? opts[0] : null;
-          }, { timeout: 3000 });
-          if (opt) {
-            opt.click();
-            await OA.sleep(250);
-            return true;
-          }
-          return false;
+          const values = Array.isArray(value) ? value : [value];
+          let added = 0;
+          for (const v of values.slice(0, 25)) if (await this.addPromptValue(inp, wrap, v, { strict: values.length > 1 })) added++;
+          return added > 0;
         },
         hasValue: () => !!wrap?.querySelector("[data-automation-id='selectedItem']"),
       });

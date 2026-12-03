@@ -179,6 +179,10 @@ GH_EDGE_PAGE = """<!doctype html><html><head><title>Edge</title></head><body>
   <fieldset><legend>Are you authorized to work in Canada?</legend>
     <label><input type="radio" name="ca" value="1">Yes</label><label><input type="radio" name="ca" value="0">No</label></fieldset>
   <label for="excel">What does engineering excellence mean to you?</label><textarea id="excel"></textarea>
+  <label for="travel">Are you comfortable traveling for work? *</label>
+  <select id="travel" required><option>Select...</option><option>Yes</option><option>No</option></select>
+  <label for="startup">Do you enjoy working at early-stage startups?</label>
+  <select id="startup"><option>Select...</option><option>Yes</option><option>No</option></select>
   <label><input type="checkbox" id="gdpr"> I accept the data processing notice</label>
   <div class="questions-container">
     <div><label for="st">Home state *</label><div class="_singleValue_x">California</div><input id="st" role="combobox" required></div>
@@ -332,6 +336,10 @@ WD_EXP_ENTRY = ('<div class="wd-entry"><h4>Work Experience</h4>'
 WD_EXP = ("""<!doctype html><html><head><title>Workday</title></head><body>
 <div data-automation-id="applyFlowPage">
 <div data-automation-id="progressBarActiveStep">My Experience</div>
+<div data-automation-id="formField-skills"><label>Type to Add Skills</label>
+  <div data-automation-id="multiselectInputContainer"><input id="skillin" placeholder="Search"></div>
+  <div id="skillsel"></div></div>
+<div id="skillopts"></div>
 <div data-automation-id="workExperienceSection"><h3>Work Experience</h3><div class="entries">""" + WD_EXP_ENTRY + """</div>
 <button type="button" id="add">Add Another</button></div>
 </div>
@@ -357,6 +365,25 @@ function wireDate(wrap) {
   }
 }
 document.querySelectorAll(".date").forEach(wireDate);
+// Skills prompt: Enter searches a catalog; clicking a result adds it as a selected item.
+const CATALOG = ["Python", "Java", "JavaScript", "PyTorch", "SQL", "Rust", "Go (Programming Language)", "Google Cloud Platform"];
+const skillIn = document.getElementById("skillin");
+skillIn.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const q = skillIn.value.trim().toLowerCase();
+  const box = document.getElementById("skillopts");
+  box.innerHTML = "";
+  for (const c of CATALOG.filter((c) => q && c.toLowerCase().includes(q))) {
+    const o = document.createElement("div");
+    o.setAttribute("data-automation-id", "promptOption");
+    o.textContent = c;
+    o.onclick = () => {
+      document.getElementById("skillsel").insertAdjacentHTML("beforeend", '<div data-automation-id="selectedItem">' + c + "</div>");
+      box.innerHTML = ""; skillIn.value = "";
+    };
+    box.appendChild(o);
+  }
+});
 document.getElementById("add").onclick = () => setTimeout(() => {
   const list = document.querySelector(".entries");
   list.insertAdjacentHTML("beforeend", ENTRY);
@@ -661,7 +688,26 @@ def main():
         app.goto(base + "#profile"); app.wait_for_selector(".profile-name")
         check("Aydan Gonzalez" in app.inner_text(".profile-name"), "profile page shows name")
         check("IPick.AI" in app.inner_text(".entries"), "work experience listed")
+        # Edit skills: type a skill, press Enter, save.
+        app.click("button[aria-label='Edit Skills']")
+        app.wait_for_selector("dialog .chips-input input")
+        inp = app.locator("dialog .chips-input input").first
+        inp.click(); inp.type("Rust"); inp.press("Enter")
+        inp.type("Go")  # typed but not Entered: should still be kept on Save
+        app.click("dialog .modal-actions button:has-text('Save')")
+        app.wait_for_timeout(600)
+        skills = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.skills")
+        flat = [x for g in skills for x in g["items"]]
+        check("Rust" in flat and "Go" in flat, f"skills editor saves new skills ({flat})")
         shot("profile")
+        # Common questions: answer one in the Career hub.
+        app.goto(base + "#profile/answers"); app.wait_for_selector(".qa-list .qa-row")
+        check(app.locator(".qa-row", has_text="at least 18 years old").count() == 1, "common questions tab lists built-in questions")
+        app.locator(".qa-row", has_text="willing to travel for work").locator("select").select_option("Yes")
+        app.click("button:has-text('Save answers')")
+        app.wait_for_timeout(500)
+        answers = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.answers")
+        check(any(a["q"] == "Are you willing to travel for work?" and a["a"] == "Yes" for a in answers), f"common question answer saved ({answers})")
         app.goto(base + "#profile/personal"); app.wait_for_selector("[name=needsSponsorship]")
         check(app.eval_on_selector("[name=needsSponsorship]", "e => e.value") == "No", "personal info loads eligibility")
         app.goto(base + "#profile/settings"); app.wait_for_selector("#key-anthropic")
@@ -682,6 +728,18 @@ def main():
         shot("tracker")
         app.goto(base + "#autopilot"); app.wait_for_selector(".ap-grid")
         shot("autopilot")
+        # Removing a queued job updates the list right away (no refresh needed).
+        sw.evaluate("""() => chrome.storage.local.set({queue: {items: [
+            {url: 'https://jobs.lever.co/acme/q1', title: 'Queued One', status: 'pending'},
+            {url: 'https://jobs.lever.co/acme/q2', title: 'Queued Two', status: 'pending'}], running: false, currentIndex: -1, tabId: null}})""")
+        app.wait_for_function("() => document.querySelectorAll('.ap-grid .queue li').length === 2", timeout=5000)
+        app.locator(".ap-grid .queue li", has_text="Queued One").locator("button[aria-label='Remove from queue']").click()
+        try:
+            app.wait_for_function("() => document.querySelectorAll('.ap-grid .queue li').length === 1", timeout=3000); ok = True
+        except Exception:
+            ok = False
+        check(ok and "Queued Two" in app.inner_text(".ap-grid .queue"), "removing a job from Autopilot updates the list without a refresh")
+        sw.evaluate("() => chrome.storage.local.set({queue: {items: [], running: false, currentIndex: -1, tabId: null}})")
         # A bad link stored before validation existed still renders.
         sw.evaluate("() => chrome.storage.local.set({queue: {items: [{url: 'https://', status: 'pending'}], running: false, currentIndex: -1, tabId: null}})")
         app.goto(base + "#home"); app.goto(base + "#autopilot")
@@ -811,6 +869,18 @@ def main():
         check(not edge.eval_on_selector("input[name=ca][value='1']", "e => e.checked"), "#2 Canada authorization not claimed")
         check(edge.eval_on_selector("#excel", "e => e.value") == "", "#3 'excellence' essay not filled with a phone number")
         check(not edge.eval_on_selector("#gdpr", "e => e.checked"), "#7 'I accept the data processing notice' left unchecked")
+        check(edge.eval_on_selector("#travel", "e => e.options[e.selectedIndex].text") == "Yes", "saved common answer fills a differently worded question")
+        # The user answers a new question and submits: it's learned for next time.
+        edge.select_option("#startup", "Yes")
+        edge.click("#submit_app")
+        edge.wait_for_timeout(800)
+        answers = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.answers")
+        learned = [a for a in answers if a.get("learned")]
+        check(any(a["q"] == "Do you enjoy working at early-stage startups?" and a["a"] == "Yes" for a in learned), f"answer learned on submit ({learned})")
+        check(not any(a["q"] in ("First Name", "Are you comfortable traveling for work?") and a.get("learned") for a in answers) and
+              not any("First Name" in a["q"] for a in answers), "profile-covered and already-saved questions aren't duplicated")
+        check(not any(a["q"] in ("Preferred office", "Home state") for a in answers),
+              f"empty dropdowns and profile fields aren't learned ({[a['q'] for a in learned]})")
         check(edge.eval_on_selector("#office", "e => e.classList.contains('oa-missing')"), "#25 empty dropdown isn't mistaken as filled by its neighbor's value")
         check(not edge.eval_on_selector("#st", "e => e.classList.contains('oa-missing')"), "#25 dropdown with a chosen value counts as filled")
         edge.close()
@@ -916,6 +986,8 @@ def main():
         check(dates == [["09/2026", "MM/YYYY"], ["01/2025", "05/2026"]], f"workday dates entered once and correctly ({dates})")
         check(exp.evaluate("() => !document.querySelector('[aria-invalid=true]')"), "no date marked invalid")
         check(exp.eval_on_selector_all("[data-automation-id=jobTitle]", "els => els.map(e => e.value)") == ["ML Intern", "Tutor"], "both jobs added to their own entries")
+        picked = exp.eval_on_selector_all("#skillsel [data-automation-id=selectedItem]", "els => els.map(e => e.textContent)")
+        check(picked == ["Python", "Java", "Rust", "Go (Programming Language)"], f"workday skills added from the profile, matches only ({picked})")
         exp.close()
 
         # Workday queue run on a step whose Next never advances.

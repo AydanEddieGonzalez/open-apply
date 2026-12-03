@@ -184,8 +184,11 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (keys.some((k) => ["profile", "activity", "tracker"].includes(k))) renderNav(VIEWS[view] ? view : "home");
   document.dispatchEvent(new CustomEvent("oa:store", { detail: keys }));
   // Views that mirror background state re-render themselves when it changes elsewhere.
+  // Hold off only while the user is typing in a field (a re-render would eat the text). A focused
+  // button, like the queue's remove ×, must not block it: that left removed jobs on screen.
   if ((keys.includes("queue") && view === "autopilot") || (keys.includes("tracker") && view === "tracker")) {
-    if (!document.activeElement || document.activeElement === document.body) route();
+    const typing = document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]");
+    if (!typing) route();
   }
 });
 

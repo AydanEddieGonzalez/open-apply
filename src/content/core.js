@@ -428,7 +428,7 @@
     switch (field.kind) {
       case "text":
       case "textarea":
-        OA.setNativeValue(el, String(value));
+        OA.setNativeValue(el, Array.isArray(value) ? value.join(", ") : String(value));
         return true;
       case "select": {
         const opts = [...el.options];
@@ -469,17 +469,18 @@
 
   // A react-select style combobox shows its choice in a sibling "single-value" element. Look a few
   // levels up for it, but stop at a wrapper that also holds another dropdown: that value isn't ours.
-  OA.comboHasValue = (el) => {
-    if (el.value?.trim()) return true;
+  OA.comboText = (el) => {
+    if (el.value?.trim()) return el.value.trim();
     let node = el.parentElement;
     for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
       const others = [...node.querySelectorAll("input[role='combobox'], [role='combobox'] input")].some((x) => x !== el);
       if (others) break;
       const single = node.querySelector("[class*='single-value'], [class*='singleValue']");
-      if (single && OA.text(single)) return true;
+      if (single && OA.text(single)) return OA.text(single);
     }
-    return false;
+    return "";
   };
+  OA.comboHasValue = (el) => !!OA.comboText(el);
 
   // The site itself flags the value as wrong (e.g. Workday's "Invalid Date").
   OA.isInvalid = (field) => [field.el, ...(field.els || [])].some((e) => e?.getAttribute?.("aria-invalid") === "true");
@@ -513,6 +514,8 @@
 
   const RULES = [
     { re: /preferred.{0,10}name|nick ?name/i, get: (p) => p.preferredName || p.firstName },
+    // A short "Skills" field (Workday's "Type to Add Skills"): every skill on the profile.
+    { re: /^\s*(type to )?add skills?\b|^\s*skills?\s*\*?\s*$/i, get: (p) => profileSkills(p) },
     { re: /\bpronoun/i, get: (p) => p.pronouns },
     { re: /sponsor/i, get: (p, label) => sponsorshipAnswer(p, label) },
     { re: /authori[sz]ed|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i, get: (p, label) => authorizationAnswer(p, label) },
@@ -578,6 +581,20 @@
 
   // A rule's "leave this field empty on purpose" answer: not filled, and not sent to the AI either.
   OA.SKIP = Symbol("skip");
+
+  const profileSkills = (p) => {
+    const all = (p.skills || []).flatMap((g) => (typeof g === "string" ? [g] : g.items || [])).map((s) => String(s).trim()).filter(Boolean);
+    return all.length ? [...new Set(all)] : undefined;
+  };
+
+  // Whether a profile rule handles this question at all (even when that profile value is empty):
+  // such questions belong in the profile, not in Common questions.
+  OA.ruleCovers = (field) => {
+    const label = field.label || "";
+    const name = field.name || "";
+    if (RULES.some((r) => r.re.test(label) || (!label && r.re.test(name)))) return true;
+    return /^(name|org)$|linkedin|github|(portfolio|other|website).*url/i.test(name);
+  };
 
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";

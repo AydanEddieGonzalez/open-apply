@@ -5,6 +5,7 @@ import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, 
 import { store, go } from "../app.js";
 import { saveProfile, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
+import { withCommonQuestions } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
 
@@ -12,6 +13,7 @@ const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
   ["personal", "Personal info", "Edit demographic data", "chart"],
   ["preferences", "Job preferences", "Refine your job search", "briefcase"],
+  ["answers", "Common questions", "Answers reused on applications", "list"],
   ["settings", "Settings", "AI provider and behavior", "gear"],
 ];
 
@@ -51,7 +53,7 @@ export async function render(ctx, params) {
     aiCard(ctx)
   );
 
-  const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, settings: settingsSection }[section](ctx);
+  const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, answers: answersSection, settings: settingsSection }[section](ctx);
   return h("div", { class: "page wide profile-page" },
     pageTitle("Profile", "What OpenApply fills your applications with. Edit anything here."),
     h("div", { class: "profile-grid" }, left, h("div", { class: "stack" }, right))
@@ -361,6 +363,59 @@ function personalSection(ctx) {
       h("p", { class: "muted" }, "Used for eligibility and voluntary self-identification questions. Declining is always an option."),
       form,
       h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: () => saveForm(form, ctx) }, "Save personal info"))
+    ),
+  ];
+}
+
+// ---------- Common questions ----------
+// Questions applications often ask that aren't in the profile ("Are you willing to travel?").
+// Answers here, and ones learned when you submit an application, fill those questions before
+// the AI is asked. A blank answer is skipped.
+function answersSection(ctx) {
+  const rows = withCommonQuestions(store.profile.answers || []).map((x) => ({ ...x }));
+  const list = h("div", { class: "qa-list" });
+
+  const draw = () =>
+    list.replaceChildren(
+      ...rows.map((r, i) => {
+        const input =
+          r.kind === "yesno"
+            ? h("select", { "aria-label": r.q || "Answer", value: r.a, onchange: (e) => (r.a = e.target.value) }, ["", "Yes", "No"].map((o) => h("option", { value: o }, o || "No answer")))
+            : h("input", { "aria-label": r.q || "Answer", value: r.a, placeholder: "Your answer", oninput: (e) => (r.a = e.target.value) });
+        const question = r.custom
+          ? h("input", { class: "qa-q-input", value: r.q, placeholder: "The question, as applications ask it", "aria-label": "Question", oninput: (e) => (r.q = e.target.value) })
+          : h("div", { class: "qa-q" }, r.q, r.learned ? h("span", { class: "tag" }, "Learned") : null);
+        return h("div", { class: "qa-row" },
+          question,
+          input,
+          r.learned || r.custom
+            ? h("button", { class: "icon-btn", "aria-label": `Remove ${r.q || "question"}`, title: "Remove", onclick: () => (rows.splice(i, 1), draw()) }, icon("trash"))
+            : h("span", { class: "qa-spacer", "aria-hidden": "true" })
+        );
+      })
+    );
+  draw();
+
+  const save = async () => {
+    // Keep answered questions and the user's own (even blank, so they stay listed); built-in
+    // questions left blank come back from the defaults anyway.
+    const answers = rows
+      .filter((r) => r.q.trim() && (String(r.a).trim() || r.learned || r.custom))
+      .map(({ q, a, kind, learned }) => ({ q: q.trim(), a: String(a).trim(), kind, ...(learned ? { learned } : {}) }));
+    await updateProfile({ answers });
+    ctx.refresh();
+  };
+
+  return [
+    h("div", { class: "card" },
+      h("h2", {}, "Common questions"),
+      h("p", { class: "muted" }, "Answer the questions applications keep asking. Autofill uses these before asking the AI, and saves new ones when you submit an application."),
+      list,
+      h("div", { class: "row" },
+        h("button", { class: "btn ghost", onclick: () => (rows.push({ q: "", a: "", kind: "text", custom: true }), draw(), list.querySelector(".qa-row:last-child input")?.focus()) }, icon("plus", "sm"), "Add a question"),
+        h("div", { class: "grow" }),
+        h("button", { class: "btn primary", onclick: save }, "Save answers")
+      )
     ),
   ];
 }

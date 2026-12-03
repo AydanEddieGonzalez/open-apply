@@ -46,10 +46,12 @@ src/sidepanel/             on-page copilot: Apply / Queue / Tracker tabs
 tests/unit.test.mjs        node:test, covering the PDF writer, jobKey, and JSON parsing
 tests/dashboard.test.mjs   keywords, resume sections, job source parsing, relevance, streak
 src/lib/csv.js             tracker CSV export (shared by dashboard + side panel; guards against formula injection)
+src/lib/answers.js         Common questions (profile.answers): built-in list, question matching, merging answers learned on submit
 tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
 tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scripts into a fake window
 tests/background.test.mjs  background.js against an in-memory chrome.* mock (queue, tracker, fit score, key test)
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
+tests/answers.test.mjs     Common questions matching and learning
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
 ```
 

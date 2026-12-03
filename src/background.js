@@ -17,6 +17,7 @@ import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScor
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { resumeHash } from "./lib/fit.js";
 import { cleanTailoredResume } from "./lib/resume.js";
+import { findAnswer, mergeAnswers } from "./lib/answers.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
 
@@ -163,6 +164,24 @@ const handlers = {
     const { system, prompt } = answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText });
     const res = await completeJSON({ settings, system, prompt, maxTokens: 4000 });
     return { answers: Array.isArray(res.answers) ? res.answers : [] };
+  },
+
+  // Common questions: the user's saved answer for each form question, by field id.
+  async savedAnswers({ questions = [] }) {
+    const { answers = [] } = await getProfile();
+    const out = {};
+    for (const { id, question } of questions) {
+      const a = findAnswer(question, answers);
+      if (a !== undefined) out[id] = a;
+    }
+    return { answers: out };
+  },
+  // Answers the user gave on an application (on submit / next step), kept for next time.
+  async rememberAnswers({ answers = [] }) {
+    if (!answers.length) return { ok: true };
+    const profile = await getProfile();
+    await saveProfile({ ...profile, answers: mergeAnswers(profile.answers || [], answers) });
+    return { ok: true };
   },
 
   // Files the content script uploads into <input type=file>.
