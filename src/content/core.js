@@ -200,6 +200,18 @@
     decline: ["decline", "prefer not", "do not wish", "don t wish", "choose not", "not to answer", "do not want", "don t want", "rather not", "not disclose", "i don t want to answer"],
   };
 
+  const US_STATES = {
+    al: "alabama", ak: "alaska", az: "arizona", ar: "arkansas", ca: "california", co: "colorado", ct: "connecticut", de: "delaware",
+    dc: "district of columbia", fl: "florida", ga: "georgia", hi: "hawaii", id: "idaho", il: "illinois", in: "indiana", ia: "iowa",
+    ks: "kansas", ky: "kentucky", la: "louisiana", me: "maine", md: "maryland", ma: "massachusetts", mi: "michigan", mn: "minnesota",
+    ms: "mississippi", mo: "missouri", mt: "montana", ne: "nebraska", nv: "nevada", nh: "new hampshire", nj: "new jersey",
+    nm: "new mexico", ny: "new york", nc: "north carolina", nd: "north dakota", oh: "ohio", ok: "oklahoma", or: "oregon",
+    pa: "pennsylvania", ri: "rhode island", sc: "south carolina", sd: "south dakota", tn: "tennessee", tx: "texas", ut: "utah",
+    vt: "vermont", va: "virginia", wa: "washington", wv: "west virginia", wi: "wisconsin", wy: "wyoming", pr: "puerto rico",
+  };
+  const STATE_CODES = Object.fromEntries(Object.entries(US_STATES).map(([code, name]) => [name, code]));
+  let _aliasing = false;
+
   const STOPWORDS = new Set(["a", "an", "the", "of", "in", "and", "or", "to", "for", "at", "on", "with", "s", "my", "your"]);
 
   OA.matchOption = (options, value) => {
@@ -209,6 +221,18 @@
     const opts = options.map((o) => OA.norm(o));
     let i = opts.indexOf(v);
     if (i >= 0) return i;
+    // US states: a profile's "CA" must find "California" (and "California" find "CA").
+    // Codes only as written ("CA", "OR"), so words like "in", "or", "me" aren't read as states.
+    const state = (/^[A-Z]{2}$/.test(String(value).trim()) && US_STATES[v]) || STATE_CODES[v];
+    if (state && !_aliasing) {
+      _aliasing = true;
+      try {
+        i = OA.matchOption(options, state);
+      } finally {
+        _aliasing = false;
+      }
+      if (i >= 0) return i;
+    }
     // Decline-style answers
     if (SYNONYMS.decline.some((s) => v.includes(s))) {
       i = opts.findIndex((o) => SYNONYMS.decline.some((s) => o.includes(s)));
@@ -248,16 +272,74 @@
 
   // ---------------- Setting values (React/Vue-safe) ----------------
 
-  OA.setNativeValue = (el, value) => {
+  // Calls fn and reports whether the element received `type` meanwhile.
+  function fired(el, type, fn) {
+    let seen = false;
+    const on = () => (seen = true);
+    el.addEventListener(type, on, true);
+    try {
+      fn();
+    } finally {
+      el.removeEventListener(type, on, true);
+    }
+    return seen;
+  }
+
+  // Focus that the page always hears about. When the page doesn't have focus (you clicked
+  // Autofill in the side panel), Chrome moves focus silently: no focus/blur events at all. Workday
+  // saves a field on blur, so the box would show the text while Workday still says "required".
+  OA.enter = (el) => {
+    if (!fired(el, "focus", () => el.focus({ preventScroll: true }))) {
+      el.dispatchEvent(new FocusEvent("focus"));
+      el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    }
+  };
+  OA.leave = (el) => {
+    if (!fired(el, "blur", () => el.blur())) {
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.dispatchEvent(new FocusEvent("blur"));
+      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    }
+  };
+
+  // commit: leave the field afterwards, which is when Workday (and React onBlur) saves its value.
+  // Search-as-you-type fields pass commit: false so their option list can open.
+  OA.setNativeValue = (el, value, { commit = true } = {}) => {
+    const text = String(value);
+    OA.enter(el);
+    // Text fields: insert the way typing does. execCommand goes through the browser's editing
+    // path, so the page gets real (isTrusted) beforeinput/input events. Workday ignores the
+    // script-made events below: the box shows the text but its form state stays empty.
+    if (el.tagName !== "SELECT" && text && insertLikeTyping(el, text)) {
+      if (commit) OA.leave(el);
+      return;
+    }
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-    el.focus({ preventScroll: true });
-    if (setter) setter.call(el, value);
-    else el.value = value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+    if (setter) setter.call(el, text);
+    else el.value = text;
+    const input = el.tagName === "SELECT" ? new Event("input", { bubbles: true }) : new InputEvent("input", { bubbles: true, inputType: "insertText", data: text });
+    el.dispatchEvent(input);
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    el.dispatchEvent(new Event("blur", { bubbles: true }));
+    if (commit) OA.leave(el);
   };
+
+  // Replaces the field's text via the browser's own editing (select all, then insertText).
+  // Returns false where that isn't possible (no focus, unsupported input type, page blocked it).
+  function insertLikeTyping(el, text) {
+    if (document.activeElement !== el) return false;
+    try {
+      el.select();
+    } catch {
+      return false;
+    }
+    let ok = false;
+    try {
+      ok = document.execCommand("insertText", false, text);
+    } catch {}
+    // Sites may reformat what was typed (a phone mask), so only require that something landed.
+    return ok && !!el.value;
+  }
 
   OA.setChecked = (el, checked) => {
     if (el.checked === checked) return;
@@ -271,10 +353,10 @@
 
   OA.fillCombobox = async (input, value) => {
     input.scrollIntoView({ block: "center" });
-    input.focus();
+    OA.enter(input);
     input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     input.click();
-    OA.setNativeValue(input, String(value));
+    OA.setNativeValue(input, String(value), { commit: false });
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     const optionEl = await OA.waitFor(() => {
       const opts = visibleOptions();
@@ -294,7 +376,7 @@
   };
 
   OA.readComboOptions = async (input) => {
-    input.focus();
+    OA.enter(input);
     input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     input.click();
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -304,7 +386,7 @@
     }, { timeout: 1500 });
     const labels = (opts || []).map(OA.text).filter(Boolean).slice(0, 60);
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    input.blur();
+    OA.leave(input);
     await OA.sleep(100);
     return labels;
   };
@@ -399,6 +481,11 @@
     return false;
   };
 
+  // The site itself flags the value as wrong (e.g. Workday's "Invalid Date").
+  OA.isInvalid = (field) => [field.el, ...(field.els || [])].some((e) => e?.getAttribute?.("aria-invalid") === "true");
+  // Needs the user: required and empty, or filled but rejected by the site.
+  OA.needsUser = (field) => (field.required && !OA.hasValue(field)) || (OA.hasValue(field) && OA.isInvalid(field));
+
   OA.hasValue = (field) => {
     if (field.hasValue) return field.hasValue();
     const el = field.el;
@@ -417,7 +504,8 @@
       case "combobox":
         return OA.comboHasValue(el);
       default:
-        return !!el.value?.trim();
+        // Spin buttons (Workday's MM / YYYY date parts) keep value empty and show the number in aria-valuenow.
+        return !!el.value?.trim() || (el.getAttribute("role") === "spinbutton" && !!el.getAttribute("aria-valuenow"));
     }
   };
 
@@ -438,6 +526,11 @@
     { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" ") },
     { re: /e-?mail/i, get: (p) => p.email },
     // "Mobile" / "Cell" only as a short label or next to "phone"/"number", not "mobile development" or "excellence".
+    // Fields next to the phone/address ones that must not get the phone number or street address.
+    { re: /phone (device )?type|device type/i, get: () => "Mobile" },
+    { re: /country (phone )?code|phone (country )?code|dialing code/i, get: (p) => p.country },
+    { re: /\bextension\b|^\s*ext\.?\s*\*?$/i, get: () => OA.SKIP },
+    { re: /address line ?2|^\s*(apt|apartment|suite|unit)\b/i, get: (p) => p.address2 || OA.SKIP },
     { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone },
     { re: /linked\s?in/i, get: (p) => p.linkedin },
     { re: /github/i, get: (p) => p.github },
@@ -482,6 +575,9 @@
     if (/\b(require|need)\w*\b.{0,40}authori/i.test(label)) return p.needsSponsorship;
     return p.workAuthorized;
   }
+
+  // A rule's "leave this field empty on purpose" answer: not filled, and not sent to the AI either.
+  OA.SKIP = Symbol("skip");
 
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";
@@ -534,59 +630,6 @@
     const target = el.type === "file" ? el.closest("div") || el : el.type === "radio" || el.type === "checkbox" ? el.closest("fieldset, [role='radiogroup'], div") || el : el;
     target.classList.remove("oa-filled", "oa-ai", "oa-missing");
     if (status) target.classList.add("oa-" + status);
-  };
-
-  OA.banner = ({ title, lines = [], actions = [], tally = null }) => {
-    if (window.top !== window && !document.querySelector("form")) return;
-    const previous = document.getElementById("oa-banner");
-    previous?.remove();
-    const div = document.createElement("div");
-    div.id = "oa-banner";
-    if (previous) div.style.animation = "none"; // already on screen: update in place, don't re-enter
-    div.dataset.oaUi = "1";
-    div.setAttribute("role", "status");
-    div.innerHTML = `<div class="oa-banner-head"><span class="oa-mark"></span><strong></strong><button class="oa-x" title="Dismiss" aria-label="Dismiss">×</button></div><div class="oa-tally"></div><ul></ul><div class="oa-actions"></div>`;
-    div.querySelector("strong").textContent = title;
-    // Fill tally: same green / violet / amber as the field outlines.
-    const t = div.querySelector(".oa-tally");
-    if (tally) {
-      const bar = document.createElement("div");
-      bar.className = "oa-tally-bar";
-      const legend = document.createElement("div");
-      legend.className = "oa-tally-legend";
-      for (const [cls, n, label] of [["oa-t-f", tally.filled, "from profile"], ["oa-t-a", tally.ai, "by AI"], ["oa-t-m", tally.missing, "need you"]]) {
-        if (n) {
-          const i = document.createElement("i");
-          i.className = cls;
-          i.style.flex = String(n);
-          bar.appendChild(i);
-        }
-        const s = document.createElement("span");
-        s.className = cls;
-        const b = document.createElement("b");
-        b.textContent = n || 0;
-        s.append(b, " " + label);
-        legend.appendChild(s);
-      }
-      t.append(bar, legend);
-    } else t.remove();
-    const ul = div.querySelector("ul");
-    for (const l of lines) {
-      const li = document.createElement("li");
-      li.textContent = l;
-      ul.appendChild(li);
-    }
-    const act = div.querySelector(".oa-actions");
-    for (const a of actions) {
-      const b = document.createElement("button");
-      b.textContent = a.label;
-      if (a.primary) b.className = "oa-primary";
-      b.onclick = a.onClick;
-      act.appendChild(b);
-    }
-    div.querySelector(".oa-x").onclick = () => div.remove();
-    document.documentElement.appendChild(div);
-    return div;
   };
 
   OA.registerAdapter = (a) => OA.adapters.push(a);

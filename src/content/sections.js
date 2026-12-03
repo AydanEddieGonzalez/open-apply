@@ -197,7 +197,7 @@
   // Workday-style search prompt: type, Enter, pick the matching result.
   async function pickFromPrompt(input, value) {
     input.scrollIntoView({ block: "center" });
-    OA.setNativeValue(input, String(value));
+    OA.setNativeValue(input, String(value), { commit: false });
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const opt = await OA.waitFor(() => {
       const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
@@ -213,17 +213,28 @@
   }
 
   // Segmented date inputs (Workday MM / YYYY spinbuttons) react to keystrokes, not value sets.
+  // Workday keeps these inputs' value empty and draws the digits in a sibling "-display" element
+  // (and aria-valuenow), so read it back the way the widget shows it. Checking el.value made it
+  // look like the keys did nothing, the digits were typed a second time, and the date came out
+  // scrambled ("MM/2009", "Invalid Date: 09/"). Exactly one way of entering the digits.
+  function shownDigits(el) {
+    const display = el.parentElement?.querySelector("[data-automation-id$='-display']");
+    return el.getAttribute("aria-valuenow") || el.value || (display ? OA.text(display) : "");
+  }
+  const sameNumber = (a, b) => /\d/.test(a || "") && Number(String(a).replace(/\D/g, "")) === Number(b);
+
   async function typeDigits(el, digits) {
-    el.focus();
+    if (sameNumber(shownDigits(el), digits)) return; // already right
+    OA.enter(el);
     el.click();
     for (const ch of digits) {
-      el.dispatchEvent(new KeyboardEvent("keydown", { key: ch, bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent("keypress", { key: ch, bubbles: true }));
-      el.dispatchEvent(new InputEvent("beforeinput", { data: ch, inputType: "insertText", bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent("keyup", { key: ch, bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: ch, code: "Digit" + ch, bubbles: true, cancelable: true }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { key: ch, code: "Digit" + ch, bubbles: true }));
     }
-    if (el.value !== digits) OA.setNativeValue(el, digits);
-    el.dispatchEvent(new Event("blur", { bubbles: true }));
+    await OA.sleep(60);
+    // Only if the keys did nothing at all (a plain text box): set the text instead.
+    if (!sameNumber(shownDigits(el), digits)) OA.setNativeValue(el, digits, { commit: false });
+    OA.leave(el);
     await OA.sleep(80);
   }
 

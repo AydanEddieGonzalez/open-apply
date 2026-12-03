@@ -35,8 +35,12 @@ OA.registerAdapter({
     return "navigating";
   },
 
+  // The first container that actually holds the form's controls. Tenants differ, and an empty
+  // match (a header <main>, a wrapper rendered before the step) made the page look like 0 fields.
   formRoot() {
-    return this.q("[data-automation-id='applyFlowPage'], [data-automation-id='applyFlowContainer'], main") || document;
+    const candidates = document.querySelectorAll("[data-automation-id='applyFlowPage'], [data-automation-id='applyFlowContainer'], main");
+    for (const c of candidates) if (c.querySelector("input, textarea, select, button[aria-haspopup='listbox']")) return c;
+    return document;
   },
 
   stepName() {
@@ -119,7 +123,7 @@ OA.registerAdapter({
         required: /\*/.test(label),
         el: inp,
         apply: async (value) => {
-          OA.setNativeValue(inp, String(value));
+          OA.setNativeValue(inp, String(value), { commit: false });
           inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
           const opt = await OA.waitFor(() => {
             const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);

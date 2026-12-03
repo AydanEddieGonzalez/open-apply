@@ -2,7 +2,7 @@
 // header + chips, About the Job (Summary / Full posting), and a sidebar with
 // Requirements at a glance, Skills (with resume match and tailoring), and AI tools.
 
-import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64 } from "../ui.js";
+import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64, setChildren } from "../ui.js";
 import { store } from "../app.js";
 import { jobKey, setHiddenJobs } from "../../lib/storage.js";
 import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText } from "../../lib/jobs.js";
@@ -169,8 +169,9 @@ export function renderJobDetail(job, { onHide } = {}) {
     )
   );
 
-  // Load description, then fill About and the sidebar.
-  (async () => {
+  // Load description, then fill About and the sidebar. el.ready resolves once that's done, so a
+  // view can show the job all at once instead of piece by piece (Matches does).
+  el.ready = (async () => {
     let details = null;
     let text = "";
     let html = "";
@@ -193,7 +194,8 @@ export function renderJobDetail(job, { onHide } = {}) {
         : fullNode.cloneNode(true);
       showAbout(0);
       // Remember the description so tailoring and autofill can use it later.
-      send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations[0] || "", description: text.slice(0, 20000) } }).catch(() => {});
+      // Posted date and pay too, so the side panel's job card can show them on the application page.
+      send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations[0] || "", description: text.slice(0, 20000), posted: job.posted || 0, salary: details?.salary || job.salary || "" } }).catch(() => {});
     } else {
       about.replaceChildren(
         h("div", { class: "empty-inline" },
@@ -204,7 +206,7 @@ export function renderJobDetail(job, { onHide } = {}) {
       seg.hidden = true;
     }
     side.replaceChildren(...sidebar(job, text));
-  })();
+  })().catch(() => {});
 
   return el;
 }
@@ -292,7 +294,7 @@ function skillChip(name, have) {
 }
 
 function showTailored(box, art, job) {
-  box.replaceChildren(
+  setChildren(box,
     h("div", { class: "tailored-ready" },
       icon("checkCircle", "ok"),
       h("span", {}, "Tailored resume ready"),
@@ -427,7 +429,7 @@ export async function addToAutopilot(job) {
 }
 
 export async function apply(job) {
-  await send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations?.[0] || "" } }).catch(() => {});
+  await send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations?.[0] || "", posted: job.posted || 0, salary: job.salary || "" } }).catch(() => {});
   chrome.tabs.create({ url: job.url });
 }
 

@@ -36,7 +36,7 @@
   async function fillPage({ auto = false } = {}) {
     if (running) return { busy: true };
     running = true;
-    const banner = OA.banner({ title: "OpenApply is filling this application…", lines: ["Hang tight. Don't click around until it's done."] });
+    progress("Filling this application…");
     try {
       const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile")]);
       const job = await currentJob();
@@ -45,16 +45,22 @@
       // 1. Tailor resume first if enabled and not done for this job yet.
       let artifacts = await OA.send("getArtifacts", { url });
       if (settings.autoTailor && !artifacts.tailoredPdf && profile.resumeText) {
-        status(banner, "Tailoring your resume to this job…");
+        progress("Tailoring your resume to this job…");
         try {
           artifacts = await OA.send("tailor", { url, job });
         } catch (e) {
-          status(banner, "Tailoring failed, using your base resume: " + e.message);
+          progress("Tailoring failed, using your base resume: " + e.message);
         }
       }
 
       let fields = collect();
       const summary = { filled: 0, ai: 0, missing: [], files: [] };
+      // How each field was filled, for the side panel's field checklist.
+      const how = new Map();
+      const markAs = (f, kind) => {
+        OA.mark(f.el, kind);
+        how.set(f.el, kind);
+      };
 
       // 2. Files first (uploads can trigger resume parsing that overwrites fields).
       const fileFields = fields.filter((f) => f.kind === "file");
@@ -65,14 +71,14 @@
           const file = await OA.send("getResumeFile", { url });
           if (file) {
             await OA.uploadFile(f.el, file);
-            OA.mark(f.el, "filled");
+            markAs(f, "filled");
             summary.files.push(file.tailored ? "Tailored resume" : "Resume");
             uploadedResume = true;
           }
         } else if (OA.isCoverLetterField(f)) {
           let cl = await OA.send("getCoverLetterFile", { url });
           if (!cl && settings.autoCoverLetter) {
-            status(banner, "Writing a cover letter…");
+            progress("Writing a cover letter…");
             try {
               await OA.send("coverLetter", { url, job });
               cl = await OA.send("getCoverLetterFile", { url });
@@ -82,24 +88,24 @@
           }
           if (cl) {
             await OA.uploadFile(f.el, cl);
-            OA.mark(f.el, "filled");
+            markAs(f, "filled");
             summary.files.push("Cover letter");
           }
         }
       }
       if (uploadedResume && adapter.afterResumeUploadDelay) {
-        status(banner, "Waiting for the site to read your resume…");
+        progress("Waiting for the site to read your resume…");
         await OA.sleep(adapter.afterResumeUploadDelay);
         fields = collect();
       }
 
       // 3. Repeatable sections: one work experience / education entry per profile item.
-      summary.sections = await OA.fillSections(adapter, profile, (t) => status(banner, t)).catch(() => []);
+      summary.sections = await OA.fillSections(adapter, profile, progress).catch(() => []);
       for (const s of summary.sections) summary.filled += s.fields;
       if (summary.sections.length) fields = collect();
 
       // 4. Rule-based fill from profile.
-      status(banner, "Filling in your info…");
+      progress("Filling in your info…");
       const pending = [];
       for (const f of fields) {
         if (f.kind === "file") continue;
@@ -120,14 +126,15 @@
             } catch {}
           }
           if (cl?.text && (await OA.applyValue(f, cl.text))) {
-            OA.mark(f.el, "ai");
+            markAs(f, "ai");
             summary.ai++;
             continue;
           }
         }
         const v = OA.ruleValue(f, profile);
+        if (v === OA.SKIP) continue; // e.g. Address Line 2: optional, and must not get Line 1
         if (v !== undefined && (await OA.applyValue(f, v))) {
-          OA.mark(f.el, "filled");
+          markAs(f, "filled");
           summary.filled++;
         } else {
           pending.push(f);
@@ -136,7 +143,7 @@
 
       // 5. AI for everything the rules couldn't handle.
       if (settings.answerCustomQuestions && pending.length) {
-        status(banner, `Answering ${pending.length} question${pending.length > 1 ? "s" : ""} with AI…`);
+        progress(`Answering ${pending.length} question${pending.length > 1 ? "s" : ""} with AI…`);
         for (const f of pending) {
           if (!f.options && f.readOptions) f.options = await f.readOptions();
           else if (f.kind === "combobox" && !f.options) f.options = await OA.readComboOptions(f.el);
@@ -154,7 +161,7 @@
           for (const f of pending) {
             const v = byId.get(f.id);
             if (v !== undefined && v !== "" && (await OA.applyValue(f, v))) {
-              OA.mark(f.el, "ai");
+              markAs(f, "ai");
               summary.ai++;
             }
           }
@@ -165,15 +172,15 @@
 
       // 6. Highlight anything required that's still empty.
       for (const f of collect()) {
-        if (f.required && !OA.hasValue(f)) {
-          OA.mark(f.el, "missing");
+        if (OA.needsUser(f)) {
+          markAs(f, "missing");
           summary.missing.push(f.label?.slice(0, 80) || f.name || "Unlabeled field");
         }
       }
 
+      summary.fields = fieldChecklist(how, summary.sections);
       await OA.send("filled", { url, job, summary }).catch(() => {});
       watchForSubmit(job);
-      showReview(summary, settings, { auto });
 
       // Auto-advance / auto-submit only in queue runs, and only if nothing required is missing.
       if (auto && !summary.missing.length) {
@@ -202,7 +209,7 @@
       }
       return summary;
     } catch (e) {
-      OA.banner({ title: "OpenApply hit a problem", lines: [e.message] });
+      progress("OpenApply hit a problem: " + e.message, "err");
       if (auto) OA.send("autoRunError", { error: e.message }).catch(() => {});
       throw e;
     } finally {
@@ -210,40 +217,75 @@
     }
   }
 
-  function status(banner, text) {
-    const ul = banner?.querySelector("ul");
-    if (ul) ul.innerHTML = `<li>${escapeHtml(text)}</li>`;
+  // Every field on this step, once: { label, required, status } where status is "filled" (from the
+  // profile), "ai", "prefilled" (already had a value), "missing" (required and empty), or "empty".
+  // Section entries (work experience, education) are one line each.
+  // id: the field's data-oa-id, so a click in the side panel can bring it into view (oa:reveal).
+  // Required fields left empty inside a section entry are listed on their own, under the section.
+  function fieldChecklist(how, sections = []) {
+    const out = [];
+    const seen = new Set();
+    const SECTION_LABEL = Object.fromEntries(sections.map((s) => [s.key, s.label]));
+    // Page order (adapters' custom widgets, like Workday dropdowns, are collected first).
+    const inPageOrder = collect().sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const f of inPageOrder) {
+      const raw = (f.label || f.name || "").replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim().slice(0, 70);
+      if (!raw) continue;
+      const has = OA.hasValue(f) && !OA.isInvalid(f);
+      const entry = f.el.closest("[data-oa-section]");
+      if (entry) {
+        if (!OA.needsUser(f)) continue; // the section's own line covers what's filled
+        const section = SECTION_LABEL[entry.dataset.oaSection] || "Section";
+        // A date part ("Month") reads better as its field ("From").
+        const fieldLabel = OA.text(f.el.closest("[data-automation-id^='formField']")?.querySelector("label, legend")).replace(/\s*\*\s*$/, "");
+        out.push({ label: `${section} · ${fieldLabel || raw}`, raw, required: true, status: "missing", id: f.id });
+        continue;
+      }
+      if (seen.has(raw)) continue;
+      seen.add(raw);
+      const status = has ? how.get(f.el) === "ai" ? "ai" : how.get(f.el) === "filled" ? "filled" : "prefilled" : OA.needsUser(f) ? "missing" : "empty";
+      out.push({ label: raw, raw, required: !!f.required, status, id: f.id });
+    }
+    for (const s of sections) {
+      out.push({ label: `${s.label} (${s.entries} of ${s.wanted})`, required: false, status: s.entries >= s.wanted ? "filled" : "missing", section: s.key });
+    }
+    return out;
   }
 
-  function showReview(summary, settings, { auto }) {
-    const lines = [];
-    if (summary.files.length) lines.push("Uploaded: " + summary.files.join(", "));
-    for (const s of summary.sections || []) {
-      lines.push(`${s.label}: ${s.entries} of ${s.wanted} ${s.entries === s.wanted ? "added" : "added (add the rest yourself)"}`);
-    }
-    if (summary.missing.length) {
-      lines.push("Needs you (amber outline):");
-      summary.missing.slice(0, 6).forEach((m) => lines.push("• " + m));
-      if (summary.missing.length > 6) lines.push(`• …and ${summary.missing.length - 6} more`);
-    }
-    const willAutoSubmit = auto && settings.autoSubmit && !summary.missing.length;
-    lines.push(willAutoSubmit ? "Auto-submit is on, submitting shortly." : "Review everything, then click Submit yourself.");
-    const actions = [
-      {
-        label: "Scroll to submit",
-        primary: true,
-        onClick: () => adapter.submitButton()?.scrollIntoView({ behavior: "smooth", block: "center" }),
-      },
-    ];
-    if (adapter.multiStep && !adapter.isReviewStep()) {
-      actions.push({ label: "Next step + fill", onClick: async () => { adapter.nextButton()?.click(); await OA.sleep(3000); fillPage(); } });
-    }
-    OA.banner({
-      title: "Ready for review",
-      lines,
-      actions,
-      tally: { filled: summary.filled, ai: summary.ai, missing: summary.missing.length },
-    });
+  // Scrolls a field (or a section's first entry) into view and pulses it, for the side panel's checklist.
+  function reveal({ id, section }) {
+    const el = id
+      ? document.querySelector(`[data-oa-id="${CSS.escape(id)}"]`)
+      : section && document.querySelector(`[data-oa-section="${CSS.escape(section)}"]`);
+    if (!el || !el.isConnected) return false;
+    // Hidden inputs (file uploads, styled radios) show through their wrapper.
+    let target = el;
+    while (target.parentElement && !OA.isVisible(target) && target !== document.body) target = target.parentElement;
+    // A radio / checkbox group reads better as a whole than as its first box.
+    if (el.type === "radio" || el.type === "checkbox") target = el.closest("fieldset, [role='radiogroup'], [data-automation-id^='formField']") || target;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    // Smooth scrolling can stall (a background tab doesn't animate); if it didn't get there, jump.
+    setTimeout(() => {
+      const r = target.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) target.scrollIntoView({ behavior: "auto", block: "center" });
+    }, 600);
+    target.classList.remove("oa-flash");
+    void target.offsetWidth; // restart the pulse when clicked twice
+    target.classList.add("oa-flash");
+    setTimeout(() => target.classList.remove("oa-flash"), 1700);
+    if (!id || el.type === "file" || el.type === "hidden") return true;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {}
+    return true;
+  }
+
+  // Everything OpenApply has to say about this page goes to the side panel (no pop-ups on the
+  // page): progress while filling, problems, and "submitted". kind: "" | "ok" | "err".
+  function progress(text, kind = "") {
+    try {
+      chrome.runtime.sendMessage({ type: "oa:progress", text, kind }).catch(() => {});
+    } catch {}
   }
 
   // ---------------- Submit detection ----------------
@@ -282,7 +324,7 @@
       reported = true;
       sessionStorage.removeItem("oaPendingSubmit");
       await OA.send("submitted", { url: pending.url, job: pending.job }).catch(() => {});
-      OA.banner({ title: "Application submitted ✓", lines: ["Logged to your OpenApply tracker."] });
+      progress("Application submitted. It's logged in your tracker.", "ok");
     }
   }
 
@@ -308,10 +350,7 @@
     if (adapter.isConfirmation()) return;
     await currentJob();
     if (adapter.needsSignIn?.()) {
-      OA.banner({
-        title: "Sign in to continue",
-        lines: ["This site needs you to sign in or create an account.", "OpenApply will continue once you're on the application form."],
-      });
+      progress("Sign in or create an account on this site. OpenApply continues once you're on the application form.");
       const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 10 * 60 * 1000, interval: 1500 });
       if (!ok) return;
     }
@@ -350,9 +389,40 @@
         job,
         url: location.href,
         frame: isTop ? "top" : "iframe",
+        multiStep: !!adapter.multiStep,
+        step: adapter.stepName?.() || "",
+        reviewStep: !!adapter.isReviewStep?.(),
       });
       currentJob().catch(() => {});
       return false;
+    }
+    if (msg.type === "oa:reveal") {
+      // Only the frame that has the field answers.
+      if (!reveal(msg)) return false;
+      sendResponse({ ok: true });
+      return false;
+    }
+    // Side panel's "Continue application": multi-step forms save this step, go to the next one,
+    // and fill it. Single-page forms scroll to the submit button (the user always submits).
+    if (msg.type === "oa:continue") {
+      (async () => {
+        if (!adapter.multiStep || adapter.isReviewStep()) {
+          const btn = adapter.submitButton();
+          btn?.scrollIntoView({ behavior: "smooth", block: "center" });
+          return sendResponse({ ok: true, atSubmit: true });
+        }
+        const next = adapter.nextButton();
+        if (!next) return sendResponse({ ok: false, error: "Couldn't find this step's Next button." });
+        const before = stepSignature();
+        next.click();
+        const moved = await OA.waitFor(() => stepSignature() !== before, { timeout: 8000, interval: 250 });
+        if (!moved) return sendResponse({ ok: false, error: "The site didn't move to the next step. Check the page for errors, fix them, then continue." });
+        await OA.sleep(1200); // let the new step render
+        await OA.waitFor(() => collect().length >= 1, { timeout: 8000 });
+        const summary = await fillPage({ auto: false });
+        sendResponse({ ok: true, summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep() });
+      })().catch((e) => sendResponse({ ok: false, error: e.message }));
+      return true;
     }
     if (msg.type === "oa:fill") {
       (async () => {
@@ -362,7 +432,7 @@
           await OA.sleep(1200); // "missing": the user asked, so still fill whatever is on the page
         }
         const summary = await fillPage({ auto: false });
-        sendResponse({ ok: true, summary });
+        sendResponse({ ok: true, summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.() });
       })().catch((e) => sendResponse({ ok: false, error: e.message }));
       return true;
     }
@@ -393,8 +463,4 @@
       if (shouldRun && (isTop || adapter.isApplicationPage())) autoRun().catch((e) => OA.send("autoRunError", { error: e.message }).catch(() => {}));
     } catch {}
   })();
-
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  }
 })();

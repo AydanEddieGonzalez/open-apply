@@ -96,35 +96,101 @@ function avatar(name, url = "") {
   return d;
 }
 
-// Fill result: one bar split into from-profile / AI / needs-you, matching the outlines on the page.
-function renderTally(s) {
-  const el = $("fill-result");
+// Fill result: the tally bar (from profile / AI / needs you, matching the outlines on the page)
+// and every field on this step, grouped into Required and Optional, like a checklist.
+const FIELD_STATUS = { filled: "From your profile", ai: "Answered by AI", prefilled: "Already filled", missing: "Needs you", empty: "Left empty" };
+function renderChecklist(s) {
+  const box = $("checklist");
+  const fields = s.fields || [];
   const f = s.filled || 0;
   const a = s.ai || 0;
   const m = s.missing?.length || 0;
-  el.hidden = !(f + a + m);
-  if (el.hidden) return;
-  el.innerHTML = `<div class="tally-bar"></div><div class="tally-legend"></div><div class="tally-next"></div>`;
-  const bar = el.querySelector(".tally-bar");
-  const legend = el.querySelector(".tally-legend");
+  box.hidden = !(fields.length || f + a + m);
+  if (box.hidden) return;
+  $("check-title").textContent = m ? `Autofill done, ${m} need${m === 1 ? "s" : ""} you` : "Autofill complete!";
+
+  const sub = $("check-sub");
+  sub.replaceChildren();
+  const bar = document.createElement("div");
+  bar.className = "tally-bar";
+  const legend = document.createElement("div");
+  legend.className = "tally-legend";
   for (const [cls, n, label] of [["f", f, "from profile"], ["a", a, "by AI"], ["m", m, "need you"]]) {
-    if (n) {
-      const i = document.createElement("i");
-      i.className = cls;
-      i.style.flex = String(n);
-      bar.appendChild(i);
-    }
+    if (n) bar.appendChild(Object.assign(document.createElement("i"), { className: cls, style: `flex:${n}` }));
     const span = document.createElement("span");
     span.className = cls;
-    const b = document.createElement("b");
-    b.textContent = n;
-    span.append(b, label);
+    span.append(Object.assign(document.createElement("b"), { textContent: n }), label);
     legend.appendChild(span);
   }
-  el.querySelector(".tally-next").textContent = m
-    ? "Fill the amber fields on the page, then submit."
-    : "Everything is filled. Review it, then submit.";
+  sub.append(bar, legend);
+  if (s.files?.length) sub.append(Object.assign(document.createElement("div"), { className: "check-files", textContent: "Uploaded: " + s.files.join(", ") }));
+
+  const body = $("check-body");
+  body.replaceChildren();
+  const done = (x) => x.status !== "missing" && x.status !== "empty";
+  for (const [title, list] of [["Required", fields.filter((x) => x.required)], ["Optional", fields.filter((x) => !x.required)]]) {
+    if (!list.length) continue;
+    const h = document.createElement("div");
+    h.className = "check-group";
+    h.append(title + " ", Object.assign(document.createElement("span"), { textContent: `(${list.filter(done).length} of ${list.length} filled)` }));
+    const ul = document.createElement("ul");
+    ul.className = "check-list";
+    for (const x of list) {
+      const li = document.createElement("li");
+      li.className = x.status;
+      // Each item is a button that brings the field into view on the page.
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "check-item";
+      btn.title = `${FIELD_STATUS[x.status] || ""}. Show on page`;
+      btn.append(x.label);
+      if (x.status === "ai") btn.append(Object.assign(document.createElement("span"), { className: "tag", textContent: "AI" }));
+      btn.onclick = () => revealOnPage(x);
+      li.append(btn);
+      ul.appendChild(li);
+    }
+    body.append(h, ul);
+  }
+  // Problems that aren't a single field (an AI failure, a cover letter that couldn't be written).
+  const extra = (s.missing || []).filter((t) => !fields.some((x) => x.status === "missing" && t.startsWith(x.raw || x.label)));
+  if (extra.length) {
+    const ul = document.createElement("ul");
+    ul.className = "check-list";
+    for (const t of extra) ul.appendChild(Object.assign(document.createElement("li"), { className: "missing", textContent: t }));
+    body.append(ul);
+  }
 }
+
+async function revealOnPage(item) {
+  try {
+    const res = await chrome.tabs.sendMessage(current.tabId, { type: "oa:reveal", id: item.id, section: item.section });
+    if (!res?.ok) throw new Error();
+    setStatus("");
+  } catch {
+    setStatus(`Couldn't find "${item.label}" on the page. It may be on another step.`, "err");
+  }
+}
+
+$("check-toggle").onclick = () => {
+  const open = $("check-toggle").getAttribute("aria-expanded") !== "true";
+  $("check-toggle").setAttribute("aria-expanded", String(open));
+  $("check-body").hidden = !open;
+};
+
+// The bottom button walks through the application: fill this page, then continue to the next
+// step (multi-step forms like Workday) or go to the submit button. Submitting is always yours.
+function setMode(mode) {
+  current.mode = mode;
+  const label = {
+    goto: "Go to application & autofill",
+    fill: "Autofill this page",
+    continue: "Continue application ›",
+    review: "Review & submit",
+  }[mode];
+  $("btn-fill").querySelector(".label").textContent = label;
+  $("btn-refill").hidden = mode === "fill" || mode === "goto";
+}
+const afterFill = (res) => setMode(current.info?.multiStep && !res.reviewStep ? "continue" : "review");
 
 // ---------- Setup check ----------
 async function checkSetup() {
@@ -160,14 +226,17 @@ const isSupportedUrl = (url) => contentMatchers.some((re) => re.test(url || ""))
 async function refresh() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
-  current = { tabId: tab.id, url: tab.url, info: null };
+  current = { tabId: tab.id, url: tab.url, info: null, mode: "fill" };
   $("site").textContent = "Checking this page…";
   $("job-title").textContent = "";
   $("job-company").textContent = "";
+  $("job-meta").textContent = "";
+  $("job-salary").textContent = "";
   paintAvatar($("job-avatar"), "");
-  $("fill-result").hidden = true;
+  $("checklist").hidden = true;
   $("unsupported").hidden = true;
   $("actions").hidden = true;
+  $("action-bar").hidden = true;
   $("match").hidden = true;
   setStatus("");
 
@@ -197,12 +266,14 @@ async function refresh() {
   current.url = info.url || tab.url;
   const labels = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday (beta)", generic: "Generic site" };
   const site = labels[info.adapter] || info.adapter;
-  $("site").textContent = info.isApplicationPage ? `${site} application, ${info.fieldCount} fields` : `${site} job posting`;
+  const where = info.step ? `${site} application · ${info.step}` : `${site} application`;
+  $("site").textContent = info.isApplicationPage ? where : `${site} job posting`;
   $("job-title").textContent = info.job?.title || "";
   $("job-company").textContent = info.job?.company || "";
   paintAvatar($("job-avatar"), info.job?.company || info.job?.title, current.url);
   $("actions").hidden = false;
-  $("btn-fill").querySelector(".label").textContent = info.isApplicationPage ? "Autofill & stop for review" : "Go to application & autofill";
+  $("action-bar").hidden = false;
+  setMode(info.isApplicationPage ? "fill" : "goto");
   autoFit(await loadArtifacts()).catch(() => {});
 }
 
@@ -218,7 +289,19 @@ async function loadArtifacts() {
     $("cover-text").value = art.coverLetter;
   } else $("cover").hidden = true;
   if (art.match) renderMatch(art.match);
+  renderJobMeta(art.job || {});
   return art;
+}
+
+// Posted date, location, and pay, when the dashboard saw them for this job.
+function renderJobMeta(saved) {
+  const j = { ...saved, ...Object.fromEntries(Object.entries(job()).filter(([, v]) => v)) };
+  // Form pages (Workday's steps) often don't show the job title; use what the posting page saved.
+  if (!$("job-title").textContent && saved.title) $("job-title").textContent = saved.title;
+  if (saved.company && (!$("job-company").textContent || $("job-company").textContent === job().company)) $("job-company").textContent = saved.company;
+  const posted = saved.posted ? `Posted ${new Date(saved.posted).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "";
+  $("job-meta").textContent = [j.location, posted].filter(Boolean).join(" · ");
+  $("job-salary").textContent = saved.salary || "";
 }
 
 // ---------- Fit score (automatic) ----------
@@ -293,16 +376,31 @@ function renderMatch(m, { refining = false, note = "" } = {}) {
 // ---------- Apply actions ----------
 const job = () => current.info?.job || {};
 
-$("btn-fill").onclick = () =>
-  busy($("btn-fill"), "Filling… watch the page", async () => {
-    setStatus("");
-    $("fill-result").hidden = true;
-    const res = await chrome.tabs.sendMessage(current.tabId, { type: "oa:fill" });
+async function runFill(type) {
+  setStatus("");
+  $("stay-text").textContent = "Keep this tab open until autofill is done.";
+  $("stay-notice").hidden = false;
+  try {
+    const res = await chrome.tabs.sendMessage(current.tabId, { type });
     if (!res?.ok) throw new Error(res?.error || "Fill failed");
-    if (res.navigating) setStatus("Opening the application form. Click Autofill again once it loads.");
-    else renderTally(res.summary || {});
+    if (res.navigating) return setStatus("Opening the application form. Click Autofill again once it loads.");
+    if (res.atSubmit) return setStatus("Everything's on this page. Check it over, then click Submit on the page.", "ok");
+    if (res.summary?.busy) return setStatus("Already filling this page.");
+    if (res.step) $("site").textContent = $("site").textContent.replace(/ · .*$/, "") + " · " + res.step;
+    renderChecklist(res.summary || {});
+    afterFill(res);
     await loadArtifacts();
-  });
+  } finally {
+    $("stay-notice").hidden = true;
+  }
+}
+
+$("btn-fill").onclick = () => {
+  const working = { goto: "Opening the form…", fill: "Filling… watch the page", continue: "Saving and filling the next step…", review: "Finding Submit…" }[current.mode];
+  // busy() puts the old label back when it finishes; show the label for the new mode instead.
+  busy($("btn-fill"), working, () => runFill(current.mode === "continue" || current.mode === "review" ? "oa:continue" : "oa:fill")).then(() => setMode(current.mode));
+};
+$("btn-refill").onclick = () => busy($("btn-refill"), "Filling…", () => runFill("oa:fill")).then(() => setMode(current.mode));
 
 $("btn-tailor").onclick = () =>
   busy($("btn-tailor"), "Tailoring…", async () => {
@@ -521,7 +619,12 @@ $("tracker-csv").onclick = async () => {
 };
 
 // ---------- Live updates ----------
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  // What the page is doing (filling progress, problems, "submitted"), for the tab this panel shows.
+  if (msg.type === "oa:progress" && sender.tab?.id === current.tabId) {
+    if (!$("stay-notice").hidden) $("stay-text").textContent = msg.text;
+    else setStatus(msg.text, msg.kind);
+  }
   if (msg.type === "queueChanged") renderQueue();
   if (msg.type === "trackerChanged" && $("tab-tracker").classList.contains("active")) renderTracker();
 });

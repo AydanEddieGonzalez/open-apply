@@ -694,3 +694,32 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   .topnav-inner { backdrop-filter: none; -webkit-backdrop-filter: none; border-color: var(--ink-2); }
   .card, .step, .filter-pill, .search { border-color: var(--ink-2); }
 }
+
+/* ---------- One frame for every page ----------
+   Content lines up with the floating nav's edges, starts the same distance below it, and opens
+   with the same title row, so nothing jumps when you switch pages. */
+:root { --frame-max: 1480px; --frame-pad: 16px; --frame-top: 28px; --title-row: 76px; }
+.page, .page.wide, .home-body { max-width: calc(var(--frame-max) + 2 * var(--frame-pad)); margin: 0 auto; padding: var(--frame-top) var(--frame-pad) 80px; }
+.home-band { padding: var(--frame-top) var(--frame-pad) 0; }
+.home-band-inner { max-width: var(--frame-max); }
+.home-body { padding-top: 24px; }
+.home-band h1 { font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.022em; margin: 0; }
+
+.page-title { display: flex; align-items: flex-end; gap: 16px; min-height: calc(var(--title-row) - 20px); margin: 0 0 20px; flex-wrap: wrap; }
+.page-title-text { flex: 1; min-width: 0; }
+.page-title-text p { margin-top: 4px; }
+.page-title-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* Matches: the For you / Saved menu is the page heading. */
+.page-title h1 .mode-btn { font: inherit; margin: 0 0 0 -6px; }
+
+/* Jobs fills the window under the title row and the search bar. */
+.jobs-split { height: calc(100vh - var(--nav-h) - var(--frame-top) - var(--title-row) - 68px - 24px); }
+
+/* Matches shows one "Loading match…" card, the size of a job, until the whole job is ready. */
+.loading-card { min-height: 560px; display: grid; place-items: center; }
+.loading-card .loading { padding: 0; }
+
+@media (max-width: 900px) {
+  :root { --frame-pad: 8px; --frame-top: 20px; }
+  .page, .page.wide, .home-body { padding-bottom: 64px; }
+}

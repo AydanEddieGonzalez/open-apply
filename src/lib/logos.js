@@ -30,12 +30,18 @@ const MISS_TTL = 14 * 86400 * 1000;
 let state = null;
 function load() {
   if (!state) {
-    state = chrome.storage.local.get(["settings", "logoMisses"]).then(({ settings, logoMisses }) => ({
-      enabled: settings?.showLogos !== false,
+    // The icon host must be allowed too: with site access restricted, every fetch would fail with a
+    // CORS error in the extension's error log. Without it, tiles just keep their initials.
+    const allowed = chrome.permissions?.contains
+      ? chrome.permissions.contains({ origins: ["https://icons.duckduckgo.com/*"] }).catch(() => false)
+      : Promise.resolve(true);
+    state = Promise.all([chrome.storage.local.get(["settings", "logoMisses"]), allowed]).then(([{ settings, logoMisses }, ok]) => ({
+      enabled: settings?.showLogos !== false && ok,
       misses: logoMisses || {},
+      allowed: ok,
     }));
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.settings) state.then((s) => (s.enabled = changes.settings.newValue?.showLogos !== false));
+      if (area === "local" && changes.settings) state.then((s) => (s.enabled = changes.settings.newValue?.showLogos !== false && s.allowed));
     });
   }
   return state;

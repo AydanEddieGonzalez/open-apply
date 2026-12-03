@@ -29,15 +29,22 @@
   <section id="tab-apply" class="tab active">
     <div id="setup-warning" class="notice" hidden></div>
 
+    <div id="stay-notice" class="notice stay" role="status" hidden>
+      <strong>Stay on this page</strong>
+      <span id="stay-text">Keep this tab open until autofill is done.</span>
+    </div>
+
     <div id="job-card" class="job">
       <div class="job-head">
         <div id="job-avatar" class="avatar" aria-hidden="true"></div>
         <div class="job-text">
           <div id="job-title" class="job-title"></div>
           <div id="job-company" class="job-company"></div>
-          <div id="site" class="job-site">Checking this page…</div>
+          <div id="job-meta" class="job-meta"></div>
+          <div id="job-salary" class="job-salary"></div>
         </div>
       </div>
+      <div id="site" class="job-site">Checking this page…</div>
       <div id="match" class="match" aria-live="polite" hidden></div>
     </div>
 
@@ -47,15 +54,19 @@
     </div>
 
     <div id="actions" hidden>
-      <button id="btn-fill" class="btn primary big"><span class="label">Autofill &amp; stop for review</span></button>
+      <section id="checklist" class="checklist" hidden>
+        <button id="check-toggle" class="check-head" aria-expanded="true" aria-controls="check-body">
+          <strong id="check-title">Autofill complete</strong><span class="chev" aria-hidden="true"></span>
+        </button>
+        <div id="check-sub" class="check-sub"></div>
+        <div id="check-body"></div>
+      </section>
+      <div id="apply-status" class="status" role="status"></div>
 
       <div class="tools">
         <button id="btn-tailor" class="tool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span class="label">Tailor resume</span></button>
         <button id="btn-cover" class="tool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg><span class="label">Cover letter</span></button>
       </div>
-
-      <div id="fill-result" class="tally" hidden></div>
-      <div id="apply-status" class="status" role="status"></div>
 
       <details id="tailored" class="doc" hidden>
         <summary><span>Tailored resume</span><span class="chev" aria-hidden="true"></span></summary>
@@ -82,6 +93,12 @@
       </details>
 
       <button id="btn-track" class="btn quiet wide"><span class="label">Save to tracker</span></button>
+    </div>
+
+    <!-- One main action, always in reach: Autofill, then Continue application (multi-step) or Review & submit. -->
+    <div id="action-bar" class="action-bar" hidden>
+      <button id="btn-refill" class="btn quiet small" hidden>Fill this step again</button>
+      <button id="btn-fill" class="btn primary big"><span class="label">Autofill this page</span></button>
     </div>
   </section>
 

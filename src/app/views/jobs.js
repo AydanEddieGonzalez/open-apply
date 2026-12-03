@@ -1,6 +1,6 @@
 // Jobs: search + filters, results list on the left, full job on the right.
 
-import { h, icon, companyLogo, timeAgo, locationLabel, menu, toast } from "../ui.js";
+import { h, icon, companyLogo, timeAgo, locationLabel, menu, toast, pageTitle } from "../ui.js";
 import { store, jobs } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
 import { relevance, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
@@ -215,6 +215,7 @@ export async function render() {
   drawFilters();
   drawList();
   page.replaceChildren(
+    pageTitle("Jobs", `${(cache.jobs || []).length.toLocaleString()} open roles from community lists and companies you follow.`),
     h("div", { class: "jobs-top" }, h("label", { class: "search" }, icon("jobs", "sm"), search), filtersBar),
     h("div", { class: "jobs-split" },
       listCol,

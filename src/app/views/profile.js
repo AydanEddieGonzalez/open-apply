@@ -1,7 +1,7 @@
 // Profile: the career hub. Left column is your card and section nav; right column is
 // the section: Profile (resume sections), Personal Info, Job Preferences, or Settings.
 
-import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl } from "../ui.js";
+import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle } from "../ui.js";
 import { store, go } from "../app.js";
 import { saveProfile, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
@@ -52,7 +52,10 @@ export async function render(ctx, params) {
   );
 
   const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, settings: settingsSection }[section](ctx);
-  return h("div", { class: "page wide profile-page" }, h("div", { class: "profile-grid" }, left, h("div", { class: "stack" }, right)));
+  return h("div", { class: "page wide profile-page" },
+    pageTitle("Profile", "What OpenApply fills your applications with. Edit anything here."),
+    h("div", { class: "profile-grid" }, left, h("div", { class: "stack" }, right))
+  );
 }
 
 function aiCard(ctx) {

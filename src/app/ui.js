@@ -27,6 +27,14 @@ function append(el, children) {
   }
 }
 
+// replaceChildren() that skips null / false like h() does. (The DOM's own version prints them as
+// the text "null", which is what showed up above and below the Saved matches card.)
+export function setChildren(el, ...children) {
+  el.replaceChildren();
+  append(el, children);
+  return el;
+}
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 
 export const send = (type, payload = {}) =>
@@ -242,6 +250,15 @@ export function modal(title, body, actions = []) {
   document.body.append(d);
   d.showModal();
   return d;
+}
+
+// The title row every page opens with: the same size and spacing on each page, so switching pages
+// doesn't shift things around. heading: text or a node (Matches puts its For you / Saved menu there).
+export function pageTitle(heading, sub, ...actions) {
+  return h("div", { class: "page-title" },
+    h("div", { class: "page-title-text" }, h("h1", {}, heading), sub ? h("p", { class: "muted" }, sub) : null),
+    actions.length ? h("div", { class: "page-title-actions" }, actions) : null
+  );
 }
 
 // Labeled input helper for forms.

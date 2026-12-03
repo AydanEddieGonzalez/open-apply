@@ -1,6 +1,6 @@
 // Tracker: every job you saved or applied to, grouped by status.
 
-import { h, icon, companyLogo, fmtDate, send, toast, modal, field, tempObjectUrl } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, send, toast, modal, field, tempObjectUrl, pageTitle } from "../ui.js";
 import { trackerCsv } from "../../lib/csv.js";
 import { store } from "../app.js";
 import { slug } from "./home.js";
@@ -31,9 +31,7 @@ export async function render(ctx) {
   );
 
   return h("div", { class: "page" },
-    h("div", { class: "page-title" },
-      h("div", {}, h("h1", {}, "Tracker"), h("p", { class: "muted" }, "Applications you submit with OpenApply are added automatically.")),
-      h("div", { class: "grow" }),
+    pageTitle("Tracker", "Applications you submit with OpenApply are added automatically.",
       h("button", { class: "btn", onclick: exportCsv }, "Export CSV"),
       h("button", { class: "btn primary", onclick: () => addJob() }, icon("plus", "sm"), "Add job")
     ),

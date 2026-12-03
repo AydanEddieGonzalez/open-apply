@@ -1,7 +1,7 @@
 // Documents: uploaded resumes and cover letters, plus the tailored resumes and cover
 // letters OpenApply generated for specific jobs.
 
-import { h, icon, send, toast, menu, modal, field, timeAgo, fileToBase64, base64ToBlobUrl, downloadBase64 } from "../ui.js";
+import { h, icon, send, toast, menu, modal, field, timeAgo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
 import { store } from "../app.js";
 import { saveDocuments, saveProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
 import { mergeParsedResume } from "../../lib/resume.js";
@@ -137,6 +137,7 @@ export async function render(ctx, params) {
   state.segIndex = kindIndex;
 
   return h("div", { class: "page wide" },
+    pageTitle("Documents", "Your resumes and cover letters, plus the ones OpenApply tailored for each job."),
     h("div", { class: "docs-top" },
       h("label", { class: "search grow" }, icon("jobs", "sm"), search),
       segmented(["Resumes", "Cover letters"], kindIndex, (i) => {

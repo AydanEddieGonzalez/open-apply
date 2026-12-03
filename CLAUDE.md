@@ -1,4 +1,4 @@
-# CLAUDE.md: OpenApply handoff
+# CLAUDE.md
 
 Context for Claude Code working in this repo. Read this before making changes.
 

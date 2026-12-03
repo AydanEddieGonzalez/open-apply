@@ -1,7 +1,7 @@
 // Autopilot: the application queue. Opens each job, tailors, fills, and stops for review
 // (unless the user turned on auto-submit).
 
-import { h, icon, companyLogo, send, toast, toggleSwitch } from "../ui.js";
+import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle } from "../ui.js";
 import { store } from "../app.js";
 import { jobKey, saveSettings } from "../../lib/storage.js";
 
@@ -33,9 +33,7 @@ export async function render(ctx) {
   };
 
   return h("div", { class: "page" },
-    h("div", { class: "page-title" },
-      h("div", {}, h("h1", {}, "Autopilot"), h("p", { class: "muted" }, "Queue jobs and OpenApply works through them one at a time in a new tab: tailor, fill, then stop for you.")),
-      h("div", { class: "grow" }),
+    pageTitle("Autopilot", "Queue jobs and OpenApply works through them one at a time in a new tab: tailor, fill, then stop for you.",
       q.running
         ? h("div", { class: "row" },
             h("button", { class: "btn", onclick: () => send("queueNext", { skip: true }) }, "Skip current"),

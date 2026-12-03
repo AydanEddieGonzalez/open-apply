@@ -1,6 +1,6 @@
 // Matches: one recommended job at a time, ranked from your job preferences.
 
-import { h, icon, menu } from "../ui.js";
+import { h, icon, menu, setChildren, pageTitle } from "../ui.js";
 import { store, jobs, go } from "../app.js";
 import { jobKey, logMatchView, STREAK_VIEWS } from "../../lib/storage.js";
 import { relevance, matchesPrefs } from "../../lib/jobs.js";
@@ -28,6 +28,21 @@ function list() {
     .sort((a, b) => b.s - a.s || b.j.posted - a.j.posted)
     .slice(0, 300)
     .map((x) => x.j);
+}
+
+// One "Loading match…" card until the posting, requirements, and skills are in, then the whole match
+// at once, rather than a card that fills in piece by piece. Flicking Next quickly only ever
+// shows the match you land on.
+let drawSeq = 0;
+const READY_TIMEOUT_MS = 6000;
+function matchCard(job, onHide) {
+  const seq = ++drawSeq;
+  const detail = renderJobDetail(job, { onHide });
+  const loading = h("div", { class: "card job-card loading-card", role: "status" }, h("div", { class: "loading" }, "Loading match…"));
+  Promise.race([detail.ready, new Promise((r) => setTimeout(r, READY_TIMEOUT_MS))]).then(() => {
+    if (seq === drawSeq && loading.isConnected) loading.replaceWith(h("div", { class: "card job-card" }, detail));
+  });
+  return loading;
 }
 
 export async function render() {
@@ -66,13 +81,13 @@ export async function render() {
     const prefs = store.profile.preferences || {};
     const noPrefs = !prefs.roles?.length && !prefs.jobTypes?.length && !prefs.categories?.length;
 
-    page.replaceChildren(
-      h("div", { class: "page-head" }, modeBtn, items.length ? h("span", { class: "muted count" }, `${state.index + 1} of ${items.length}`) : null),
+    setChildren(page,
+      pageTitle(modeBtn, items.length ? `Match ${state.index + 1} of ${items.length}` : null),
       noPrefs && state.mode === "foryou"
         ? h("div", { class: "hint-bar" }, icon("target", "sm"), "Tell OpenApply what you're looking for to sharpen these matches.", h("a", { href: "#profile/preferences" }, "Set job preferences"))
         : null,
       job
-        ? h("div", { class: "card job-card" }, renderJobDetail(job, { onHide: draw }))
+        ? matchCard(job, draw)
         : h("div", { class: "card empty-state" },
             icon("matches", "xl"),
             h("h2", {}, state.mode === "saved" ? "No saved jobs yet" : "No matches right now"),

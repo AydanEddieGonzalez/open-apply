@@ -268,6 +268,102 @@ document.getElementById("cv").addEventListener("change", (e) => [...e.target.fil
 document.getElementById("dz").addEventListener("drop", (e) => [...e.dataTransfer.files].forEach(add));
 </script></body></html>"""
 
+# Workday "My Information" like the real one: text fields save into the form's state only on
+# focusout (React onBlur), State and Phone Device Type are listbox buttons, and Save and Continue
+# validates that state, not what's shown in the boxes.
+def _wd_text(fid, label, required=True):
+    star = "*" if required else ""
+    return (f'<div data-automation-id="formField-{fid}"><label for="{fid}">{label}{star}</label>'
+            f'<input id="{fid}" data-field="{label}"{" aria-required=true" if required else ""}></div>')
+def _wd_list(fid, label, options):
+    opts = "".join(f'<div role="option">{o}</div>' for o in options)
+    return (f'<div data-automation-id="formField-{fid}"><label>{label}*</label>'
+            f'<button type="button" aria-haspopup="listbox" id="{fid}" data-field="{label}" aria-required="true">Select One</button></div>'
+            f'<div role="listbox" id="{fid}-list" style="display:none">{opts}</div>')
+WD_INFO = ("""<!doctype html><html><head><title>Workday</title></head><body>
+<div data-automation-id="applyFlowPage">
+<div data-automation-id="progressBarActiveStep" id="step">My Information</div>
+<div id="errors"></div>"""
+    + _wd_text("firstName", "First Name") + _wd_text("lastName", "Last Name")
+    + _wd_text("addressLine1", "Address Line 1") + '<div style="height:1600px"></div>' + _wd_text("addressLine2", "Address Line 2", False)
+    + _wd_text("city", "City") + _wd_list("state", "State", ["Arizona", "California", "Colorado"])
+    + _wd_text("postalCode", "Postal Code")
+    + _wd_list("phoneType", "Phone Device Type", ["Landline", "Mobile"])
+    + _wd_text("phoneNumber", "Phone Number") + _wd_text("phoneExtension", "Phone Extension", False)
+    + """<button type="button" data-automation-id="pageFooterNextButton" id="next">Save and Continue</button>
+</div>
+<script>
+const model = {};
+// Like Workday, only real (trusted) input counts: script-dispatched input events are ignored.
+document.querySelectorAll("input").forEach((i) => {
+  let typed = false;
+  i.addEventListener("input", (e) => { if (e.isTrusted) typed = true; });
+  i.addEventListener("focusout", () => { if (typed) model[i.dataset.field] = i.value; });
+});
+document.querySelectorAll("button[aria-haspopup=listbox]").forEach((b) => {
+  const list = document.getElementById(b.id + "-list");
+  b.onclick = () => (list.style.display = list.style.display === "none" ? "block" : "none");
+  list.querySelectorAll("[role=option]").forEach((o) => (o.onclick = () => {
+    b.textContent = o.textContent; model[b.dataset.field] = o.textContent; list.style.display = "none";
+  }));
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll("[role=listbox]").forEach((l) => (l.style.display = "none")); });
+document.getElementById("next").onclick = () => {
+  const req = ["First Name", "Last Name", "Address Line 1", "City", "State", "Postal Code", "Phone Device Type", "Phone Number"];
+  const missing = req.filter((k) => !model[k]);
+  document.getElementById("errors").textContent = missing.map((k) => "Error - " + k).join("; ");
+  if (!missing.length) document.getElementById("step").textContent = "My Experience";
+};
+</script></body></html>""")
+
+# Workday "My Experience": entries made with Add, and MM / YYYY date parts like Workday's: the
+# input's value stays empty, digits show in a "-display" element and aria-valuenow, and every
+# keystroke counts (typing the digits twice makes an invalid date, as in the real bug).
+def _wd_date(fid, label):
+    part = lambda kind, ph: (f'<div data-automation-id="dateSection{kind}"><input data-automation-id="dateSection{kind}-input" role="spinbutton" aria-label="{kind}" aria-required="true">'
+                             f'<div data-automation-id="dateSection{kind}-display">{ph}</div></div>')
+    return (f'<div data-automation-id="formField-{fid}" class="date"><label>{label}*</label>'
+            f'<div data-automation-id="dateInputWrapper">{part("Month", "MM")}/{part("Year", "YYYY")}</div><div class="err"></div></div>')
+WD_EXP_ENTRY = ('<div class="wd-entry"><h4>Work Experience</h4>'
+    '<div data-automation-id="formField-jobTitle"><label>Job Title*</label><input data-automation-id="jobTitle" aria-required="true"></div>'
+    '<div data-automation-id="formField-company"><label>Company*</label><input data-automation-id="company" aria-required="true"></div>'
+    '<div data-automation-id="formField-currentlyWorkHere"><label><input type="checkbox" data-automation-id="currentlyWorkHere"> I currently work here</label></div>'
+    + _wd_date("startDate", "From") + _wd_date("endDate", "To") + '</div>')
+WD_EXP = ("""<!doctype html><html><head><title>Workday</title></head><body>
+<div data-automation-id="applyFlowPage">
+<div data-automation-id="progressBarActiveStep">My Experience</div>
+<div data-automation-id="workExperienceSection"><h3>Work Experience</h3><div class="entries">""" + WD_EXP_ENTRY + """</div>
+<button type="button" id="add">Add Another</button></div>
+</div>
+<script>
+const ENTRY = """ + json.dumps(WD_EXP_ENTRY) + """;
+function wireDate(wrap) {
+  const m = wrap.querySelector("[data-automation-id=dateSectionMonth-input]");
+  const y = wrap.querySelector("[data-automation-id=dateSectionYear-input]");
+  const st = { m: "", y: "" };
+  const render = () => {
+    wrap.querySelector("[data-automation-id=dateSectionMonth-display]").textContent = st.m || "MM";
+    wrap.querySelector("[data-automation-id=dateSectionYear-display]").textContent = st.y || "YYYY";
+    m.setAttribute("aria-valuenow", st.m ? String(+st.m) : "");
+    y.setAttribute("aria-valuenow", st.y ? String(+st.y) : "");
+    const bad = (st.m || st.y) && !(st.m.length === 2 && +st.m >= 1 && +st.m <= 12 && st.y.length === 4);
+    for (const el of [m, y]) el.setAttribute("aria-invalid", bad ? "true" : "false");
+    wrap.querySelector(".err").textContent = bad ? "Error: Invalid Date: " + st.m + "/" + st.y : "";
+  };
+  const type = (seg, ch) => { st[seg] += ch; render(); if (seg === "m" && st.m.length === 2) y.focus(); };
+  for (const [el, seg] of [[m, "m"], [y, "y"]]) {
+    el.addEventListener("keydown", (e) => { if (/^[0-9]$/.test(e.key)) { e.preventDefault(); type(seg, e.key); } });
+    el.addEventListener("input", (e) => { for (const ch of e.data || "") if (/[0-9]/.test(ch)) type(seg, ch); el.value = ""; });
+  }
+}
+document.querySelectorAll(".date").forEach(wireDate);
+document.getElementById("add").onclick = () => setTimeout(() => {
+  const list = document.querySelector(".entries");
+  list.insertAdjacentHTML("beforeend", ENTRY);
+  list.lastElementChild.querySelectorAll(".date").forEach(wireDate);
+}, 150);
+</script></body></html>""")
+
 NOW = int(time.time())
 LISTINGS = [
     {"id": "gx-7", "company_name": "Globex", "title": "Machine Learning Intern", "active": True, "is_visible": True,
@@ -298,6 +394,8 @@ PAGES = {
     "/acme/jobs/6": GH_DROPZONE,
     "/External/job/Remote/Intern_R1/apply": WD_STUCK,
     "/External/job/Remote/Spa_R2": WD_SPA,
+    "/External/job/Remote/Info_R3/apply": WD_INFO,
+    "/External/job/Remote/Exp_R4/apply": WD_EXP,
     "/acme/plat-1/application": ASHBY_APP,
     "/acme/jobs/2": GH_SECTIONS_PAGE,
     "/acme/jobs/4": GH_SECTIONS_PREFILLED,
@@ -495,6 +593,30 @@ def main():
         check(app.inner_text(".jd-title") in ("Machine Learning Intern", "Software Engineer Intern"), "matches shows a job")
         shot("matches")
         app.emulate_media(color_scheme="dark"); shot("matches-dark"); app.emulate_media(color_scheme="light")
+        # Saved matches with nothing saved: an empty state, and no stray "null" text around it.
+        app.click(".mode-btn"); app.click(".menu button:has-text('Saved jobs')")
+        app.wait_for_selector(".empty-state")
+        check("null" not in app.inner_text("#view"), f"no stray 'null' on the empty Saved matches view ({app.inner_text('#view')[:80]!r})")
+        app.click(".mode-btn"); app.click(".menu button:has-text('For you')")
+        app.wait_for_selector(".jd-title", timeout=15000)
+
+        # Next shows one "Loading match…" card, then the next job, not a card filling in piece by piece.
+        app.evaluate("""() => { window.__sawLoading = false; new MutationObserver(() => {
+            if (document.querySelector('.loading-card')?.textContent.includes('Loading match')) window.__sawLoading = true;
+        }).observe(document.body, { childList: true, subtree: true }); }""")
+        app.click(".pager .btn:has-text('Next')")
+        app.wait_for_selector(".job-card .jd-title", timeout=15000)
+        check(app.evaluate("window.__sawLoading"), "next match shows a Loading match card first")
+        app.wait_for_selector(".job-card .jd-title", timeout=15000)
+        check(app.locator(".loading-card").count() == 0, "then the whole match at once")
+
+        # Every page opens the same way: title at the same spot, content lined up with the nav.
+        spots = {}
+        for route in ["home", "matches", "jobs", "autopilot", "tracker", "documents", "profile"]:
+            app.goto(base + "#" + route); app.wait_for_selector(".page-title h1", timeout=15000); app.wait_for_timeout(300)
+            spots[route] = app.evaluate("""() => { const t = document.querySelector('.page-title').getBoundingClientRect();
+                const n = document.querySelector('.topnav-inner').getBoundingClientRect(); return [Math.round(t.top), Math.round(t.left - n.left)]; }""")
+        check(len(set(map(tuple, spots.values()))) == 1, f"every page's title row sits at the same spot ({spots})")
 
         # Upload a resume PDF; the (mocked) AI reads it into the profile.
         app.goto(base + "#documents"); app.wait_for_selector(".doc-card.new")
@@ -630,8 +752,14 @@ def main():
         check(sv("#school--0") == "UC Berkeley" and sv("#school--1") == "De Anza College", "each school in its own entry")
         check(stext("#degree--0") == "Bachelor's Degree" and stext("#degree--1") == "Associate's Degree", "degrees matched to dropdown options")
         check(sv("#discipline--1") == "Math" and sv("#end-year--0") == "2030", "majors and grad years")
-        banner = sec.inner_text("#oa-banner")
-        check("Work experience: 2 of 2 added" in banner and "Education: 2 of 2 added" in banner, "review banner reports sections")
+        sw.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/acme/jobs/2"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:reveal", section: "experience"});
+        }""")
+        check(sec.evaluate("() => !!document.querySelector('[data-oa-section=experience].oa-flash')"), "a section's checklist line reveals its first entry")
+        items = [f["label"] for f in res["summary"]["fields"]]
+        check("Work experience (2 of 2)" in items and "Education (2 of 2)" in items, f"fill summary reports sections for the side panel ({items})")
+        check(sec.locator("#oa-banner").count() == 0, "no pop-up on the page: everything is in the side panel")
         sec.screenshot(path="/tmp/oa-sections.png", full_page=True)
 
         # ---------- Edge cases from the bug hunt ----------
@@ -684,7 +812,8 @@ def main():
         check(res and res.get("ok"), "ashby fill returned ok")
         groups = ash.eval_on_selector_all("[class*=yesno]", "gs => gs.map(g => [...g.querySelectorAll('button')].find(b => /active/.test(b.className))?.textContent || '')")
         check(groups[0] == "No", f"#9 ashby sponsorship yes/no answered from its label ({groups})")
-        check("Have you worked at Acme before" in ash.inner_text("#oa-banner"), "#9 unanswered required ashby question listed as missing")
+        missing = [f["label"] for f in res["summary"]["fields"] if f["status"] == "missing"]
+        check(any("Have you worked at Acme before" in m for m in missing), f"#9 unanswered required ashby question listed as missing ({missing})")
         ash.close()
 
         # Company page + Greenhouse iframe, after "Enable here" injected the scripts into every frame.
@@ -711,6 +840,76 @@ def main():
         check(gh_frame.eval_on_selector("#first_name", "e => e.value") == "Aydan", "#17 iframe form filled")
         check(sum("Tailor" in c for c in llm_calls) - tailors_before <= 1, "#17 one fill, not two")
         co.close()
+
+        # Workday My Information: filled values must reach Workday's form state, so Save and Continue works.
+        sw.evaluate("""async () => {
+            const { profile } = await chrome.storage.local.get('profile');
+            Object.assign(profile, { address: '2495 Bancroft Way', city: 'Berkeley', state: 'CA', zip: '94704', phone: '555-555-0100' });
+            await chrome.storage.local.set({ profile });
+        }""")
+        # Driven through the real side panel, like a user: the panel has focus, the Workday page
+        # doesn't. (Playwright fakes page focus by default, which hid the original bug.)
+        info_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Info_R3/apply"
+        sw.evaluate("""(u) => chrome.storage.local.set({['job:acme.wd5.myworkdayjobs.com/External/job/Remote/Info_R3']: { job: {
+            title: '2027 Summer Internship Program - Software Engineer', company: 'Acme Health',
+            posted: Date.parse('2026-11-30T12:00:00'), salary: '$41,200 - $66,000 USD / year', location: 'Remote' } }})""", info_url)
+        info = ctx.new_page()
+        info.goto(info_url)
+        info.wait_for_timeout(1200)
+        ctx.new_cdp_session(info).send("Emulation.setFocusEmulationEnabled", {"enabled": False})
+        panel = ctx.new_page()
+        panel.add_init_script("""(() => {
+            if (!location.href.includes('sidepanel')) return;
+            const realQuery = chrome.tabs.query.bind(chrome.tabs);
+            chrome.tabs.query = (q) => q.active ? realQuery({ url: '%s' }) : realQuery(q);
+        })()""" % info_url)
+        panel.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html")
+        panel.wait_for_selector("#action-bar:not([hidden])", timeout=10000)
+        check(info.evaluate("document.hasFocus()") is False, "workday page is unfocused during fill (side panel click)")
+        card = panel.inner_text("#job-card")
+        check("2027 Summer Internship Program" in card and "$41,200" in card and "Posted" in card and "My Information" in card,
+              f"side panel job card shows title, pay, posted date, and step ({card!r})")
+        check(panel.inner_text("#btn-fill") == "Autofill this page", "main button starts as Autofill this page")
+        panel.click("#btn-fill")
+        panel.wait_for_selector("#checklist:not([hidden])", timeout=30000)
+        check(info.evaluate("document.hasFocus()") is False, "workday page stayed unfocused while filling")
+        body = panel.inner_text("#check-body")
+        check("Required (8 of 8 filled)" in body and body.index("First Name") < body.index("State") < body.index("Phone Device Type") < body.index("Phone Number"), f"checklist lists required fields in page order ({body!r})")
+        check("Optional" in body and panel.locator("#check-body li.empty", has_text="Address Line 2").count() == 1, "address line 2 listed as optional and left empty")
+        # Clicking a checklist item brings that field into view on the page.
+        info.evaluate("() => window.scrollTo(0, 0)")
+        panel.locator("#check-body .check-item", has_text="Address Line 2").click()
+        info.wait_for_timeout(900)
+        y = info.evaluate("() => { const r = document.getElementById('addressLine2').getBoundingClientRect(); return [r.top, innerHeight]; }")
+        check(0 <= y[0] <= y[1], f"clicking a checklist item scrolls the page to it ({y})")
+        check(info.evaluate("() => !!document.querySelector('#addressLine2.oa-flash, #addressLine2 ~ .oa-flash') || document.getElementById('addressLine2').classList.contains('oa-flash')"),
+              "the revealed field is highlighted")
+        check("Continue application" in panel.inner_text("#btn-fill"), f"main button becomes Continue application ({panel.inner_text('#btn-fill')!r})")
+        panel.set_viewport_size({"width": 400, "height": 1000})
+        panel.screenshot(path=os.path.join(tempfile.gettempdir(), "oa-sidepanel-apply.png"))
+        iv = lambda sel: info.eval_on_selector(sel, "e => e.tagName === 'BUTTON' ? e.textContent : e.value")
+        check(iv("#addressLine2") == "", f"address line 2 left blank ({iv('#addressLine2')!r})")
+        check(iv("#phoneExtension") == "", f"phone extension left blank ({iv('#phoneExtension')!r})")
+        check(iv("#state") == "California", f"state 'CA' picked California ({iv('#state')!r})")
+        check(iv("#phoneType") == "Mobile", f"phone device type set ({iv('#phoneType')!r})")
+        # Continue application: saves this step (Workday validates it) and fills the next one.
+        panel.click("#btn-fill")
+        panel.wait_for_function("() => document.getElementById('site').textContent.includes('My Experience')", timeout=30000)
+        errs = info.inner_text("#errors")
+        check(errs == "" and info.inner_text("#step") == "My Experience", f"Save and Continue accepts the filled step (errors: {errs!r})")
+        panel.close(); info.close()
+
+        # Workday My Experience: MM / YYYY dates entered once, not scrambled.
+        exp, res = fill("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Exp_R4/apply")
+        check(res and res.get("ok"), "workday my-experience fill returned ok")
+        dates = exp.evaluate("""() => [...document.querySelectorAll('.wd-entry')].map((e) => ['startDate', 'endDate'].map((f) => {
+            const w = e.querySelector('[data-automation-id=formField-' + f + ']');
+            return w.querySelector('[data-automation-id=dateSectionMonth-display]').textContent + '/' + w.querySelector('[data-automation-id=dateSectionYear-display]').textContent;
+        }))""")
+        check(dates == [["09/2026", "MM/YYYY"], ["01/2025", "05/2026"]], f"workday dates entered once and correctly ({dates})")
+        check(exp.evaluate("() => !document.querySelector('[aria-invalid=true]')"), "no date marked invalid")
+        check(exp.eval_on_selector_all("[data-automation-id=jobTitle]", "els => els.map(e => e.value)") == ["ML Intern", "Tutor"], "both jobs added to their own entries")
+        exp.close()
 
         # Workday queue run on a step whose Next never advances.
         wd_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Intern_R1/apply"

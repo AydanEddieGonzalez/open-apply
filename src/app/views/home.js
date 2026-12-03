@@ -1,6 +1,6 @@
 // Home: welcome band with the daily streak, a get-started checklist, and shortcuts.
 
-import { h, icon, companyLogo, fmtDate } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, pageTitle } from "../ui.js";
 import { store, streak } from "../app.js";
 import { STREAK_VIEWS } from "../../lib/storage.js";
 import { hasStructuredResume } from "../../lib/resume.js";
@@ -60,7 +60,7 @@ export async function render() {
   const queued = (store.queue?.items || []).filter((i) => i.status === "pending").length;
 
   return h("div", { class: "home" },
-    h("div", { class: "home-band" }, h("div", { class: "home-band-inner" }, h("h1", {}, p.firstName ? `Welcome, ${p.firstName}` : "Welcome to OpenApply"), streakCard)),
+    h("div", { class: "home-band" }, h("div", { class: "home-band-inner" }, pageTitle(p.firstName ? `Welcome, ${p.firstName}` : "Welcome to OpenApply", "Here's where your job search stands today."), streakCard)),
     h("div", { class: "home-body" },
       doneCount < list.length
         ? h("div", { class: "card get-started" },

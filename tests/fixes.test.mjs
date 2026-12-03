@@ -380,3 +380,17 @@ test("#50 following a company picks up its real name", async () => {
   assert.equal(lv.company.name, "Acme Robotics", "falls back to the name from the link");
   assert.equal(await jobsLib.followCompany("https://example.com"), null);
 });
+
+test("Workday: state codes, address line 2, and phone-adjacent fields", () => {
+  const states = ["Select One", "Arizona", "California", "Colorado"];
+  assert.equal(pick(states, "CA"), "California");
+  assert.equal(pick(["AZ", "CA", "CO"], "California"), "CA");
+  assert.equal(pick(["Oregon", "Other"], "or"), null, "lowercase words aren't state codes");
+  const p = { ...P, address: "2495 Bancroft Way", country: "United States of America" };
+  assert.equal(rule("Address Line 1", p), "2495 Bancroft Way");
+  assert.equal(rule("Address Line 2", p), OA.SKIP);
+  assert.equal(rule("Phone Number", p), "555-0100");
+  assert.equal(rule("Phone Device Type", p), "Mobile");
+  assert.equal(rule("Phone Extension", p), OA.SKIP);
+  assert.equal(rule("Country Phone Code", p), "United States of America");
+});
