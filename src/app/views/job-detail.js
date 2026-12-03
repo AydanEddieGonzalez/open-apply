@@ -316,8 +316,10 @@ function fitSection(job, text) {
   const quick = quickFit(job, text, profile);
   const aiOn = !!(s.autoFitScore && s.keys[s.provider] && text && profile.resumeText);
 
-  if (quick) showFit(box, quick, { refining: aiOn });
-  else if (aiOn) box.replaceChildren(h("div", { class: "fit" }, h("div", { class: "ring pending" }, h("span", {}, "")), h("div", { class: "muted small" }, "Scoring your fit…")));
+  // With the AI score on, show "Loading" until it arrives instead of the quick estimate first:
+  // a number that changes a second later reads as unreliable. The estimate is the fallback.
+  if (aiOn) box.replaceChildren(h("div", { class: "fit" }, h("div", { class: "ring pending" }, h("span", {}, "")), h("div", { class: "muted small" }, "Loading your fit score…")));
+  else if (quick) showFit(box, quick);
   else if (!profile.resumeText) box.replaceChildren(h("p", { class: "muted" }, "Upload your resume to see how well you fit. ", h("a", { class: "link", href: "#documents" }, "Upload")));
   else return null;
   if (!aiOn) return sec;
@@ -344,7 +346,7 @@ function fitSection(job, text) {
 
 // An existing ring stays in the DOM and only its --p changes, so it sweeps from the old score
 // to the new one instead of refilling from zero.
-function showFit(box, m, { refining = false, note = "" } = {}) {
+function showFit(box, m, { note = "" } = {}) {
   const score = Number(m.score);
   const ok = Number.isFinite(score);
   const cls = !ok ? "" : score >= 75 ? "" : score >= 50 ? "mid" : "low";
@@ -352,7 +354,6 @@ function showFit(box, m, { refining = false, note = "" } = {}) {
   const info = h("div", {},
     h("strong", {}, { apply: "Good fit, apply", stretch: "Stretch", skip: "Probably skip" }[m.verdict] || "Fit score"),
     h("div", { class: "muted small" }, label),
-    refining ? h("div", { class: "fit-refining small" }, icon("sparkle", "sm"), "Refining with AI…") : null,
     note ? h("div", { class: "muted small" }, note) : null
   );
   const lists = [

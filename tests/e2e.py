@@ -376,7 +376,7 @@ LISTINGS = [
      "date_posted": NOW - 3600, "url": "https://old.example.com/1", "locations": [], "category": "Software"},
 ]
 GLOBEX_JOB = {"id": 7, "title": "Machine Learning Intern",
-              "content": "&lt;h3&gt;What you will do&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Train ranking models&lt;/li&gt;&lt;/ul&gt;"
+              "content": "&lt;p&gt;Globex builds search and ranking for millions of shoppers. Our ML team ships models that decide what people see first, and interns own real projects from data to launch.&lt;/p&gt;&lt;h3&gt;What you will do&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Train ranking models&lt;/li&gt;&lt;/ul&gt;"
                          "&lt;h3&gt;Requirements&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Experience with Python and PyTorch&lt;/li&gt;"
                          "&lt;li&gt;Familiarity with SQL and Docker&lt;/li&gt;&lt;li&gt;Pursuing a Bachelor degree&lt;/li&gt;&lt;/ul&gt;"
                          "&lt;script&gt;alert(1)&lt;/script&gt;",
@@ -564,6 +564,10 @@ def main():
         app.goto(base + "#jobs"); app.wait_for_selector(".job-row", timeout=15000)
         titles = app.locator(".jr-title").all_inner_texts()
         check("Machine Learning Intern" in titles and "Closed Intern" not in titles, "jobs list loads community feed, skips inactive")
+        app.evaluate("""() => { window.__fitSeen = []; new MutationObserver(() => {
+            const t = document.querySelector('.fit-box')?.innerText || '';
+            if (t && window.__fitSeen[window.__fitSeen.length - 1] !== t) window.__fitSeen.push(t);
+        }).observe(document.body, { childList: true, subtree: true, characterData: true }); }""")
         app.locator(".job-row", has_text="Machine Learning Intern").click()
         app.wait_for_selector(".kw-box", timeout=15000)
         summary = app.inner_text(".about-body")
@@ -583,6 +587,9 @@ def main():
         app.wait_for_selector(".fit-box .ring", timeout=5000)
         app.wait_for_function("() => document.querySelector('.fit-box')?.innerText.includes('AI fit score')", timeout=15000)
         check(app.inner_text(".fit-box .ring") == "82", "AI fit score shown automatically")
+        seen = app.evaluate("window.__fitSeen")
+        check(not any("Quick estimate" in t for t in seen) and any("Loading your fit score" in t for t in seen),
+              f"fit shows Loading until the AI score, never a quick score first ({seen})")
         fit_models = [m for p, m in llm_models if p.startswith("Score how well")]
         check(len(fit_models) == 1 and "haiku" in (fit_models[0] or ""), f"fit score used the quick model once ({fit_models})")
         shot("jobs")

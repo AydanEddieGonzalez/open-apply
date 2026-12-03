@@ -314,9 +314,10 @@ async function autoFit(art) {
   const text = (j.description || "").length >= saved.length ? j.description || "" : saved;
   const quick = quickFit({ title: j.title || "", type: typeFromTitle(j.title || "") }, text, profile);
   const aiOn = !!(settings.autoFitScore && settings.keys[settings.provider] && profile.resumeText && (text || "").length >= 200);
+  // With the AI score on, "Loading" until it arrives (no quick estimate that changes a second later).
   if (!art.match) {
-    if (quick) renderMatch(quick, { refining: aiOn });
-    else if (aiOn) renderMatch(null);
+    if (aiOn) renderMatch(null);
+    else if (quick) renderMatch(quick);
   }
   if (!aiOn) return;
   try {
@@ -334,7 +335,7 @@ const VERDICTS = { apply: "Good fit, apply", stretch: "Stretch", skip: "Probably
 
 // m = null shows a pending ring. An existing ring stays in the DOM and only its --p changes,
 // so it sweeps from the old score to the new one instead of refilling from zero.
-function renderMatch(m, { refining = false, note = "" } = {}) {
+function renderMatch(m, { note = "" } = {}) {
   const el = $("match");
   el.hidden = false;
   let ring = el.querySelector(".ring:not(.pending)");
@@ -347,7 +348,7 @@ function renderMatch(m, { refining = false, note = "" } = {}) {
   info.replaceChildren();
   if (!m) {
     ring.classList.add("pending");
-    line("verdict", "Scoring your fit…");
+    line("verdict", "Loading your fit score…");
     return;
   }
   const score = Number(m.score);
@@ -357,11 +358,6 @@ function renderMatch(m, { refining = false, note = "" } = {}) {
   ring.querySelector("span").textContent = known ? score : "?";
   line("verdict", VERDICTS[m.verdict] || "Fit score");
   line("match-sub", m.source === "quick" ? "Quick estimate from your resume" : "AI fit score out of 100");
-  if (refining) {
-    const r = line("refining", "");
-    r.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8L4.5 10.8 10.2 9z"/></svg>`;
-    r.append("Refining with AI…");
-  }
   if (note) line("match-sub", note);
   for (const [label, arr, cls] of [["Strengths", m.strengths, ""], ["Gaps", m.gaps, "gap"]]) {
     if (!arr?.length) continue;
