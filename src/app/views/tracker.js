@@ -115,6 +115,71 @@ function boardColumn(stage, apps, ctx) {
   return col;
 }
 
+// ---------- Checked by AI ----------
+// When the inbox check moved a job, the card shows a small flag. Everything in it comes from an
+// email, so it is only ever set as text.
+const lastCheck = (a) => (Array.isArray(a.aiChecks) && a.aiChecks.length ? a.aiChecks[a.aiChecks.length - 1] : null);
+
+async function undoAiMove(a, ctx) {
+  try {
+    await send("inboxUndo", { url: a.url });
+    toast(`Moved back to ${lastCheck(a)?.prevStatus || "the last stage"}.`);
+    ctx.refresh();
+  } catch (e) {
+    toast(e.message || "Couldn't undo that.", "err");
+  }
+}
+
+// Subject, sender, date, the reason, and the two actions. Used in the popover and the drawer.
+function aiDetails(a, ctx, { onDone } = {}) {
+  const c = lastCheck(a);
+  if (!c) return null;
+  return h("div", { class: "ai-details" },
+    h("div", { class: "ai-subject" }, c.subject || "(no subject)"),
+    h("div", { class: "muted small" }, [c.from, c.date ? fmtDate(c.date) : ""].filter(Boolean).join(" · ")),
+    c.reason ? h("p", { class: "ai-reason" }, c.reason) : null,
+    h("div", { class: "ai-actions" },
+      h("button", { class: "btn small", onclick: () => (onDone?.(), undoAiMove(a, ctx)) }, "Undo"),
+      c.threadUrl ? h("a", { class: "btn small", href: c.threadUrl, target: "_blank", rel: "noopener" }, icon("external", "sm"), "Open in Gmail") : null
+    )
+  );
+}
+
+function aiFlag(a, ctx) {
+  if (!lastCheck(a)) return null;
+  const btn = h("button", { class: "ai-flag", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-label": `Checked by AI, ${a.title || "job"}. Show details` }, "Checked by AI");
+  const stop = (e) => e.stopPropagation();
+  btn.addEventListener("keydown", stop); // Enter and Space belong to the flag, not the card
+  btn.addEventListener("mousedown", stop);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = document.querySelector(".ai-pop");
+    if (open) {
+      open._close();
+      if (open._anchor === btn) return;
+    }
+    const close = () => {
+      pop.remove();
+      btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("mousedown", onDown);
+    };
+    const onDown = (ev) => !pop.contains(ev.target) && !btn.contains(ev.target) && close();
+    const pop = h("div", { class: "ai-pop", role: "dialog", "aria-label": "Checked by AI" }, aiDetails(a, ctx, { onDone: close }));
+    pop._close = close;
+    pop._anchor = btn;
+    pop.addEventListener("keydown", (ev) => ev.key === "Escape" && (ev.stopPropagation(), close(), btn.focus()));
+    document.body.append(pop);
+    const r = btn.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
+    pop.style.top = `${r.bottom + window.scrollY + 6}px`;
+    pop.style.left = `${left + window.scrollX}px`;
+    btn.setAttribute("aria-expanded", "true");
+    pop.querySelector("button")?.focus();
+    setTimeout(() => pop.isConnected && document.addEventListener("mousedown", onDown));
+  });
+  return btn;
+}
+
 function boardCard(a, ctx) {
   const when = a.status === "Saved" ? a.createdAt : a.appliedAt || a.updatedAt;
   const card = h("article", {
@@ -180,7 +245,7 @@ function listView(list, ctx) {
               STAGES.map((s) => h("option", { value: s }, s)));
             const row = h("tr", { class: "row-link" + (state.open === a.url ? " selected" : "") },
               h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }),
-                h("div", {}, h("button", { class: "link strong row-open", "data-url": a.url, onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · "))))),
+                h("div", {}, h("button", { class: "link strong row-open", "data-url": a.url, onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")), aiFlag(a, ctx)))),
               h("td", {}, sel),
               h("td", { class: "muted nowrap" }, fmtDate(a.appliedAt || a.updatedAt || a.createdAt)),
               h("td", { class: "num" }, h("button", { class: "icon-btn", title: "Remove", "aria-label": `Remove ${a.title || "job"}`, onclick: (e) => (e.stopPropagation(), remove(a, ctx)) }, icon("trash")))
@@ -453,6 +518,7 @@ function drawer(a, ctx, { animate }) {
       h("dt", {}, "Applied"), h("dd", {}, fmtDate(a.appliedAt) || "Not yet"),
       h("dt", {}, "Last update"), h("dd", {}, fmtDate(a.updatedAt) || "–")
     ),
+    lastCheck(a) ? h("section", { class: "ai-section" }, h("h3", {}, "Checked by AI"), aiDetails(a, ctx)) : null,
     h("section", {}, h("div", { class: "drawer-sec-head" }, h("h3", {}, "Notes"), saved), notes),
     h("section", {}, h("h3", {}, "Timeline"),
       timeline.length

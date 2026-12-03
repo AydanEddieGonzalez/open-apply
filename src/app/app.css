@@ -864,3 +864,14 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   .drawer.entering, .drawer.leaving { transform: none; opacity: 0; }
   .drawer { transition: opacity 200ms ease; }
 }
+
+/* Checked by AI: flag on cards and rows, popover, drawer section */
+.ai-flag { align-self: flex-start; margin-top: 6px; background: var(--ai-soft); color: var(--ai); border: 1px solid color-mix(in srgb, var(--ai) 30%, transparent); border-radius: 999px; padding: 1px 9px; font: inherit; font-size: 0.6875rem; font-weight: 600; cursor: pointer; }
+.ai-flag:hover { border-color: var(--ai); }
+.ai-flag:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ai-pop { position: absolute; z-index: 50; width: 280px; max-width: calc(100vw - 16px); background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--ai); border-radius: 12px; box-shadow: var(--shadow-pop); padding: 12px; animation: pop-in var(--t-ui) var(--ease); }
+.ai-details { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ai-subject { font-weight: 600; overflow-wrap: anywhere; }
+.ai-details .muted { overflow-wrap: anywhere; }
+.ai-reason { margin: 4px 0 0; padding: 8px 10px; background: var(--ai-soft); color: var(--ink); border-radius: 8px; font-size: 0.875rem; overflow-wrap: anywhere; }
+.ai-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }

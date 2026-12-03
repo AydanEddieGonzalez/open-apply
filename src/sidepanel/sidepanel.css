@@ -372,3 +372,5 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
   :root { --material: var(--bg); --line: var(--line-strong); --muted: var(--ink-2); }
   .job, .tool, .list li, .doc, .tally, .btn { border-color: var(--ink-2); }
 }
+
+.ai-tag { background: var(--ai-soft); color: var(--ai); border-radius: 999px; padding: 0 7px; font-size: 0.625rem; font-weight: 700; letter-spacing: 0.03em; cursor: help; }
