@@ -140,17 +140,18 @@ function aiDetails(a, ctx, { onDone } = {}) {
     c.reason ? h("p", { class: "ai-reason" }, c.reason) : null,
     h("div", { class: "ai-actions" },
       h("button", { class: "btn small", onclick: () => (onDone?.(), undoAiMove(a, ctx)) }, "Undo"),
-      c.threadUrl ? h("a", { class: "btn small", href: c.threadUrl, target: "_blank", rel: "noopener" }, icon("external", "sm"), "Open in Gmail") : null
+      /^https:\/\/mail\.google\.com\//.test(c.threadUrl || "") ? h("a", { class: "btn small", href: c.threadUrl, target: "_blank", rel: "noopener" }, icon("external", "sm"), "Open in Gmail") : null
     )
   );
 }
 
 function aiFlag(a, ctx) {
   if (!lastCheck(a)) return null;
-  const btn = h("button", { class: "ai-flag", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-label": `Checked by AI, ${a.title || "job"}. Show details` }, "Checked by AI");
+  const btn = h("button", { class: "ai-flag", type: "button", draggable: "false", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-label": `Checked by AI, ${a.title || "job"}. Show details` }, "Checked by AI");
   const stop = (e) => e.stopPropagation();
   btn.addEventListener("keydown", stop); // Enter and Space belong to the flag, not the card
   btn.addEventListener("mousedown", stop);
+  btn.addEventListener("dragstart", (e) => (e.preventDefault(), e.stopPropagation())); // never drags the card
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = document.querySelector(".ai-pop");
@@ -195,10 +196,12 @@ function boardCard(a, ctx) {
       h("div", { class: "board-card-title" }, a.title || a.url),
       h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")),
       when ? h("div", { class: "muted small" }, `${a.status === "Saved" ? "Saved" : "Updated"} ${timeAgo(when)}`) : null,
-      a.notes ? h("div", { class: "board-card-note" }, icon("pencil", "sm"), a.notes.split("\n")[0].slice(0, 60)) : null
+      a.notes ? h("div", { class: "board-card-note" }, icon("pencil", "sm"), a.notes.split("\n")[0].slice(0, 60)) : null,
+      aiFlag(a, ctx)
     )
   );
   card.addEventListener("dragstart", (e) => {
+    if (e.target !== card) return;
     e.dataTransfer.setData("text/oa-job", a.url);
     e.dataTransfer.effectAllowed = "move";
     card.classList.add("dragging");
