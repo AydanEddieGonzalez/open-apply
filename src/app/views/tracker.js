@@ -6,6 +6,7 @@ import { trackerCsv } from "../../lib/csv.js";
 import { store } from "../app.js";
 import { slug } from "./home.js";
 import { STAGES, pipelineStats, flowData } from "../../lib/tracker.js";
+import { jobKey } from "../../lib/storage.js";
 import { segmented } from "./job-detail.js";
 
 const VIEWS = ["Board", "List", "Flow"];
@@ -17,8 +18,19 @@ async function setStatus(url, status, ctx) {
   ctx.refresh();
 }
 
-export async function render(ctx) {
+export async function render(ctx, params = []) {
   const list = store.tracker;
+  // #tracker/<job link> (the "Application sent" pop-up's Open tracker) opens that job's details once.
+  // The link is dropped from the address so later redraws don't reopen a drawer you closed.
+  if (params[0]) {
+    const want = jobKey(params[0]);
+    const hit = list.find((a) => jobKey(a.url) === want);
+    if (hit) {
+      state.open = hit.url;
+      state.view = state.view === "Flow" ? "Board" : state.view;
+    }
+    history.replaceState(null, "", "#tracker");
+  }
   const stats = pipelineStats(list);
   const viewIndex = VIEWS.indexOf(state.view);
   const seg = segmented(VIEWS, viewIndex, (i) => {

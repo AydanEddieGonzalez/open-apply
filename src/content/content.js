@@ -302,8 +302,9 @@
     return true;
   }
 
-  // Everything OpenApply has to say about this page goes to the side panel (no pop-ups on the
-  // page): progress while filling, problems, and "submitted". kind: "" | "ok" | "err".
+  // Everything OpenApply has to say about this page goes to the side panel: progress while filling,
+  // problems, and "submitted". The one exception is the "Application sent" pop-up (submitted.js),
+  // shown on the page after a confirmed submit. kind: "" | "ok" | "err".
   function progress(text, kind = "") {
     try {
       chrome.runtime.sendMessage({ type: "oa:progress", text, kind }).catch(() => {});
@@ -428,8 +429,7 @@
       try {
         sessionStorage.setItem("oaPendingSubmit", JSON.stringify({ url: location.href, job, t: Date.now() }));
       } catch {}
-      setTimeout(checkConfirmation, 4000);
-      setTimeout(checkConfirmation, 9000);
+      pollConfirmation();
     };
     document.addEventListener(
       "click",
@@ -456,9 +456,26 @@
     if (adapter.isConfirmation()) {
       reported = true;
       sessionStorage.removeItem("oaPendingSubmit");
-      await OA.send("submitted", { url: pending.url, job: pending.job }).catch(() => {});
+      const res = await OA.send("submitted", { url: pending.url, job: pending.job }).catch(() => null);
       progress("Application submitted. It's logged in your tracker.", "ok");
+      // The one pop-up OpenApply puts on a page: "Application sent", then the tab closes.
+      OA.showSubmitted?.(res?.celebrate || { url: pending.url, title: pending.job?.title, company: pending.job?.company });
     }
+  }
+
+  // Sites that confirm without loading a new page (the form swaps to "Thanks for applying") are
+  // checked every moment for a while after Submit; a real page load is checked when it boots.
+  let polling = false;
+  function pollConfirmation() {
+    if (polling || reported) return;
+    polling = true;
+    const start = Date.now();
+    const tick = async () => {
+      await checkConfirmation();
+      if (!reported && Date.now() - start < 15000) setTimeout(tick, 700);
+      else polling = false;
+    };
+    setTimeout(tick, 1500);
   }
 
   // Opens the application form. "here" = the form is on this page now, "navigating" = a real page

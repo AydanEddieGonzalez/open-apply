@@ -13,7 +13,13 @@ import {
   updateQueue,
   withLock,
   jobKey,
+  getActivity,
+  computeStreak,
+  dayStr,
+  getHiddenJobs,
 } from "./lib/storage.js";
+import { relevance, matchesPrefs } from "./lib/jobs.js";
+import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
 import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt } from "./lib/prompts.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
@@ -31,6 +37,7 @@ const CONTENT_FILES = [
   "src/content/adapters/ashby.js",
   "src/content/adapters/workday.js",
   "src/content/adapters/generic.js",
+  "src/content/submitted.js",
   "src/content/content.js",
 ];
 
@@ -246,12 +253,39 @@ const handlers = {
         delete item.note;
       }
     });
-    if (isQueueTab(queue, sender)) {
+    const inQueue = isQueueTab(queue, sender);
+    if (inQueue) {
       clearQueueBadge(sender.tab.id);
       broadcast({ type: "queueChanged" });
       setTimeout(() => advanceQueue(), 2500);
     }
     broadcast({ type: "trackerChanged" });
+    // What the "Application sent" pop-up on the page shows. A failure here never fails the submit.
+    const celebrate = await submittedSummary(url, job, inQueue).catch(() => null);
+    return { ok: true, celebrate };
+  },
+
+  // ---------- "Application sent" pop-up actions ----------
+  // Closes the tab the application was in. The last tab of a window shows the tracker instead,
+  // since closing it would close the whole window.
+  async closeSubmittedTab(_msg, sender) {
+    const tab = sender.tab;
+    if (!tab) return { ok: false };
+    const siblings = await chrome.tabs.query({ windowId: tab.windowId });
+    if (siblings.length <= 1) await chrome.tabs.update(tab.id, { url: chrome.runtime.getURL("src/app/app.html#tracker") });
+    else await chrome.tabs.remove(tab.id);
+    return { ok: true };
+  },
+  // Opens the tracker with this job's details open, and closes the application's tab.
+  async openTrackerFor({ url }, sender) {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#tracker/" + encodeURIComponent(url || "")), active: true, index: sender.tab ? sender.tab.index + 1 : undefined });
+    if (sender.tab) await chrome.tabs.remove(sender.tab.id).catch(() => {});
+    return { ok: true };
+  },
+  // Goes to the next job in the same tab.
+  async openNextJob({ url }, sender) {
+    if (!sender.tab || !isJobUrl(url)) return { ok: false };
+    await chrome.tabs.update(sender.tab.id, { url });
     return { ok: true };
   },
   async filled({ url, job, summary }, sender) {
@@ -520,6 +554,65 @@ function isJobUrl(url) {
   } catch {
     return false;
   }
+}
+
+// The "Application sent" pop-up: the job, its logo, today's count, the streak, and what's next.
+// In an Autopilot run the queue opens the next job itself, so there's no "next" or closing.
+async function submittedSummary(url, job, inQueue) {
+  const [tracker, activity, settings, art] = await Promise.all([getTracker(), getActivity(), getSettings(), getJobArtifacts(url)]);
+  const saved = art.job || {};
+  const title = job?.title || saved.title || "";
+  const company = job?.company || saved.company || "";
+  const appliedTimes = tracker.map((a) => a.appliedAt).filter(Boolean);
+  const today = dayStr();
+  const [logo, next] = await Promise.all([settings.showLogos !== false ? logoData(company, url) : null, inQueue ? null : nextMatch(url, tracker)]);
+  return {
+    url,
+    title,
+    company,
+    logo,
+    today: appliedTimes.filter((t) => dayStr(t) === today).length,
+    streak: computeStreak(activity, appliedTimes).streak,
+    queue: inQueue,
+    next,
+  };
+}
+
+// The company's icon as a data URL. Fetched here (the manifest allows the icon host) because the
+// job site's own security policy usually blocks images from other sites on its page.
+async function logoData(company, url) {
+  const domain = companyDomain(company, url);
+  if (!domain) return null;
+  try {
+    const res = await fetch(logoUrl(domain), { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return null; // unknown domains get a 404 with a grey placeholder
+    const blob = await res.blob();
+    if (blob.size < 100) return null;
+    return `data:${blob.type || "image/x-icon"};base64,${bytesToBase64(new Uint8Array(await blob.arrayBuffer()))}`;
+  } catch {
+    return null;
+  }
+}
+
+// Your top match you haven't saved, applied to, or hidden (the same ranking as Matches).
+async function nextMatch(currentUrl, tracker) {
+  const [{ jobsCache }, hidden, profile] = await Promise.all([chrome.storage.local.get("jobsCache"), getHiddenJobs(), getProfile()]);
+  const jobs = jobsCache?.jobs || [];
+  if (!jobs.length) return null;
+  const skip = new Set([...tracker.map((a) => jobKey(a.url)), jobKey(currentUrl)]);
+  const hiddenIds = new Set(hidden);
+  const prefs = profile.preferences || {};
+  let best = null;
+  let bestScore = -Infinity;
+  for (const j of jobs) {
+    if (hiddenIds.has(j.id) || skip.has(jobKey(j.url)) || !isJobUrl(j.url) || !matchesPrefs(j, prefs)) continue;
+    const s = relevance(j, prefs);
+    if (s > bestScore || (s === bestScore && (j.posted || 0) > (best.posted || 0))) {
+      best = j;
+      bestScore = s;
+    }
+  }
+  return best && { url: best.url, title: best.title || "", company: best.company || "" };
 }
 
 async function mergeJob(url, job) {

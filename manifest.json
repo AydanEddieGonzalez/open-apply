@@ -71,6 +71,7 @@
         "src/content/adapters/ashby.js",
         "src/content/adapters/workday.js",
         "src/content/adapters/generic.js",
+        "src/content/submitted.js",
         "src/content/content.js"
       ],
       "css": [

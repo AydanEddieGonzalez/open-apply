@@ -550,7 +550,20 @@ def main():
         gh = [t for t in tracker if "greenhouse" in t["url"]]
         check(gh and gh[0]["status"] == "Applied", "tracker marked Greenhouse job Applied")
         check(gh and gh[0].get("title") == "Machine Learning Intern", "tracker kept job title")
-        page.close()
+        # "Application sent" pop-up in the middle of the page, then the tab closes on its own.
+        popup = page.locator("#oa-submitted .card")
+        check(popup.count() == 1 and "Application sent" in popup.inner_text(), "submit shows the Application sent pop-up")
+        text = popup.inner_text() if popup.count() else ""
+        check("Machine Learning Intern" in text and "applied today" in text and "Open tracker" in text, f"pop-up shows the job, today's count, and actions ({text!r})")
+        box = popup.bounding_box() if popup.count() else None
+        vw = page.viewport_size["width"] if page.viewport_size else 0
+        check(box and abs((box["x"] + box["width"] / 2) - vw / 2) < 4, "pop-up is centered")
+        try:
+            page.wait_for_event("close", timeout=9000)
+            check(True, "tab closes after the countdown")
+        except Exception:
+            check(False, "tab closes after the countdown")
+            page.close()
 
         # ---------- Lever: queue / auto-apply run ----------
         q = sw.evaluate("""async () => {
@@ -582,6 +595,8 @@ def main():
             check("/apply" in lever.url, "lever not auto-submitted")
             lever.screenshot(path="/tmp/oa-lever.png", full_page=True)
             lever.click("#btn-submit")
+            lever.wait_for_selector("#oa-submitted .card", timeout=8000)
+            check("Autopilot is opening the next job" in lever.inner_text("#oa-submitted .card"), "queue run: pop-up says Autopilot continues (no close countdown)")
             lever.wait_for_timeout(3000)
             qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
             check(qstate["items"][0]["status"] == "applied", "queue item marked applied after user submit")
