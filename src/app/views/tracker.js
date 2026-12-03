@@ -147,11 +147,24 @@ function aiDetails(a, ctx, { onDone } = {}) {
 
 function aiFlag(a, ctx) {
   if (!lastCheck(a)) return null;
-  const btn = h("button", { class: "ai-flag", type: "button", draggable: "false", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-label": `Checked by AI, ${a.title || "job"}. Show details` }, "Checked by AI");
+  const btn = h("button", { class: "ai-flag", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-label": `Checked by AI, ${a.title || "job"}. Show details` }, "Checked by AI");
   const stop = (e) => e.stopPropagation();
   btn.addEventListener("keydown", stop); // Enter and Space belong to the flag, not the card
   btn.addEventListener("mousedown", stop);
-  btn.addEventListener("dragstart", (e) => (e.preventDefault(), e.stopPropagation())); // never drags the card
+  // The card is the drag source, so pressing the flag and moving would drag it. Switch dragging off
+  // for the press; window listeners restore it even if the pointer is released elsewhere.
+  btn.addEventListener("pointerdown", () => {
+    const card = btn.closest(".board-card");
+    if (!card) return;
+    card.draggable = false;
+    const restore = () => {
+      card.draggable = true;
+      window.removeEventListener("pointerup", restore);
+      window.removeEventListener("pointercancel", restore);
+    };
+    window.addEventListener("pointerup", restore);
+    window.addEventListener("pointercancel", restore);
+  });
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = document.querySelector(".ai-pop");
@@ -201,7 +214,6 @@ function boardCard(a, ctx) {
     )
   );
   card.addEventListener("dragstart", (e) => {
-    if (e.target !== card) return;
     e.dataTransfer.setData("text/oa-job", a.url);
     e.dataTransfer.effectAllowed = "move";
     card.classList.add("dragging");
