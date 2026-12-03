@@ -192,11 +192,12 @@ TRACKED JOBS
 ${list || "(none)"}
 
 EMAIL
-${untrusted("email", `From: ${email.from || ""}
-Subject: ${email.subject || ""}
-Date: ${email.date || ""}
-Text:
-${truncate(email.text, 4000)}`)}`,
+${untrusted("email", `From: ${clip(email.from, 300)}
+Subject: ${clip(email.subject, 300)}
+Date: ${clip(email.date, 100)}
+Preview: ${clip(email.snippet, 500)}
+Text (the newest part of the thread):
+${tail(email.text, 4000)}`)}`,
   };
 }
 
@@ -268,3 +269,12 @@ function truncate(s, n) {
   if (!s) return "";
   return s.length > n ? s.slice(0, n) + "\n[...truncated]" : s;
 }
+
+// The last n chars (an email thread's newest reply is at the end).
+function tail(s, n) {
+  if (!s) return "";
+  return s.length > n ? "[...earlier messages cut]\n" + s.slice(-n) : s;
+}
+
+// One line of at most n chars.
+const clip = (s, n) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);

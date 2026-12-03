@@ -218,6 +218,25 @@ export function upsertApplication(app) {
   });
 }
 
+// Changes one tracked job as it is in storage right now: fn gets the latest entry and returns a patch
+// (or null for no change). The patch is applied like upsertApplication's, history and historyExtra
+// included; a patch.history replaces the history the new entry is added to. Returns the tracker,
+// or null when the job isn't tracked or fn changed nothing. Takes the tracker lock, so fn must not.
+export function applyTrackerChange(url, fn, now = Date.now()) {
+  return withLock("tracker", async () => {
+    const tracker = await getTracker();
+    const key = jobKey(url);
+    const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (i < 0) return null;
+    const patch = await fn(tracker[i]);
+    if (!patch) return null;
+    const prev = patch.history ? { ...tracker[i], history: patch.history } : tracker[i];
+    tracker[i] = { ...tracker[i], ...withHistory(prev, patch, now), updatedAt: Date.now() };
+    await chrome.storage.local.set({ tracker });
+    return tracker;
+  });
+}
+
 export function removeApplication(url) {
   return withLock("tracker", async () => {
     const key = jobKey(url);

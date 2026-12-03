@@ -86,3 +86,14 @@ test("ghosted counts from when it was applied to, not the last edit", () => {
   const noHistory = { url: "u", status: "Applied", createdAt: appliedLongAgo, updatedAt: NOW };
   assert.deepEqual(jobPath(noHistory, NOW), ["Applied", "Ghosted"]);
 });
+
+test("an undone AI move leaves no stage behind", () => {
+  const history = [{ status: "Applied", at: NOW - 3 * DAY }, { status: "Interviewing", at: NOW - 2 * DAY, ai: true, undone: true }, { status: "Applied", at: NOW - DAY }];
+  const a = app("Applied", { history });
+  assert.ok(!jobPath(a, NOW).includes("Interviewing"));
+  assert.deepEqual(jobPath(a, NOW), ["Applied", "Waiting"]);
+  const s = pipelineStats([a], NOW);
+  assert.equal(s.interviews, 0);
+  assert.equal(s.heard, 0);
+  assert.ok(!flowData([a], NOW).nodes.some((n) => n.id === "Interviewing"));
+});

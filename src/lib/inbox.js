@@ -74,17 +74,28 @@ export const ATS_SENDERS = [
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const hostMatches = (host, domain) => host === domain || host.endsWith("." + domain);
 
+// A company's own domain sends plenty that isn't about an application (security alerts, receipts),
+// so a sender on the company domain also needs one of these in the subject, the snippet, or its address.
+const HIRING_TEXT = /applica|candida|interview|recruit|position|\brole\b|offer|assessment|talent|career|hiring|next step|opportunit|your interest/i;
+const HIRING_SENDER = /recruit|talent|career|jobs|hiring|hr|people|noreply-?jobs/i;
+export function hasHiringSignal(entry) {
+  const local = String(entry.fromEmail || "").split("@")[0] || "";
+  return HIRING_TEXT.test(`${entry.subject || ""}\n${entry.snippet || ""}`) || HIRING_SENDER.test(local);
+}
+
 // Tracked apps (not Archived) this email could be about: the sender is on the company's own domain
-// (subdomains count), or it came through an ATS and the company name appears as a whole word.
+// (subdomains count) and it looks like hiring mail, or it came through an ATS and the company name
+// appears as a whole word.
 export function matchEntry(entry, tracker) {
   const host = String(entry.fromEmail || "").split("@")[1]?.trim().toLowerCase() || "";
   if (!host) return [];
   const viaAts = ATS_SENDERS.some((d) => hostMatches(host, d));
+  const signal = viaAts || hasHiringSignal(entry);
   const text = `${entry.fromName || ""}\n${entry.subject || ""}`;
   return (tracker || []).filter((app) => {
     if (normalizeStatus(app.status) === "Archived") return false;
     const domain = companyDomain(app.company || "", app.url || "");
-    if (domain && hostMatches(host, domain)) return true;
+    if (domain && hostMatches(host, domain) && signal) return true;
     const name = String(app.company || "").trim();
     return viaAts && name.length > 0 && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, "iu").test(text);
   });
@@ -95,10 +106,11 @@ const MOVE_TARGETS = ["Screen", "Interviewing", "Offer", "Rejected"];
 const FROZEN = ["Accepted", "Archived", "Rejected"];
 
 // Applies the move rules to the AI's answer. Returns { app, status } or null (no move).
+// The AI must name the job by its exact url, even when there's only one candidate.
 export function decideMove(candidates, result) {
   if (!result || result.confidence !== "high" || !MOVE_TARGETS.includes(result.stage)) return null;
   const list = candidates || [];
-  const app = result.jobUrl ? list.find((a) => a.url === result.jobUrl) : list.length === 1 ? list[0] : null;
+  const app = result.jobUrl ? list.find((a) => a.url === result.jobUrl) : null;
   if (!app) return null;
   const from = normalizeStatus(app.status);
   if (FROZEN.includes(from) || from === result.stage) return null;
@@ -115,15 +127,24 @@ export function aiMovePatch(app, { status, entry, reason, accountIndex = 0, now 
     reason,
     prevStatus: normalizeStatus(app.status),
     status,
-    threadUrl: `https://mail.google.com/mail/u/${accountIndex}/#all/${entry.id}`,
+    threadUrl: `https://mail.google.com/mail/u/${accountIndex}/#all/${encodeURIComponent(entry.id)}`,
     at: now,
   };
   return { url: app.url, status, aiChecks: [...(app.aiChecks || []), check] };
 }
 
 // Pops the last AI move and restores the status it replaced. null when there is nothing to undo.
-export function undoPatch(app, now = Date.now()) {
+// The move's history entry is marked undone, so the stage it added drops out of the job's path.
+export function undoPatch(app) {
   const checks = app.aiChecks || [];
   if (!checks.length) return null;
-  return { url: app.url, status: checks[checks.length - 1].prevStatus, aiChecks: checks.slice(0, -1) };
+  const last = checks[checks.length - 1];
+  const patch = { url: app.url, status: last.prevStatus, aiChecks: checks.slice(0, -1) };
+  if (!Array.isArray(app.history)) return patch;
+  const history = app.history.map((h) => ({ ...h }));
+  const live = (h) => h.ai && !h.undone && normalizeStatus(h.status) === normalizeStatus(last.status);
+  let i = history.findLastIndex((h) => live(h) && h.at === last.at);
+  if (i < 0) i = history.findLastIndex(live);
+  if (i >= 0) history[i].undone = true;
+  return { ...patch, history };
 }

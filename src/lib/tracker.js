@@ -23,7 +23,8 @@ const PROGRESS = ["Applied", "Screen", "Interviewing", "Offer", "Accepted"];
 export function jobPath(app, now = Date.now()) {
   const status = normalizeStatus(app.status);
   if (status === "Saved") return []; // moved back to Saved: not an application (yet), whatever its history says
-  const seen = (app.history || []).map((h) => normalizeStatus(h.status)).filter((s) => PROGRESS.includes(s));
+  // An undone AI move never happened as far as the path is concerned.
+  const seen = (app.history || []).filter((h) => !h.undone).map((h) => normalizeStatus(h.status)).filter((s) => PROGRESS.includes(s));
   if (!seen.length) {
     // No history: the furthest stage the current status implies (Screen isn't assumed before an interview).
     const inferred = { Applied: ["Applied"], Screen: ["Applied", "Screen"], Interviewing: ["Applied", "Interviewing"], Offer: ["Applied", "Interviewing", "Offer"], Accepted: ["Applied", "Interviewing", "Offer", "Accepted"] };

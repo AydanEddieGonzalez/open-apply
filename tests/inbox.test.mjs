@@ -85,10 +85,42 @@ test("decideMove applies the move rules", () => {
   assert.equal(decideMove([{ ...a, status: "Offer" }], hi()).status, "Rejected");
 });
 
-test("decideMove picks the only candidate when jobUrl is null", () => {
+test("decideMove needs jobUrl even with one candidate", () => {
   const a = { url: "https://acme.com/1", status: "Applied" };
-  const r = decideMove([a], { jobUrl: null, stage: "Screen", confidence: "high", reason: "r" });
-  assert.deepEqual(r, { app: a, status: "Screen" });
+  assert.equal(decideMove([a], { jobUrl: null, stage: "Screen", confidence: "high", reason: "r" }), null);
+  assert.equal(decideMove([a], { stage: "Screen", confidence: "high", reason: "r" }), null);
+});
+
+test("matchEntry: a company-domain sender needs a hiring signal", () => {
+  const google = { company: "Google", url: "https://careers.google.com/jobs/1", status: "Applied" };
+  const alert = mkEntry({ fromName: "Google", fromEmail: "no-reply@accounts.google.com", subject: "Security alert", snippet: "A new sign-in on Windows" });
+  assert.deepEqual(matchEntry(alert, [google]), []);
+  assert.deepEqual(matchEntry({ ...alert, subject: "Your Google interview" }, [google]), [google]);
+  assert.deepEqual(matchEntry({ ...alert, snippet: "Thanks for your application" }, [google]), [google]);
+  assert.deepEqual(matchEntry({ ...alert, fromEmail: "talent@google.com" }, [google]), [google]);
+  const acme = { company: "Acme", url: "https://acme.com/careers/1", status: "Applied" };
+  assert.deepEqual(matchEntry(mkEntry({ fromEmail: "recruiter@acme.com", subject: "Interview availability" }), [acme]), [acme]);
+  assert.deepEqual(matchEntry(mkEntry({ fromEmail: "billing@acme.com", subject: "Your invoice" }), [acme]), []);
+  // ATS senders keep their own rule: the company name is enough.
+  const meta = { company: "Meta", url: "https://boards.greenhouse.io/meta/jobs/1", status: "Applied" };
+  assert.deepEqual(matchEntry(mkEntry({ fromName: "x", fromEmail: "no-reply@greenhouse.io", subject: "Meta update" }), [meta]), [meta]);
+});
+
+test("aiMovePatch encodes the thread id", () => {
+  const p = aiMovePatch({ url: "u", status: "Applied" }, { status: "Screen", entry: mkEntry({ id: "a/b#c" }), reason: "r", now: 1 });
+  assert.equal(p.aiChecks[0].threadUrl, "https://mail.google.com/mail/u/0/#all/a%2Fb%23c");
+});
+
+test("undoPatch marks the undone AI history entry", () => {
+  const entry = mkEntry({ id: "abc" });
+  let app = { url: "https://acme.com/1", status: "Applied", history: [{ status: "Applied", at: 1 }] };
+  const patch = aiMovePatch(app, { status: "Interviewing", entry, reason: "r", now: 50 });
+  app = { ...app, ...patch, history: [...app.history, { status: "Interviewing", at: 50, ai: true }] };
+  const u = undoPatch(app, 60);
+  assert.equal(u.status, "Applied");
+  assert.deepEqual(u.history, [{ status: "Applied", at: 1 }, { status: "Interviewing", at: 50, ai: true, undone: true }]);
+  // No history at all still undoes.
+  assert.equal(undoPatch({ url: "x", status: "Screen", aiChecks: [{ prevStatus: "Applied", status: "Screen", at: 5 }] }).status, "Applied");
 });
 
 test("aiMovePatch then undoPatch twice walks back both moves", () => {
