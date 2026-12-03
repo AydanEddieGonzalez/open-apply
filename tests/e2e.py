@@ -614,7 +614,7 @@ def main():
         if not cond: failures.append(msg)
 
     port = start_mock_server()
-    with sync_playwright() as p, tempfile.TemporaryDirectory() as udd, tempfile.TemporaryDirectory() as ext_copy:
+    with sync_playwright() as p, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as udd, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as ext_copy:
         # Gmail access is an optional host permission, which needs a click on a browser dialog to grant, so
         # headless can't. Load a temporary copy whose manifest lists it under host_permissions. The repo's
         # manifest.json is never touched.
