@@ -3,7 +3,7 @@
 
 import { h, icon, send, toast, menu, modal, field, timeAgo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
 import { store } from "../app.js";
-import { saveDocuments, saveProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
+import { saveDocuments, updateProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
 import { mergeParsedResume } from "../../lib/resume.js";
 import { segmented } from "./job-detail.js";
 
@@ -41,8 +41,7 @@ export async function importResume(doc) {
   }
   toast("Reading your resume and filling your profile…", "", 60000);
   const parsed = await send("parseResume", { base64: doc.base64, name: doc.name });
-  const profile = mergeParsedResume(store.profile, parsed);
-  await saveProfile(profile);
+  const profile = await updateProfile((latest) => mergeParsedResume(latest, parsed));
   store.profile = profile;
   // Keep the extracted text with the document for its thumbnail.
   store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, text: profile.resumeText, pendingImport: false } : d));

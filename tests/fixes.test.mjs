@@ -310,7 +310,8 @@ test("#43 CSV cells can't run as spreadsheet formulas", () => {
   assert.equal(csvCell("@SUM(A1)"), `"'@SUM(A1)"`);
   assert.equal(csvCell("Acme"), `"Acme"`);
   const csv = trackerCsv([{ company: "=cmd", title: "Intern", status: "Applied", url: "https://a.co" }]);
-  assert.match(csv.split("\n")[1], /^"'=cmd","Intern","Applied","","https:\/\/a\.co","",""$/);
+  assert.match(csv.split("\n")[1], /^"'=cmd","Intern","Applied","","https:\/\/a\.co","","",""$/);
+  assert.match(trackerCsv([{ url: "u", notes: "Call Sam" }]), /^company,.*,notes\n.*"Call Sam"$/);
 });
 
 const storageLib = await import("../src/lib/storage.js");
@@ -393,4 +394,54 @@ test("Workday: state codes, address line 2, and phone-adjacent fields", () => {
   assert.equal(rule("Phone Device Type", p), "Mobile");
   assert.equal(rule("Phone Extension", p), OA.SKIP);
   assert.equal(rule("Country Phone Code", p), "United States of America");
+});
+
+test("Workday search-and-pick: no highlight marker means click the match, never Enter on a guess", async () => {
+  const wd = adapterNamed("workday");
+  globalThis.KeyboardEvent ||= class { constructor(type, init) { Object.assign(this, { type }, init); } };
+  const chip = (text) => ({ innerText: text });
+  const chips = [];
+  const wrap = { querySelectorAll: () => chips };
+  const opt = (text) => ({ innerText: text, id: "", getAttribute: () => null, click: () => chips.push(chip(text)) });
+  let results = ["Java", "JavaScript", "Google Cloud Platform"].map(opt);
+  const keys = [];
+  // The site never marks the highlighted result. Its list also redraws (new elements) on each key,
+  // and Enter adds whatever its own hidden highlight is on: the last result after the arrows.
+  const inp = {
+    getAttribute: () => null,
+    dispatchEvent: (e) => {
+      keys.push(e.key);
+      if (e.key === "Enter" && keys.filter((k) => k === "Enter").length === 2) chips.push(chip("Google Cloud Platform"));
+      results = results.map((o) => opt(o.innerText));
+      return true;
+    },
+  };
+  const saved = { set: OA.setNativeValue, vis: OA.isVisible, sleep: OA.sleep };
+  OA.setNativeValue = () => {};
+  OA.isVisible = () => true;
+  OA.sleep = () => Promise.resolve();
+  globalThis.document = { querySelector: () => null, querySelectorAll: () => results };
+  try {
+    assert.equal(await wd.addPromptValue(inp, wrap, "Java", { strict: true }), true);
+    assert.deepEqual(chips.map((c) => c.innerText), ["Java"], "the matching result, not the last one");
+    assert.equal(keys.filter((k) => k === "Enter").length, 1, "only the search Enter");
+    assert.ok(keys.filter((k) => k === "ArrowDown").length <= 1, "stopped arrowing once it saw no highlight");
+  } finally {
+    Object.assign(OA, { setNativeValue: saved.set, isVisible: saved.vis, sleep: saved.sleep });
+    globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+  }
+});
+
+test("Chinese, Japanese, and Korean names print as themselves, not ?", () => {
+  const pdf = (text) => Buffer.from(resumeToPdf(text, { title: "R" })).toString("latin1");
+  const zh = pdf("王小明\nme@x.co\n## Experience\n### Intern | 字节跳动 | 2025");
+  assert.ok(!zh.includes("(???)"), "no question marks");
+  assert.match(zh, /\/Encoding \/UniGB-UCS2-H/);
+  assert.match(zh, /<738B5C0F660E> Tj/, "the name as UTF-16 codes");
+  assert.match(zh, /\/ToUnicode \d+ 0 R/, "copies and parses as the real characters");
+  const mixed = pdf("김민준\nme@x.co\n## Experience\n### Intern | 字节跳动 | 2025");
+  assert.match(mixed, /UniKS-UCS2-H/);
+  assert.match(mixed, /UniGB-UCS2-H/, "Chinese characters get the Chinese font even in a Korean resume");
+  assert.match(pdf("山田 はなこ\nme@x.co"), /UniJIS-UCS2-H/);
+  assert.ok(!/Type0/.test(pdf("José Núñez\nme@x.co")), "no CJK font when there's no CJK text");
 });

@@ -22,6 +22,7 @@ const DAY = 86400000;
 const PROGRESS = ["Applied", "Screen", "Interviewing", "Offer", "Accepted"];
 export function jobPath(app, now = Date.now()) {
   const status = normalizeStatus(app.status);
+  if (status === "Saved") return []; // moved back to Saved: not an application (yet), whatever its history says
   const seen = (app.history || []).map((h) => normalizeStatus(h.status)).filter((s) => PROGRESS.includes(s));
   if (!seen.length) {
     // No history: the furthest stage the current status implies (Screen isn't assumed before an interview).
@@ -37,7 +38,8 @@ export function jobPath(app, now = Date.now()) {
   if (status === "Rejected") path.push("Rejected");
   else if (status === "Archived") path.push("Archived");
   else if (last === "Applied") {
-    const since = app.appliedAt || app.updatedAt || app.createdAt || now;
+    // When it was applied to. Never the last update: editing notes mustn't restart the clock.
+    const since = app.appliedAt || (app.history || []).find((h) => normalizeStatus(h.status) === "Applied")?.at || app.createdAt || now;
     path.push(now - since >= GHOST_DAYS * DAY ? "Ghosted" : "Waiting");
   }
   return path;

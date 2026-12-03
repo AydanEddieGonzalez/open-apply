@@ -8,6 +8,7 @@
   const supported = adapter.name !== "generic";
   let running = false;
   let lastJob = null;
+  let lastFill = null; // the last fill's result on this page: { summary, step, reviewStep, at }
   // Queue runs advance multi-step forms on their own; these stop a run that isn't getting anywhere.
   const MAX_AUTO_STEPS = 15;
   let autoSteps = 0;
@@ -198,6 +199,8 @@
       watchUnanswered();
 
       summary.fields = fieldChecklist(how, summary.sections);
+      // Kept for the side panel: switching tabs or reopening it shows this step's result again.
+      lastFill = { summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.(), at: stepSignature() };
       await OA.send("filled", { url, job, summary }).catch(() => {});
       watchForSubmit(job);
 
@@ -311,6 +314,7 @@
 
   // The answer showing in a field, as text, or "" when there isn't one worth keeping.
   function answerText(f) {
+    if (f.answerText) return f.answerText(); // adapter widgets (Workday's search-and-pick: the chips, not the search text)
     const el = f.el;
     if (f.kind === "select") {
       const t = el.tagName === "SELECT" ? el.options[el.selectedIndex]?.text || "" : OA.text(el);
@@ -355,31 +359,46 @@
 
   // After a fill: every learnable question still empty is one OpenApply (and the AI) didn't know.
   // Mark it, and save the user's answer as soon as they give it (no need to wait for Submit).
+  // One set of page-wide listeners covers every watched field, on every step: change (selects,
+  // radios, checkboxes), focusout (text after typing), and click (button-style choices like Ashby's
+  // yes/no, and Workday dropdowns whose options sit elsewhere on the page). Each answer is sent once,
+  // and again only if it changes; all of a moment's answers go in one save.
+  const watched = new Map(); // element -> field
+  const lastSent = new WeakMap(); // element -> answer text last saved
+  let saveTimer = null;
+  let listening = false;
+
+  function saveWatched() {
+    const answers = [];
+    for (const [el, f] of watched) {
+      if (!el.isConnected) {
+        watched.delete(el); // that step is gone
+        continue;
+      }
+      const answer = toAnswer(f);
+      if (!answer || lastSent.get(el) === answer.a) continue;
+      lastSent.set(el, answer.a);
+      answers.push(answer);
+    }
+    if (answers.length) OA.send("rememberAnswers", { answers }).catch(() => {});
+  }
+  const scheduleSave = (delay = 400) => {
+    if (!watched.size) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveWatched, delay);
+  };
+
   function watchUnanswered() {
     for (const f of collect()) {
       if (OA.hasValue(f) || !learnable(f)) continue;
       f.el.dataset.oaAsk = "1";
-      if (f.el.dataset.oaAskWired) continue;
-      f.el.dataset.oaAskWired = "1";
-      let timer;
-      const save = () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          const answer = toAnswer(f);
-          if (answer) OA.send("rememberAnswers", { answers: [answer] }).catch(() => {});
-        }, 400);
-      };
-      // change: selects, radios, checkboxes; focusout: text after typing; click: button-style
-      // choices (Ashby yes/no, Workday dropdowns pick an option elsewhere, so their change shows on click).
-      for (const el of f.els || [f.el]) {
-        el.addEventListener("change", save);
-        if (f.kind === "text" || f.kind === "combobox") el.addEventListener("focusout", save);
-      }
-      if (f.el.tagName !== "INPUT" && f.el.tagName !== "SELECT") {
-        f.el.addEventListener("click", () => setTimeout(save, 300));
-        document.addEventListener("click", (e) => !f.el.contains(e.target) && f.el.getAttribute("aria-haspopup") && setTimeout(save, 300), true);
-      }
+      watched.set(f.el, f);
     }
+    if (listening) return;
+    listening = true;
+    document.addEventListener("change", () => scheduleSave(), true);
+    document.addEventListener("focusout", () => scheduleSave(), true);
+    document.addEventListener("click", () => scheduleSave(700), true); // after the dropdown closes
   }
 
   // On submit / next step: the answers to questions OpenApply didn't know, all at once (the
@@ -458,20 +477,35 @@
 
   // ---------------- Auto-run (queue) ----------------
 
+  // The site wants an account first. Waits (up to 10 minutes) for the user to sign in and reach the
+  // form. The side panel is usually closed during Autopilot, so the queue shows a note too.
+  // Returns false if they didn't, and the queue job is marked as an error.
+  async function waitForSignIn() {
+    progress("Sign in or create an account on this site. OpenApply continues once you're on the application form.");
+    OA.send("queueNote", { note: "Waiting for you to sign in or create an account on this site." }).catch(() => {});
+    const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 10 * 60 * 1000, interval: 1500 });
+    if (!ok) {
+      OA.send("autoRunError", { error: "Waited 10 minutes for you to sign in. Sign in, then start Autopilot again." }).catch(() => {});
+      return false;
+    }
+    OA.send("queueNote", { note: "" }).catch(() => {});
+    return true;
+  }
+
   async function autoRun() {
     await OA.sleep(1500);
     // The confirmation page after a submit loads in the queue tab too. Never re-open the form from it.
     if (adapter.isConfirmation()) return;
     await currentJob();
-    if (adapter.needsSignIn?.()) {
-      progress("Sign in or create an account on this site. OpenApply continues once you're on the application form.");
-      const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 10 * 60 * 1000, interval: 1500 });
-      if (!ok) return;
-    }
+    if (adapter.needsSignIn?.() && !(await waitForSignIn())) return;
     if (!adapter.isApplicationPage()) {
       const r = await reachForm();
-      if (r === "navigating") return; // the next page load picks up from here
-      if (r === "missing") {
+      // Workday's Apply opens its sign-in panel without a page load, so no new page would pick
+      // this up: wait for the sign-in right here, then fill.
+      if (r !== "here" && adapter.needsSignIn?.()) {
+        if (!(await waitForSignIn())) return;
+      } else if (r === "navigating") return; // the next page load picks up from here
+      else if (r === "missing") {
         OA.send("autoRunError", { error: "Couldn't find the application form on this page. It may have opened in a new tab." }).catch(() => {});
         return;
       }
@@ -506,6 +540,9 @@
         multiStep: !!adapter.multiStep,
         step: adapter.stepName?.() || "",
         reviewStep: !!adapter.isReviewStep?.(),
+        filling: running,
+        // Only while still on the step it was for (Workday changes steps without a page load).
+        lastFill: lastFill && lastFill.at === stepSignature() ? lastFill : null,
       });
       currentJob().catch(() => {});
       return false;

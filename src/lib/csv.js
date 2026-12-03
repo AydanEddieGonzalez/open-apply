@@ -1,6 +1,6 @@
 // Tracker CSV export, shared by the dashboard and the side panel.
 
-const COLS = ["company", "title", "status", "location", "url", "createdAt", "appliedAt"];
+const COLS = ["company", "title", "status", "location", "url", "createdAt", "appliedAt", "notes"];
 
 // Job titles and company names come from web pages. A cell starting with = + - @ would run as a
 // formula when the file is opened in Excel or Sheets, so it gets a leading apostrophe.

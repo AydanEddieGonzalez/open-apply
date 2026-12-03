@@ -60,3 +60,38 @@ test("passwords and other secrets are never learned, shown, or reused", async ()
   assert.equal(findAnswer("Password", stored), undefined);
   assert.ok(!withCommonQuestions(stored).some((x) => x.q === "Password"));
 });
+
+test("different countries or numbers are different questions", () => {
+  const us = [{ q: "Are you willing to relocate to the US?", a: "Yes" }, { q: "Can you work in the office five days a week?", a: "No" }];
+  assert.equal(findAnswer("Are you willing to relocate to the UK?", us), undefined);
+  assert.equal(findAnswer("Are you willing to relocate to the United States?", us), "Yes");
+  assert.equal(findAnswer("Can you work in the office two days a week?", us), undefined);
+  assert.equal(findAnswer("Can you work in the office 5 days a week?", us), "No");
+  assert.ok(similarity("Tell us about your US work authorization", "Tell us about your work authorization") === 0, "the country US counts, the pronoun doesn't");
+  const merged = mergeAnswers(us, [{ q: "Can you work in the office two days a week?", a: "Yes" }]);
+  assert.equal(merged.find((x) => /five/.test(x.q)).a, "No", "a two-day answer doesn't overwrite the five-day one");
+  assert.equal(merged.length, 3);
+});
+
+test("personal ID questions are never learned", async () => {
+  const { isSensitiveQuestion } = await import("../src/lib/answers.js");
+  for (const q of ["Passport number", "Driver's license number", "Date of birth", "DOB", "Tax ID", "National ID number", "National Insurance number", "Username", "What is your mother's maiden name?", "Name of your first pet"]) {
+    assert.ok(isSensitiveQuestion(q), q);
+  }
+  for (const q of ["Are you at least 18 years old?", "Do you have a valid driver's license?", "Are you willing to relocate?", "How did you hear about us?"]) {
+    assert.ok(!isSensitiveQuestion(q), q);
+  }
+});
+
+test("a deleted learned answer isn't learned or shown again", async () => {
+  const { answersAfterEdit } = await import("../src/lib/answers.js");
+  const learned = { q: "Do you know Rust?", a: "No", learned: true };
+  const after = answersAfterEdit([saved[0]], [saved[0], learned], [learned]);
+  assert.deepEqual(after.find((x) => x.ignored), { q: "Do you know Rust?", a: "", ignored: true });
+  assert.ok(!withCommonQuestions(after).some((x) => x.q === "Do you know Rust?"), "hidden from the tab");
+  assert.equal(findAnswer("Do you know Rust?", after), undefined);
+  const again = mergeAnswers(after, [{ q: "Do you know Rust?", a: "Yes" }]);
+  assert.ok(!again.some((x) => x.q === "Do you know Rust?" && !x.ignored), "not learned again");
+  const readded = answersAfterEdit([{ q: "Do you know Rust?", a: "Yes" }], after, []);
+  assert.ok(!readded.some((x) => x.ignored), "adding it back yourself clears the marker");
+});

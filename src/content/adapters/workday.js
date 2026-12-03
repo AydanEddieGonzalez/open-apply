@@ -70,48 +70,81 @@ OA.registerAdapter({
   // strict (lists like skills): only an actual match counts. Otherwise a lone result is taken,
   // which suits single questions whose wording differs from the profile's answer.
   // Workday takes two Enters: the first searches, the second picks the highlighted result (a click
-  // on the result doesn't always register). So: Enter, arrow down to the matching result, Enter,
-  // and check it really was added; a click is only the fallback.
+  // on the result doesn't always register). So: Enter, arrow to the matching result, Enter, and
+  // check that what got added is that result. Enter is only pressed once the site shows the match
+  // as highlighted (aria-selected / aria-activedescendant); without that marker the arrows are blind
+  // and Enter could add a different result, so the result is clicked instead.
   async addPromptValue(inp, wrap, value, { strict = false } = {}) {
     const selected = () => [...(wrap?.querySelectorAll("[data-automation-id='selectedItem']") || [])];
-    const already = (v) => selected().some((el) => OA.norm(OA.text(el)) === OA.norm(v) || OA.norm(OA.text(el)).startsWith(OA.norm(v) + " "));
+    const same = (a, b) => {
+      a = OA.norm(a);
+      b = OA.norm(b);
+      return !!a && !!b && (a === b || a.startsWith(b + " ") || b.startsWith(a + " "));
+    };
+    const already = (v) => selected().some((el) => same(OA.text(el), v));
     if (already(value)) return true;
     const before = selected().length;
     const key = (k) => inp.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: k, bubbles: true, cancelable: true }));
     const options = () => [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
+    const pick = (opts) => {
+      const i = OA.matchOption(opts.map(OA.text), value);
+      return i >= 0 ? i : !strict && opts.length === 1 ? 0 : -1;
+    };
 
     OA.setNativeValue(inp, String(value), { commit: false });
     key("Enter"); // 1st Enter: search
-    let opts = [];
-    const idx = await OA.waitFor(() => {
-      opts = options();
-      const i = OA.matchOption(opts.map(OA.text), value);
-      return i >= 0 ? i + 1 : !strict && opts.length === 1 ? 1 : 0; // +1 so a match at 0 is truthy
-    }, { timeout: 3000 }).then((i) => (i ? i - 1 : -1));
-    if (idx < 0) {
+    let label = "";
+    const found = await OA.waitFor(() => {
+      const opts = options();
+      const i = pick(opts);
+      if (i >= 0) label = OA.text(opts[i]);
+      return i >= 0;
+    }, { timeout: 3000 });
+    if (!found) {
       // No match: clear what was typed so the next value starts fresh.
       OA.setNativeValue(inp, "", { commit: false });
       key("Escape");
       return false;
     }
-    // Move the highlight to the match. The highlighted result carries aria-selected (or
-    // aria-activedescendant on the input); with none highlighted yet, the first ArrowDown lands on result 0.
-    const active = () => {
+    // The result is looked up again by its text every time: Workday can redraw the list while the
+    // highlight moves, and an element read before the redraw is no longer on the page.
+    const target = () => options().find((o) => OA.text(o) === label) || null;
+    const highlighted = () => {
       const id = inp.getAttribute("aria-activedescendant");
-      return opts.findIndex((o) => (id && o.id === id) || o.getAttribute("aria-selected") === "true");
+      return options().find((o) => (id && o.id === id) || o.getAttribute("aria-selected") === "true") || null;
     };
-    for (let guard = 0; active() !== idx && guard < opts.length + 1; guard++) {
-      key(active() < idx ? "ArrowDown" : "ArrowUp");
-      await OA.sleep(40);
+    let onTarget = false;
+    for (let guard = 0; guard < 30; guard++) {
+      const t = target();
+      const hl = highlighted();
+      if (!t) break;
+      if (hl === t) {
+        onTarget = true;
+        break;
+      }
+      if (!hl && guard > 0) break; // the site doesn't mark the highlight: stop arrowing, click instead
+      const opts = options();
+      key(!hl || opts.indexOf(hl) < opts.indexOf(t) ? "ArrowDown" : "ArrowUp");
+      await OA.sleep(60);
     }
-    key("Enter"); // 2nd Enter: pick it
-    let added = await OA.waitFor(() => selected().length > before, { timeout: 1500 });
-    if (!added && options()[idx]) {
-      options()[idx].click(); // fallback: a site where clicking the result is what picks it
-      added = await OA.waitFor(() => selected().length > before, { timeout: 1500 });
+    // Added means a new chip for this result, not just any new chip.
+    const addedIt = () => selected().length > before && selected().some((el) => same(OA.text(el), label) || same(OA.text(el), value));
+    let added = false;
+    if (onTarget) {
+      key("Enter"); // 2nd Enter: pick it
+      added = await OA.waitFor(addedIt, { timeout: 1500 });
+    }
+    if (!added && target()) {
+      target().click();
+      added = await OA.waitFor(addedIt, { timeout: 1500 });
     }
     await OA.sleep(150);
     return !!added || already(value);
+  },
+
+  // What the user picked in a search-and-pick field (the chips), not what's typed in its search box.
+  promptAnswer(wrap) {
+    return [...(wrap?.querySelectorAll("[data-automation-id='selectedItem']") || [])].map(OA.text).filter(Boolean).join(", ");
   },
 
   // Workday dropdowns are buttons that open a listbox.
@@ -179,6 +212,7 @@ OA.registerAdapter({
           return added > 0;
         },
         hasValue: () => !!wrap?.querySelector("[data-automation-id='selectedItem']"),
+        answerText: () => this.promptAnswer(wrap),
       });
     });
     return fields;

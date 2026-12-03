@@ -176,3 +176,39 @@ test("#45 marking a job Applied from any UI records when", async () => {
   t = await send({ type: "track", app: { url: "https://a.co/1", status: "Applied" } });
   assert.equal(t[0].appliedAt, first, "an existing date is kept");
 });
+
+test("two answers saved at once both survive", async () => {
+  const get = chrome.storage.local.get;
+  const set = chrome.storage.local.set;
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  // Slow storage, so the two saves overlap the way they do in Chrome.
+  chrome.storage.local.get = async (k) => (await tick(), get(k));
+  chrome.storage.local.set = async (o) => (await tick(), set(o));
+  try {
+    await Promise.all([
+      send({ type: "rememberAnswers", answers: [{ q: "Are you open to relocating to Austin?", a: "Yes" }] }),
+      send({ type: "rememberAnswers", answers: [{ q: "Do you have experience with Kubernetes?", a: "No" }] }),
+    ]);
+  } finally {
+    chrome.storage.local.get = get;
+    chrome.storage.local.set = set;
+  }
+  const qs = store.profile.answers.map((x) => x.q);
+  assert.ok(qs.includes("Are you open to relocating to Austin?"));
+  assert.ok(qs.includes("Do you have experience with Kubernetes?"));
+});
+
+test("a queue job waiting on sign-in says so and keeps running", async () => {
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const sender = { tab: { id: q.tabId } };
+  await send({ type: "queueNote", note: "Waiting for you to sign in" }, sender);
+  let item = (await send({ type: "getQueue" })).items[0];
+  assert.equal(item.status, "running", "still running, so it resumes after sign-in");
+  assert.equal(item.note, "Waiting for you to sign in");
+  await send({ type: "queueNote", note: "Ignored" }, { tab: { id: 999 } });
+  assert.equal((await send({ type: "getQueue" })).items[0].note, "Waiting for you to sign in", "other tabs can't set it");
+  await send({ type: "filled", url: "https://a.myworkdayjobs.com/job/1", job: {}, summary: { missing: [] } }, sender);
+  item = (await send({ type: "getQueue" })).items[0];
+  assert.equal(item.note, undefined, "cleared once the form is filled");
+});

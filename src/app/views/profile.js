@@ -3,9 +3,9 @@
 
 import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle } from "../ui.js";
 import { store, go } from "../app.js";
-import { saveProfile, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
-import { withCommonQuestions } from "../../lib/answers.js";
+import { withCommonQuestions, answersAfterEdit } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
 
@@ -17,9 +17,10 @@ const SECTIONS = [
   ["settings", "Settings", "AI provider and behavior", "gear"],
 ];
 
+// Only the changed keys are written, onto the profile as it is in storage now: the page's copy can
+// be older than an answer the background just learned, and writing it back whole would drop that.
 async function updateProfile(patch, msg = "Saved.") {
-  const p = syncDerived({ ...store.profile, ...patch }, store.profile);
-  await saveProfile(p);
+  const p = await saveProfilePatch((latest) => syncDerived({ ...latest, ...patch }, latest));
   store.profile = p;
   if (msg) toast(msg, "ok");
 }
@@ -372,7 +373,9 @@ function personalSection(ctx) {
 // Answers here, and ones learned when you submit an application, fill those questions before
 // the AI is asked. A blank answer is skipped.
 function answersSection(ctx) {
-  const rows = withCommonQuestions(store.profile.answers || []).map((x) => ({ ...x }));
+  const shown = store.profile.answers || [];
+  const rows = withCommonQuestions(shown).map((x) => ({ ...x }));
+  const deleted = []; // learned rows the user removed: not learned again
   const list = h("div", { class: "qa-list" });
 
   const draw = () =>
@@ -389,7 +392,7 @@ function answersSection(ctx) {
           question,
           input,
           r.learned || r.custom
-            ? h("button", { class: "icon-btn", "aria-label": `Remove ${r.q || "question"}`, title: "Remove", onclick: () => (rows.splice(i, 1), draw()) }, icon("trash"))
+            ? h("button", { class: "icon-btn", "aria-label": `Remove ${r.q || "question"}`, title: "Remove", onclick: () => (deleted.push(...rows.splice(i, 1)), draw()) }, icon("trash"))
             : h("span", { class: "qa-spacer", "aria-hidden": "true" })
         );
       })
@@ -402,14 +405,21 @@ function answersSection(ctx) {
     const answers = rows
       .filter((r) => r.q.trim() && (String(r.a).trim() || r.learned || r.custom))
       .map(({ q, a, kind, learned }) => ({ q: q.trim(), a: String(a).trim(), kind, ...(learned ? { learned } : {}) }));
-    await updateProfile({ answers });
+    // Answers learned while this page was open aren't in the rows; keep them.
+    const before = new Set(shown.map((x) => x.q));
+    store.profile = await saveProfilePatch((latest) => {
+      const prev = latest.answers || [];
+      const learnedSince = prev.filter((x) => !x.ignored && !before.has(x.q) && !answers.some((r) => r.q === x.q));
+      return { ...latest, answers: answersAfterEdit([...answers, ...learnedSince], prev, deleted) };
+    });
+    toast("Saved.", "ok");
     ctx.refresh();
   };
 
   return [
     h("div", { class: "card" },
       h("h2", {}, "Common questions"),
-      h("p", { class: "muted" }, "Answer the questions applications keep asking. Autofill uses these before asking the AI, and saves new ones when you submit an application."),
+      h("p", { class: "muted" }, "Answer the questions applications keep asking. Autofill uses these before asking the AI, and saves new ones when you submit an application. Remove a learned one and it won't be saved again."),
       list,
       h("div", { class: "row" },
         h("button", { class: "btn ghost", onclick: () => (rows.push({ q: "", a: "", kind: "text", custom: true }), draw(), list.querySelector(".qa-row:last-child input")?.focus()) }, icon("plus", "sm"), "Add a question"),

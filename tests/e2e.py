@@ -753,15 +753,32 @@ def main():
         # The drawer: notes save as you type, the timeline shows the move, Escape closes it.
         app.locator(".board-col[data-stage='Interviewing'] .board-card").first.click()
         app.wait_for_selector(".drawer:not(.entering)")
+        check(app.evaluate("() => !!document.activeElement?.closest('.drawer')"), "opening the drawer moves focus into it")
         check("Moved to Interviewing" in app.inner_text(".drawer .timeline"), "drawer timeline shows the status change")
         app.fill(".drawer textarea", "Recruiter: Sam. Onsite Friday.")
         app.wait_for_function("() => document.querySelector('.drawer [aria-live]')?.textContent === 'Saved'", timeout=5000)
         tr = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker")
         check(next(t for t in tr if t.get("title") == moved_title).get("notes") == "Recruiter: Sam. Onsite Friday.", "drawer notes saved")
         app.screenshot(path="/tmp/oa-app-tracker-drawer.png")
-        app.focus(".drawer textarea"); app.keyboard.press("Escape")
+        # Escape works wherever focus is (it often stays outside the drawer), and focus goes back to the card.
+        app.evaluate("() => document.activeElement?.blur()")
+        app.keyboard.press("Escape")
         app.wait_for_timeout(400)
         check(app.locator(".drawer").count() == 0, "Escape closes the drawer")
+        check(app.evaluate("() => document.activeElement?.classList.contains('board-card')"), "focus returns to the job's card")
+        # Notes typed just before a status change are kept.
+        app.locator(".board-col[data-stage='Interviewing'] .board-card").first.click()
+        app.wait_for_selector(".drawer:not(.entering)")
+        app.fill(".drawer textarea", "Recruiter: Sam. Onsite Friday. Bring ID.")
+        app.select_option(".drawer select.status-select", "Offer")
+        app.wait_for_function("() => document.querySelector(\".board-col[data-stage='Offer'] .board-card\")", timeout=5000)
+        app.wait_for_timeout(300)
+        tr = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker")
+        t = next(t for t in tr if t.get("title") == moved_title)
+        check(t["status"] == "Offer" and t.get("notes") == "Recruiter: Sam. Onsite Friday. Bring ID.", f"status change keeps notes typed just before ({t.get('notes')!r})")
+        check(app.input_value(".drawer textarea") == "Recruiter: Sam. Onsite Friday. Bring ID.", "redrawn drawer shows the latest notes")
+        app.keyboard.press("Escape")
+        app.wait_for_timeout(400)
         # List and Flow views.
         app.click(".tracker-page .segmented button:has-text('List')")
         app.wait_for_selector(".tracker-page .table")
@@ -1034,6 +1051,12 @@ def main():
         check(info.evaluate("() => !!document.querySelector('#addressLine2.oa-flash, #addressLine2 ~ .oa-flash') || document.getElementById('addressLine2').classList.contains('oa-flash')"),
               "the revealed field is highlighted")
         check("Continue application" in panel.inner_text("#btn-fill"), f"main button becomes Continue application ({panel.inner_text('#btn-fill')!r})")
+        # Reopening the panel (or switching back to this tab) picks up where the fill left off.
+        panel.reload()
+        panel.wait_for_selector("#action-bar:not([hidden])", timeout=10000)
+        panel.wait_for_selector("#checklist:not([hidden])", timeout=5000)
+        check("Continue application" in panel.inner_text("#btn-fill") and "Required (8 of 8 filled)" in panel.inner_text("#check-body"),
+              f"reopened panel keeps the checklist and Continue application ({panel.inner_text('#btn-fill')!r})")
         panel.set_viewport_size({"width": 400, "height": 1000})
         panel.screenshot(path=os.path.join(tempfile.gettempdir(), "oa-sidepanel-apply.png"))
         iv = lambda sel: info.eval_on_selector(sel, "e => e.tagName === 'BUTTON' ? e.textContent : e.value")

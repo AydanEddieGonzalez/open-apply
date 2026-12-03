@@ -71,3 +71,18 @@ test("status changes are recorded in the history", () => {
   assert.equal(b.status, "Screen");
   assert.equal(c.history.length, 2, "a note doesn't add a history entry");
 });
+
+test("a job moved back to Saved doesn't count as applied", () => {
+  const back = { url: "u", status: "Saved", appliedAt: NOW - DAY, history: [{ status: "Saved", at: 1 }, { status: "Applied", at: 2 }, { status: "Saved", at: 3 }] };
+  assert.deepEqual(jobPath(back, NOW), []);
+  assert.equal(pipelineStats([back], NOW).applied, 0);
+  assert.equal(flowData([back], NOW).total, 0);
+});
+
+test("ghosted counts from when it was applied to, not the last edit", () => {
+  const appliedLongAgo = NOW - (GHOST_DAYS + 5) * DAY;
+  const noDate = { url: "u", status: "Applied", createdAt: appliedLongAgo - DAY, updatedAt: NOW, history: [{ status: "Applied", at: appliedLongAgo }] };
+  assert.deepEqual(jobPath(noDate, NOW), ["Applied", "Ghosted"], "editing notes (updatedAt) doesn't reset it");
+  const noHistory = { url: "u", status: "Applied", createdAt: appliedLongAgo, updatedAt: NOW };
+  assert.deepEqual(jobPath(noHistory, NOW), ["Applied", "Ghosted"]);
+});

@@ -3,13 +3,15 @@ import {
   saveSettings,
   getProfile,
   saveProfile,
+  updateProfile,
   getJobArtifacts,
   saveJobArtifacts,
   getTracker,
   upsertApplication,
   removeApplication,
   getQueue,
-  saveQueue,
+  updateQueue,
+  withLock,
   jobKey,
 } from "./lib/storage.js";
 import { completeJSON, complete } from "./lib/llm.js";
@@ -44,9 +46,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 // Common questions learned before passwords were filtered out (e.g. Workday's account step) are deleted.
 async function removeSensitiveAnswers() {
-  const profile = await getProfile();
-  const kept = withoutSensitive(profile.answers || []);
-  if (kept.length !== (profile.answers || []).length) await saveProfile({ ...profile, answers: kept });
+  await updateProfile((p) => ({ ...p, answers: withoutSensitive(p.answers || []) }));
 }
 
 // ---------------- Message router ----------------
@@ -188,8 +188,7 @@ const handlers = {
   // Answers the user gave on an application (on submit / next step), kept for next time.
   async rememberAnswers({ answers = [] }) {
     if (!answers.length) return { ok: true };
-    const profile = await getProfile();
-    await saveProfile({ ...profile, answers: mergeAnswers(profile.answers || [], answers) });
+    await updateProfile((p) => ({ ...p, answers: mergeAnswers(p.answers || [], answers) }));
     return { ok: true };
   },
 
@@ -240,11 +239,16 @@ const handlers = {
   },
   async submitted({ url, job }, sender) {
     await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() });
-    const queue = await getQueue();
-    if (queue.running && queue.tabId === sender.tab?.id) {
-      const item = queue.items[queue.currentIndex];
-      if (item) item.status = "applied";
-      await saveQueue(queue);
+    const queue = await updateQueue((q) => {
+      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
+      if (item) {
+        item.status = "applied";
+        delete item.note;
+      }
+    });
+    if (isQueueTab(queue, sender)) {
+      clearQueueBadge(sender.tab.id);
+      broadcast({ type: "queueChanged" });
       setTimeout(() => advanceQueue(), 2500);
     }
     broadcast({ type: "trackerChanged" });
@@ -255,103 +259,134 @@ const handlers = {
     // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
     const status = existing?.status || "Saved";
     await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() });
-    const queue = await getQueue();
-    if (queue.running && queue.tabId === sender.tab?.id) {
-      const item = queue.items[queue.currentIndex];
+    const queue = await updateQueue((q) => {
+      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {
         item.status = "review";
         item.summary = summary;
         item.title = job?.title || item.title;
         item.company = job?.company || item.company;
+        delete item.note;
       }
-      await saveQueue(queue);
-    }
+    });
+    if (isQueueTab(queue, sender)) clearQueueBadge(sender.tab.id);
     broadcast({ type: "queueChanged" });
     broadcast({ type: "trackerChanged" });
     return { ok: true };
   },
   async autoRunError({ error }, sender) {
-    const queue = await getQueue();
-    if (queue.running && queue.tabId === sender.tab?.id) {
-      const item = queue.items[queue.currentIndex];
+    const queue = await updateQueue((q) => {
+      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {
         item.status = "error";
         item.error = String(error).slice(0, 300);
+        delete item.note;
       }
-      await saveQueue(queue);
+    });
+    if (isQueueTab(queue, sender)) {
+      clearQueueBadge(sender.tab.id);
+      broadcast({ type: "queueChanged" });
+    }
+    return { ok: true };
+  },
+  // The queue tab is waiting on the user ("sign in to continue"). The job stays "running" so it
+  // picks up on its own once they're through; the note shows in Autopilot and the side panel, and
+  // the toolbar icon gets a "!" on that tab. An empty note clears it.
+  async queueNote({ note = "" }, sender) {
+    const queue = await updateQueue((q) => {
+      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
+      if (!item) return;
+      if (note) item.note = String(note).slice(0, 200);
+      else delete item.note;
+    });
+    if (isQueueTab(queue, sender)) {
+      if (note) setBadge(sender.tab.id, "!");
+      else clearQueueBadge(sender.tab.id);
       broadcast({ type: "queueChanged" });
     }
     return { ok: true };
   },
 
   // ---------- Queue ----------
+  // Every change goes through updateQueue (one at a time). advanceQueue takes the same lock, so it's
+  // only called after a handler's own update has finished.
   async getQueue() {
     return getQueue();
   },
   // urls: plain links; items: [{ url, title, company }] when the dashboard already knows the job.
   async queueSet({ urls = [], items = [] }) {
-    const queue = await getQueue();
-    const existing = new Set(queue.items.map((i) => i.url));
-    for (const it of [...urls.map((url) => ({ url })), ...items]) {
-      if (!isJobUrl(it.url) || existing.has(it.url)) continue;
-      existing.add(it.url);
-      queue.items.push({ url: it.url, title: it.title, company: it.company, status: "pending" });
-    }
-    await saveQueue(queue);
+    const queue = await updateQueue((q) => {
+      const existing = new Set(q.items.map((i) => i.url));
+      for (const it of [...urls.map((url) => ({ url })), ...items]) {
+        if (!isJobUrl(it.url) || existing.has(it.url)) continue;
+        existing.add(it.url);
+        q.items.push({ url: it.url, title: it.title, company: it.company, status: "pending" });
+      }
+    });
     broadcast({ type: "queueChanged" });
     return queue;
   },
   async queueClear() {
-    const queue = { items: [], running: false, currentIndex: -1, tabId: null };
-    await saveQueue(queue);
+    const old = await getQueue();
+    const queue = await updateQueue(() => ({ items: [], running: false, currentIndex: -1, tabId: null }));
+    clearQueueBadge(old.tabId);
     broadcast({ type: "queueChanged" });
     return queue;
   },
   async queueRemove({ url }) {
-    const queue = await getQueue();
-    const idx = queue.items.findIndex((i) => i.url === url);
-    if (idx < 0) return queue;
-    queue.items.splice(idx, 1);
-    // Keep currentIndex pointing at the same job. Removing the job being worked on moves to the next one.
-    const removedCurrent = queue.running && idx === queue.currentIndex;
-    if (idx <= queue.currentIndex) queue.currentIndex--;
-    await saveQueue(queue);
+    let removedCurrent = false;
+    await updateQueue((queue) => {
+      const idx = queue.items.findIndex((i) => i.url === url);
+      if (idx < 0) return;
+      queue.items.splice(idx, 1);
+      // Keep currentIndex pointing at the same job. Removing the job being worked on moves to the next one.
+      removedCurrent = queue.running && idx === queue.currentIndex;
+      if (idx <= queue.currentIndex) queue.currentIndex--;
+    });
     if (removedCurrent) await advanceQueue();
     broadcast({ type: "queueChanged" });
     return getQueue();
   },
   async queueStart() {
-    const queue = await getQueue();
-    if (queue.running) return queue;
-    // Jobs left mid-run (paused, or the worker restarted) and jobs that hit an error get another try.
-    for (const item of queue.items) {
-      if (item.status === "running" || item.status === "error") {
-        item.status = "pending";
-        delete item.error;
+    let started = false;
+    const queue = await updateQueue((q) => {
+      if (q.running) return;
+      started = true;
+      // Jobs left mid-run (paused, or the worker restarted) and jobs that hit an error get another try.
+      for (const item of q.items) {
+        if (item.status === "running" || item.status === "error") {
+          item.status = "pending";
+          delete item.error;
+        }
+        delete item.note;
       }
-    }
-    queue.running = true;
-    queue.currentIndex = -1;
-    // A new run gets its own tab: the last run's tab may be one the user is now using for something else.
-    queue.tabId = null;
-    await saveQueue(queue);
+      q.running = true;
+      q.currentIndex = -1;
+      // A new run gets its own tab: the last run's tab may be one the user is now using for something else.
+      q.tabId = null;
+    });
+    if (!started) return queue;
     await advanceQueue();
     return getQueue();
   },
   async queueStop() {
-    const queue = await getQueue();
-    queue.running = false;
-    const item = queue.items[queue.currentIndex];
-    if (item?.status === "running") item.status = "pending"; // picked up again on the next Start
-    await saveQueue(queue);
+    const queue = await updateQueue((q) => {
+      q.running = false;
+      const item = q.items[q.currentIndex];
+      if (item?.status === "running") item.status = "pending"; // picked up again on the next Start
+      if (item) delete item.note;
+    });
+    clearQueueBadge(queue.tabId);
     broadcast({ type: "queueChanged" });
     return queue;
   },
   async queueNext({ skip }) {
-    const queue = await getQueue();
-    const item = queue.items[queue.currentIndex];
-    if (item && skip && item.status !== "applied") item.status = "skipped";
-    await saveQueue(queue);
+    const queue = await updateQueue((q) => {
+      const item = q.items[q.currentIndex];
+      if (item && skip && item.status !== "applied") item.status = "skipped";
+      if (item) delete item.note;
+    });
+    clearQueueBadge(queue.tabId);
     await advanceQueue();
     return getQueue();
   },
@@ -375,7 +410,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---------------- Queue runner ----------------
 
-async function advanceQueue() {
+// Moves the run to the next pending job. It holds the queue lock the whole way, so it must not be
+// called while that lock is held (handlers finish their own updateQueue first).
+function advanceQueue() {
+  return withLock("queue", advanceQueueLocked);
+}
+
+async function advanceQueueLocked() {
+  const write = (queue) => chrome.storage.local.set({ queue }); // already holding the lock
   const queue = await getQueue();
   if (!queue.running) return;
   let next = queue.currentIndex + 1;
@@ -383,7 +425,7 @@ async function advanceQueue() {
   if (next >= queue.items.length) {
     queue.running = false;
     queue.currentIndex = -1;
-    await saveQueue(queue);
+    await write(queue);
     broadcast({ type: "queueChanged" });
     return;
   }
@@ -406,7 +448,7 @@ async function advanceQueue() {
     tabId = tab.id;
   }
   queue.tabId = tabId;
-  await saveQueue(queue);
+  await write(queue);
   await chrome.tabs.update(tabId, { url, active: true });
   broadcast({ type: "queueChanged" });
 
@@ -445,17 +487,30 @@ function isSupportedHost(url) {
 
 // If the queue tab is closed, pause the queue.
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const queue = await getQueue();
-  if (queue.running && queue.tabId === tabId) {
+  let paused = false;
+  await updateQueue((queue) => {
+    if (!queue.running || queue.tabId !== tabId) return;
+    paused = true;
     queue.running = false;
     const item = queue.items[queue.currentIndex];
     if (item && item.status === "running") item.status = "pending";
-    await saveQueue(queue);
-    broadcast({ type: "queueChanged" });
-  }
+    if (item) delete item.note;
+  });
+  if (paused) broadcast({ type: "queueChanged" });
 });
 
 // ---------------- helpers ----------------
+
+// The message came from the tab the running queue is working in.
+const isQueueTab = (queue, sender) => !!queue.running && queue.tabId != null && queue.tabId === sender?.tab?.id;
+
+function setBadge(tabId, text) {
+  if (tabId == null || !chrome.action?.setBadgeText) return;
+  try {
+    chrome.action.setBadgeText({ tabId, text }).catch(() => {});
+  } catch {}
+}
+const clearQueueBadge = (tabId) => setBadge(tabId, "");
 
 // Only real web links go in the queue ("https://" alone, "javascript:", or a typo would break the run).
 function isJobUrl(url) {

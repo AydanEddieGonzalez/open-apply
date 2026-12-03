@@ -5,7 +5,7 @@
 // Section config:
 // {
 //   key: "experience" | "education",          profile array to read
-//   label: "Work experience",                 shown in the review banner
+//   label: "Work experience",                 shown in the side panel's checklist
 //   heading: /work experience|employment/i,   finds the section by its heading when `container` misses
 //   container: "css, css",                    section root (optional)
 //   entry: "css",                             one element per entry, or:
@@ -322,7 +322,7 @@
 
   /**
    * Fill every repeatable section the adapter knows about.
-   * Returns [{ label, wanted, entries, fields }] for the review banner.
+   * Returns [{ label, wanted, entries, fields }] for the side panel's checklist.
    */
   OA.fillSections = async (adapter, profile, onStatus = () => {}) => {
     const out = [];

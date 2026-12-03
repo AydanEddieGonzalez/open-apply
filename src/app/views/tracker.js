@@ -62,8 +62,17 @@ function summary(s) {
 function boardView(list, ctx) {
   const stages = STAGES.filter((s) => s !== "Archived" || state.showArchived);
   const archived = list.filter((a) => a.status === "Archived").length;
+  const board = h("div", { class: "board" }, stages.map((stage) => boardColumn(stage, list.filter((a) => a.status === stage), ctx)));
+  // Fades the edge that has more columns past it (narrow windows scroll the board sideways).
+  const hint = () => {
+    const more = board.scrollWidth - board.clientWidth > 1;
+    board.classList.toggle("more-left", more && board.scrollLeft > 1);
+    board.classList.toggle("more-right", more && board.scrollLeft < board.scrollWidth - board.clientWidth - 1);
+  };
+  board.addEventListener("scroll", hint, { passive: true });
+  new ResizeObserver(hint).observe(board);
   return h("div", {},
-    h("div", { class: "board" }, stages.map((stage) => boardColumn(stage, list.filter((a) => a.status === stage), ctx))),
+    board,
     archived || state.showArchived
       ? h("button", { class: "link board-archived", onclick: () => ((state.showArchived = !state.showArchived), ctx.refresh()) },
           state.showArchived ? "Hide archived" : `Show archived (${archived})`)
@@ -98,6 +107,7 @@ function boardCard(a, ctx) {
   const when = a.status === "Saved" ? a.createdAt : a.appliedAt || a.updatedAt;
   const card = h("article", {
     class: "board-card" + (state.open === a.url ? " selected" : ""),
+    "data-url": a.url,
     draggable: "true",
     tabindex: "0",
     role: "button",
@@ -158,7 +168,7 @@ function listView(list, ctx) {
               STAGES.map((s) => h("option", { value: s }, s)));
             const row = h("tr", { class: "row-link" + (state.open === a.url ? " selected" : "") },
               h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }),
-                h("div", {}, h("button", { class: "link strong row-open", onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · "))))),
+                h("div", {}, h("button", { class: "link strong row-open", "data-url": a.url, onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · "))))),
               h("td", {}, sel),
               h("td", { class: "muted nowrap" }, fmtDate(a.appliedAt || a.updatedAt || a.createdAt)),
               h("td", { class: "num" }, h("button", { class: "icon-btn", title: "Remove", "aria-label": `Remove ${a.title || "job"}`, onclick: (e) => (e.stopPropagation(), remove(a, ctx)) }, icon("trash")))
@@ -227,22 +237,31 @@ function sankey({ nodes, links, total }) {
   const k = Math.min(
     ...[...byCol].map(([c, col]) => (H - PAD * (col.length - 1 + (passing(c) ? 1 : 0))) / (col.reduce((s, n) => s + n.value, 0) + passing(c)))
   );
+  // Bands have a minimum thickness so a single job stays visible. A node is at least as tall as the
+  // bands leaving it and the bands arriving, so a node with many thin bands never has them spill
+  // past its edges; the chart grows taller if that needs the room.
+  const bandW = (l) => Math.max(1.5, l.value * k);
+  const sumW = (keep) => links.filter(keep).reduce((sum, l) => sum + bandW(l), 0);
+  const lane = (c) => sumW((l) => colOf[l.source] < c && c < colOf[l.target]);
   const pos = new Map();
+  let bottom = 0;
   for (const [c, col] of byCol) {
-    let y = passing(c) ? passing(c) * k + PAD : 0;
+    let y = lane(c) ? lane(c) + PAD : 0;
     for (const n of col) {
-      const hgt = Math.max(2, n.value * k);
+      const hgt = Math.max(2, n.value * k, sumW((l) => l.source === n.id), sumW((l) => l.target === n.id));
       pos.set(n.id, { x: colX(c), y, h: hgt, out: y, in: y, n });
       y += hgt + PAD;
     }
+    bottom = Math.max(bottom, y - PAD);
   }
+  const chartH = Math.max(H, Math.ceil(bottom));
   // Out of each node, the bands going furthest leave from the top (they ride the lanes above),
   // then the rest in the order their targets sit; into each node, in the order their sources sit.
   const reach = (l) => colOf[l.target] - colOf[l.source];
   const ordered = [...links].sort((a, b) => reach(b) - reach(a) || pos.get(a.target).y - pos.get(b.target).y || pos.get(a.source).y - pos.get(b.source).y);
   const wrap = h("div", { class: "flow-wrap" });
   const tip = h("div", { class: "flow-tip", role: "status", hidden: true });
-  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "flow-svg", role: "img", "aria-label": `Flow of ${total} applications through each stage. Use Show as table for the numbers.` });
+  const chart = svg("svg", { viewBox: `0 0 ${W} ${chartH}`, class: "flow-svg", role: "img", "aria-label": `Flow of ${total} applications through each stage. Use Show as table for the numbers.` });
   const bands = svg("g", { class: "flow-links" });
   const show = (e, text) => {
     tip.hidden = false;
@@ -254,7 +273,7 @@ function sankey({ nodes, links, total }) {
   for (const l of ordered) {
     const s = pos.get(l.source);
     const t = pos.get(l.target);
-    const w = Math.max(1.5, l.value * k);
+    const w = bandW(l);
     const x0 = s.x + NODE_W, x1 = t.x, mx = (x0 + x1) / 2;
     const sy = s.out, ty = t.in;
     s.out += w;
@@ -302,37 +321,96 @@ function flowLegend({ nodes }) {
   );
 }
 
-// ---------- Drawer ----------
+/// ---------- Drawer ----------
+// Notes typed but not saved yet, by job link. The drawer is redrawn on every refresh (a status
+// change, a save landing); it starts from the draft, not the stored notes, so nothing typed is lost.
+const drafts = new Map();
+let notesSave = null; // { url, timer, flush } for the notes save waiting on a typing pause
+
+// Saves the waiting notes now. Returns the notes text it saved, or undefined if nothing was waiting for url.
+function flushNotes(url) {
+  if (!notesSave || (url && notesSave.url !== url)) return undefined;
+  const { timer, flush } = notesSave;
+  clearTimeout(timer);
+  notesSave = null;
+  return flush();
+}
+
+// Escape closes the drawer wherever focus is (it often stays on the card that opened it). One
+// listener for the page, since the drawer element is rebuilt on every redraw.
+let escapeWired = false;
+function wireEscape() {
+  if (escapeWired) return;
+  escapeWired = true;
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !state.open || document.querySelector("dialog[open]")) return;
+    const el = document.querySelector(".drawer:not(.leaving)");
+    if (!el) return;
+    e.preventDefault();
+    closeDrawer(el);
+  });
+}
+
 function openDrawer(a, ctx) {
+  wireEscape();
+  flushNotes(); // the drawer being replaced may have notes waiting
   state.open = a.url;
   document.querySelector(".drawer")?.remove();
   document.querySelectorAll(".board-card.selected, .row-link.selected").forEach((el) => el.classList.remove("selected"));
-  document.querySelector(".tracker-page")?.append(drawer(a, ctx, { animate: true }));
+  const el = drawer(a, ctx, { animate: true });
+  document.querySelector(".tracker-page")?.append(el);
+  // Focus moves into the drawer, so the keyboard (and a screen reader) is where the content is.
+  el.querySelector(".drawer-close")?.focus({ preventScroll: true });
 }
 
 function closeDrawer(el) {
+  const url = state.open;
+  flushNotes(url);
   state.open = null;
   // Leaves the way it came in: back out to the right.
   el.classList.add("leaving");
   setTimeout(() => el.remove(), 240);
+  // Back to the card or row that opened it (redraws replace those elements, so find it by link).
+  const opener = url && [...document.querySelectorAll(".board-card[data-url], .row-open[data-url]")].find((n) => n.dataset.url === url);
+  opener?.focus({ preventScroll: true });
 }
 
 function drawer(a, ctx, { animate }) {
-  const close = h("button", { class: "icon-btn", "aria-label": "Close details" }, icon("x"));
-  const status = h("select", { class: "status-select s-" + slug(a.status), "aria-label": "Status", value: a.status, onchange: (e) => setStatus(a.url, e.target.value, ctx) },
-    STAGES.map((s) => h("option", { value: s }, s)));
+  wireEscape();
+  const close = h("button", { class: "icon-btn drawer-close", "aria-label": "Close details" }, icon("x"));
+  // A status change saves the notes typed so far with it, in the same save.
+  const status = h("select", {
+    class: "status-select s-" + slug(a.status),
+    "aria-label": "Status",
+    value: a.status,
+    onchange: async (e) => {
+      const pending = notesSave?.url === a.url ? drafts.get(a.url) ?? notes.value : undefined;
+      if (pending !== undefined) {
+        clearTimeout(notesSave.timer);
+        notesSave = null;
+      }
+      await send("track", { app: { url: a.url, status: e.target.value, ...(pending !== undefined ? { notes: pending } : {}) } });
+      ctx.refresh();
+    },
+  }, STAGES.map((s) => h("option", { value: s }, s)));
 
   // Notes save as you type (after a short pause), so there's no Save button to forget.
+  if (drafts.get(a.url) === (a.notes || "")) drafts.delete(a.url); // the store has caught up
   const saved = h("span", { class: "muted small", "aria-live": "polite" });
-  const notes = h("textarea", { rows: 6, placeholder: "Recruiter name, interview dates, what to prepare…", value: a.notes || "", "aria-label": "Notes" });
-  let timer;
+  const notes = h("textarea", { rows: 6, placeholder: "Recruiter name, interview dates, what to prepare…", value: drafts.get(a.url) ?? (a.notes || ""), "aria-label": "Notes" });
   notes.oninput = () => {
-    clearTimeout(timer);
+    drafts.set(a.url, notes.value);
     saved.textContent = "";
-    timer = setTimeout(async () => {
-      await send("track", { app: { url: a.url, notes: notes.value } });
-      saved.textContent = "Saved";
-    }, 600);
+    if (notesSave && notesSave.url !== a.url) flushNotes(); // another job's notes, still waiting
+    else if (notesSave) clearTimeout(notesSave.timer);
+    const flush = () => {
+      const text = drafts.get(a.url) ?? notes.value;
+      send("track", { app: { url: a.url, notes: text } })
+        .then(() => (saved.isConnected ? (saved.textContent = "Saved") : null))
+        .catch(() => {});
+      return text;
+    };
+    notesSave = { url: a.url, flush, timer: setTimeout(() => flushNotes(a.url), 600) };
   };
 
   const timeline = [...(a.history || [])].reverse();
@@ -373,12 +451,17 @@ function drawer(a, ctx, { animate }) {
     h("button", { class: "btn ghost danger drawer-remove", onclick: () => remove(a, ctx) }, icon("trash", "sm"), "Remove from tracker")
   );
   close.onclick = () => closeDrawer(el);
-  el.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer(el));
   if (animate) requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("entering")));
   return el;
 }
 
 async function remove(a, ctx) {
+  // A notes save landing after the removal would add the job back.
+  if (notesSave?.url === a.url) {
+    clearTimeout(notesSave.timer);
+    notesSave = null;
+  }
+  drafts.delete(a.url);
   await send("untrack", { url: a.url });
   if (state.open === a.url) state.open = null;
   toast("Removed from tracker.");

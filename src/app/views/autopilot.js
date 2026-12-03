@@ -61,6 +61,7 @@ export async function render(ctx) {
                   h("a", { href: it.url, target: "_blank", rel: "noopener", class: "strong" }, it.title || it.url),
                   h("div", { class: "muted small" }, it.company || hostOf(it.url)),
                   it.error ? h("div", { class: "small err" }, it.error) : null,
+                  it.note && it.status === "running" ? h("div", { class: "small need" }, it.note) : null,
                   it.summary?.missing?.length ? h("div", { class: "small need" }, "Needs you: " + it.summary.missing.slice(0, 3).join("; ")) : null
                 ),
                 h("span", { class: "status-pill q-" + it.status }, current && it.status === "review" ? LABELS.review : LABELS[it.status] || it.status),

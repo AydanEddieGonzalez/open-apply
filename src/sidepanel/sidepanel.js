@@ -224,10 +224,19 @@ const contentMatchers = chrome.runtime
   .map((m) => new RegExp("^" + m.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"));
 const isSupportedUrl = (url) => contentMatchers.some((re) => re.test(url || ""));
 
+// Tab switches and page loads can start a new refresh before the last one finished. Each refresh
+// gets a number, and one that's been overtaken stops instead of drawing an older page's details.
+let refreshGen = 0;
 async function refresh() {
+  const gen = ++refreshGen;
+  const stale = () => gen !== refreshGen;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab) return;
+  if (!tab || stale()) return;
   current = { tabId: tab.id, url: tab.url, info: null, mode: "fill" };
+  // A fill still running on another tab mustn't leave this tab's button stuck on "Filling…".
+  $("btn-fill").disabled = false;
+  $("btn-refill").disabled = false;
+  $("stay-notice").hidden = true;
   $("site").textContent = "Checking this page…";
   $("job-title").textContent = "";
   $("job-company").textContent = "";
@@ -249,6 +258,7 @@ async function refresh() {
   try {
     info = await chrome.tabs.sendMessage(tab.id, { type: "oa:detect" });
   } catch {}
+  if (stale()) return;
   // A supported page with no live content script: it was open before the extension was installed,
   // updated, or reloaded. Inject (we already have permission there) instead of asking for more.
   if (!info && isSupportedUrl(tab.url)) {
@@ -257,6 +267,7 @@ async function refresh() {
       await new Promise((r) => setTimeout(r, 300));
       info = await chrome.tabs.sendMessage(tab.id, { type: "oa:detect" });
     } catch {}
+    if (stale()) return;
   }
   if (!info) {
     $("site").textContent = new URL(tab.url).host;
@@ -275,11 +286,23 @@ async function refresh() {
   $("actions").hidden = false;
   $("action-bar").hidden = false;
   setMode(info.isApplicationPage ? "fill" : "goto");
-  autoFit(await loadArtifacts()).catch(() => {});
+  // This page was already filled (this step, on multi-step forms): show that result and pick up
+  // where it left off ("Continue application") instead of starting over.
+  if (info.lastFill) {
+    renderChecklist(info.lastFill.summary || {});
+    afterFill(info.lastFill);
+  }
+  if (info.filling) setStatus("Autofill is still running on this page.");
+  const art = await loadArtifacts();
+  if (art && !stale()) autoFit(art).catch(() => {});
 }
 
+// Draws the saved tailored resume, cover letter, and fit score for the page the panel shows.
+// Returns null if the panel moved to another page while it was loading.
 async function loadArtifacts() {
-  const art = await send("getArtifacts", { url: current.url });
+  const url = current.url;
+  const art = await send("getArtifacts", { url });
+  if (current.url !== url) return null;
   if (art.tailoredText) {
     $("tailored").hidden = false;
     $("tailored-text").value = art.tailoredText;
@@ -311,6 +334,7 @@ async function autoFit(art) {
   const url = current.url;
   const j = job();
   const [settings, profile] = await Promise.all([send("getSettings"), send("getProfile")]);
+  if (current.url !== url) return; // the panel moved on to another page meanwhile
   const saved = art.job?.description || "";
   const text = (j.description || "").length >= saved.length ? j.description || "" : saved;
   const quick = quickFit({ title: j.title || "", type: typeFromTitle(j.title || "") }, text, profile);
@@ -377,8 +401,13 @@ async function runFill(type) {
   setStatus("");
   $("stay-text").textContent = "Keep this tab open until autofill is done.";
   $("stay-notice").hidden = false;
+  // The result belongs to the tab it ran in. If the panel switched tabs meanwhile, don't draw it
+  // here: that tab's page keeps it, and the panel shows it on coming back.
+  const tabId = current.tabId;
+  const moved = () => current.tabId !== tabId;
   try {
-    const res = await chrome.tabs.sendMessage(current.tabId, { type });
+    const res = await chrome.tabs.sendMessage(tabId, { type });
+    if (moved()) return;
     if (!res?.ok) throw new Error(res?.error || "Fill failed");
     if (res.navigating) return setStatus("Opening the application form. Click Autofill again once it loads.");
     if (res.atSubmit) return setStatus("Everything's on this page. Check it over, then click Submit on the page.", "ok");
@@ -387,8 +416,10 @@ async function runFill(type) {
     renderChecklist(res.summary || {});
     afterFill(res);
     await loadArtifacts();
+  } catch (e) {
+    if (!moved()) throw e;
   } finally {
-    $("stay-notice").hidden = true;
+    if (!moved()) $("stay-notice").hidden = true;
   }
 }
 
@@ -515,6 +546,12 @@ async function renderQueue() {
       const m = document.createElement("div");
       m.className = "meta err";
       m.textContent = item.error;
+      body.appendChild(m);
+    }
+    if (item.note && item.status === "running") {
+      const m = document.createElement("div");
+      m.className = "meta need";
+      m.textContent = item.note;
       body.appendChild(m);
     }
     if (item.summary?.missing?.length) {

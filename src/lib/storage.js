@@ -113,8 +113,36 @@ export async function getProfile() {
   return p;
 }
 
-export async function saveProfile(profile) {
-  await chrome.storage.local.set({ profile });
+// Read-modify-write updates to one key run one at a time. Without this, two saves that overlap
+// (the fit score and tailoring finishing together, two answers learned a moment apart) each read
+// the old record and the second write drops the first one's changes. The Web Locks API is shared
+// by every extension page and the service worker (one origin), so the dashboard's saves and the
+// background's queue up behind each other too. Never take a lock while holding the same one.
+const locks = new Map();
+export function withLock(name, fn) {
+  if (globalThis.navigator?.locks?.request) return navigator.locks.request("oa:" + name, () => fn());
+  const run = (locks.get(name) || Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  locks.set(name, tail);
+  tail.then(() => locks.get(name) === tail && locks.delete(name));
+  return run;
+}
+
+// Replaces the whole profile (import, tests). Prefer updateProfile for changes.
+export function saveProfile(profile) {
+  return withLock("profile", () => chrome.storage.local.set({ profile }));
+}
+
+// Changes the profile as it is in storage right now: fn gets the latest profile and returns the new one.
+export function updateProfile(fn) {
+  return withLock("profile", async () => {
+    // Nothing is written when nothing changed: a write of an older copy could undo a change made meanwhile.
+    const current = await getProfile();
+    const before = JSON.stringify(current);
+    const next = await fn(current);
+    if (JSON.stringify(next) !== before) await chrome.storage.local.set({ profile: next });
+    return next;
+  });
 }
 
 // ---- Per-job artifacts (tailored resume, cover letter), keyed by job key ----
@@ -143,18 +171,6 @@ export async function getJobArtifacts(url) {
   const key = "job:" + jobKey(url);
   const res = await chrome.storage.local.get(key);
   return res[key] || {};
-}
-
-// Read-modify-write updates to one key run one at a time. Without this, two saves that overlap
-// (the fit score and tailoring finishing together) each read the old record and the second
-// write drops the first one's changes.
-const locks = new Map();
-function withLock(name, fn) {
-  const run = (locks.get(name) || Promise.resolve()).then(fn, fn);
-  const tail = run.catch(() => {});
-  locks.set(name, tail);
-  tail.then(() => locks.get(name) === tail && locks.delete(name));
-  return run;
 }
 
 export function saveJobArtifacts(url, patch) {
@@ -216,8 +232,19 @@ export async function getQueue() {
   return queue || { items: [], running: false, currentIndex: -1, tabId: null };
 }
 
-export async function saveQueue(queue) {
-  await chrome.storage.local.set({ queue });
+export function saveQueue(queue) {
+  return withLock("queue", () => chrome.storage.local.set({ queue }));
+}
+
+// Changes the queue as it is in storage right now. fn may change it in place or return a new one.
+export function updateQueue(fn) {
+  return withLock("queue", async () => {
+    const queue = await getQueue();
+    const before = JSON.stringify(queue);
+    const next = (await fn(queue)) || queue;
+    if (JSON.stringify(next) !== before) await chrome.storage.local.set({ queue: next }); // only real changes
+    return next;
+  });
 }
 
 function deepMerge(target, src) {
@@ -250,9 +277,7 @@ export async function saveDocuments(documents) {
   await chrome.storage.local.set({ documents });
   // Autofill uploads the default resume, so mirror it onto the profile.
   const def = documents.find((d) => d.kind === "resume" && d.isDefault) || documents.find((d) => d.kind === "resume");
-  const profile = await getProfile();
-  profile.resumePdf = def ? { name: def.name, base64: def.base64 } : null;
-  await saveProfile(profile);
+  await updateProfile((p) => ({ ...p, resumePdf: def ? { name: def.name, base64: def.base64 } : null }));
 }
 
 // ---- Activity (for the daily streak) ----

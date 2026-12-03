@@ -44,6 +44,23 @@ const TRANSLIT = {
   "‐": "-", "‑": "-", "‒": "-", "―": "-", "′": "'", "″": "\"", "✓": "", "✔": "", "◦": "-", "▪": "-", "‣": "-",
 };
 
+// Chinese, Japanese, and Korean characters (Basic Multilingual Plane). Helvetica has none of them,
+// so they're drawn with one of PDF's standard CJK fonts instead (see cjkFont below).
+const CJK_RANGES = [
+  [0x1100, 0x11ff], // Hangul Jamo
+  [0x2e80, 0x2fdf], // CJK radicals
+  [0x3000, 0x30ff], // CJK punctuation, Hiragana, Katakana
+  [0x3100, 0x31ff], // Bopomofo, Hangul compatibility Jamo, Katakana extensions
+  [0x3200, 0x33ff], // enclosed CJK, compatibility
+  [0x3400, 0x4dbf], // CJK extension A
+  [0x4e00, 0x9fff], // CJK unified ideographs
+  [0xac00, 0xd7af], // Hangul syllables
+  [0xf900, 0xfaff], // CJK compatibility ideographs
+  [0xff00, 0xffef], // full- and half-width forms
+];
+export const isCJK = (code) => CJK_RANGES.some(([a, b]) => code >= a && code <= b);
+
+// Text for the page: WinAnsi bytes as single characters, CJK characters kept as themselves (above 0xFF).
 function toWinAnsi(str) {
   let out = "";
   for (const ch of str.normalize("NFC")) {
@@ -52,6 +69,7 @@ function toWinAnsi(str) {
     else if (code >= 32 && code <= 126) out += ch;
     else if (code >= 0xa0 && code <= 0xff) out += ch; // Latin-1 (é, ñ, á...) maps 1:1 in WinAnsi
     else if (code === 9) out += " ";
+    else if (isCJK(code)) out += ch;
     else if (TRANSLIT[ch] !== undefined) out += TRANSLIT[ch];
     else if (code < 32) continue; // other control characters (e.g. form feeds from PDF text)
     else {
@@ -70,6 +88,8 @@ function charWidth(c, bold) {
   if (code === 0x95) return 350;
   if (code === 0x96) return 556;
   if (code === 0x97) return 1000;
+  if (code >= 0xff61 && code <= 0xffdc) return 500; // half-width forms
+  if (code > 0xff) return 1000; // CJK: full width
   return 556;
 }
 
@@ -263,14 +283,43 @@ function buildPdf(pages, title) {
   const pagesId = add(null);
   const fontR = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   const fontB = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-  const infoId = add(`<< /Title (${esc(toWinAnsi(title))}) /Producer (OpenApply) >>`);
+  const infoId = add(`<< /Title ${pdfTextString(title)} /Producer (OpenApply) >>`);
+
+  // CJK text (a name in Chinese, Japanese, or Korean) uses PDF's standard CJK fonts, added only
+  // when the document has some. Each run gets the font for its script (see cjkFamily).
+  const allText = pages.flatMap((ops) => ops.filter((o) => o.kind === "text").map((o) => o.s)).join("");
+  const hasKana = KANA_RE.test(allText);
+  const cjkFonts = new Map(); // family -> { res: "F3" | "F4" | "F5", codes: Set }
+  const runsOf = (s) => s.match(/[\u0000-ÿ]+|[ᄀ-ᇿ㄰-㆏가-힯]+|[^\u0000-ÿᄀ-ᇿ㄰-㆏가-힯]+/g) || [];
+  for (const run of runsOf(allText)) {
+    if (run.charCodeAt(0) <= 0xff) continue;
+    const fam = cjkFamily(run, hasKana);
+    if (!cjkFonts.has(fam)) cjkFonts.set(fam, { res: "F" + (3 + cjkFonts.size), codes: new Set() });
+    for (const c of run) cjkFonts.get(fam).codes.add(c.charCodeAt(0));
+  }
+  for (const [fam, entry] of cjkFonts) {
+    const f = CJK_FONTS[fam];
+    const desc = add(`<< /Type /FontDescriptor /FontName /${f.name} /Flags 6 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 880 /StemV 93 >>`);
+    const cid = add(`<< /Type /Font /Subtype /CIDFontType0 /BaseFont /${f.name} /CIDSystemInfo << /Registry (Adobe) /Ordering (${f.ordering}) /Supplement ${f.supplement} >> /FontDescriptor ${desc} 0 R /DW 1000 >>`);
+    const cmap = toUnicodeCMap([...entry.codes]);
+    const toUni = add(`<< /Length ${cmap.length} >>\nstream\n${cmap}endstream`);
+    entry.id = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${f.name} /Encoding /${f.encoding} /DescendantFonts [${cid} 0 R] /ToUnicode ${toUni} 0 R >>`);
+  }
+  const fontRes = [...cjkFonts.values()].map((e) => ` /${e.res} ${e.id} 0 R`).join("");
 
   const pageIds = [];
   for (const ops of pages) {
     let stream = "";
     for (const op of ops) {
       if (op.kind === "text") {
-        stream += `BT /${op.bold ? "F2" : "F1"} ${op.size.toFixed(2)} Tf ${op.x.toFixed(2)} ${op.y.toFixed(2)} Td (${esc(op.s)}) Tj ET\n`;
+        // One text object; Helvetica and CJK runs follow each other (each Tj moves the pen along).
+        let shown = "";
+        for (const run of runsOf(op.s)) {
+          shown += run.charCodeAt(0) > 0xff
+            ? `/${cjkFonts.get(cjkFamily(run, hasKana)).res} ${op.size.toFixed(2)} Tf <${utf16Hex(run)}> Tj `
+            : `/${op.bold ? "F2" : "F1"} ${op.size.toFixed(2)} Tf (${esc(run)}) Tj `;
+        }
+        stream += `BT ${op.x.toFixed(2)} ${op.y.toFixed(2)} Td ${shown}ET\n`;
       } else if (op.kind === "line") {
         stream += `0.6 w 0.3 G ${op.x1} ${op.y.toFixed(2)} m ${op.x2} ${op.y.toFixed(2)} l S 0 G\n`;
       }
@@ -279,7 +328,7 @@ function buildPdf(pages, title) {
     pageIds.push(
       add(
         `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] ` +
-          `/Resources << /Font << /F1 ${fontR} 0 R /F2 ${fontB} 0 R >> >> /Contents ${contentId} 0 R >>`
+          `/Resources << /Font << /F1 ${fontR} 0 R /F2 ${fontB} 0 R${fontRes} >> >> /Contents ${contentId} 0 R >>`
       )
     );
   }
@@ -300,6 +349,50 @@ function buildPdf(pages, title) {
   const bytes = new Uint8Array(out.length);
   for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 0xff;
   return bytes;
+}
+
+// PDF's standard CJK fonts aren't embedded (no font file to ship): the viewer supplies a matching
+// system font (checked in Chrome's viewer; Acrobat may ask to install its Asian font pack). The Unicode encodings (Uni*-UCS2-H) take
+// the characters' own codes. Each font only has its own language's characters (the Korean one has
+// no simplified Chinese), so a run's script picks its font: Hangul -> Korean; Chinese characters and
+// kana -> Japanese in a document with kana, otherwise Chinese (which also covers traditional forms).
+const CJK_FONTS = {
+  ko: { name: "HYSMyeongJo-Medium", ordering: "Korea1", supplement: 1, encoding: "UniKS-UCS2-H" },
+  ja: { name: "HeiseiMin-W3", ordering: "Japan1", supplement: 2, encoding: "UniJIS-UCS2-H" },
+  zh: { name: "STSong-Light", ordering: "GB1", supplement: 2, encoding: "UniGB-UCS2-H" },
+};
+const KANA_RE = /[぀-ヿㇰ-ㇿｦ-ﾟ]/;
+const cjkFamily = (run, hasKana) => (/^[ᄀ-ᇿ㄰-㆏가-힯]/.test(run) ? "ko" : hasKana ? "ja" : "zh");
+
+const hex4 = (n) => n.toString(16).toUpperCase().padStart(4, "0");
+const utf16Hex = (s) => [...s].map((c) => hex4(c.charCodeAt(0))).join("");
+
+// Maps each 2-byte code back to its Unicode character, so the text copies and parses (ATS resume
+// parsers read it) as the real characters. A bfrange may only vary its last byte, hence one per block.
+function toUnicodeCMap(codes) {
+  const blocks = [...new Set(codes.map((c) => c >> 8))].sort((a, b) => a - b);
+  const ranges = blocks.map((b) => `<${hex4(b << 8)}> <${hex4((b << 8) | 0xff)}> <${hex4(b << 8)}>`);
+  const chunks = [];
+  for (let i = 0; i < ranges.length; i += 100) chunks.push(`${ranges.slice(i, i + 100).length} beginbfrange\n${ranges.slice(i, i + 100).join("\n")}\nendbfrange\n`);
+  return (
+    "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n" +
+    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /OpenApply-UCS2 def\n/CMapType 2 def\n" +
+    "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n" +
+    chunks.join("") +
+    "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+  );
+}
+
+// A PDF text string for the document info (title): plain when it's Latin-1, UTF-16 otherwise.
+function pdfTextString(s) {
+  const str = String(s || "").normalize("NFC");
+  if (/^[\u0000-ÿ]*$/.test(str)) return `(${esc(toWinAnsi(str))})`;
+  return `<FEFF${[...str].map((c) => {
+    const cp = c.codePointAt(0);
+    if (cp <= 0xffff) return hex4(cp);
+    const v = cp - 0x10000;
+    return hex4(0xd800 + (v >> 10)) + hex4(0xdc00 + (v & 0x3ff));
+  }).join("")}>`;
 }
 
 // A safe upload file name that always ends in ".pdf" (ATS uploaders check the extension).

@@ -32,8 +32,9 @@ src/content/core.js        global `OA` namespace: field collection, label detect
                            React-safe value setters, combobox handling, file upload, rule-based profile mapping
 src/content/sections.js    repeatable sections engine (work experience / education): config-driven "Add another" + per-entry fill
 src/content/adapters/*.js  one adapter per site, registered via OA.registerAdapter()
-src/content/content.js     fill pipeline, review banner, submit detection, queue auto-run, side panel messages
-src/content/content.css    field outlines (green filled / purple AI / yellow missing) + banner
+src/content/content.js     fill pipeline, submit detection, answer learning, queue auto-run, side panel messages
+                           (no on-page pop-ups: progress, results, and problems all go to the side panel)
+src/content/content.css    field outlines (green filled / purple AI / yellow missing) + the reveal pulse
 src/lib/jobs.js            job sources: community listings.json feeds + followed companies (public Greenhouse/Lever/Ashby
                            APIs), description fetchers (incl. Workday CXS JSON), local relevance ranking
 src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y keywords found on your resume"
@@ -77,7 +78,7 @@ To add a site: write the adapter, add it to `manifest.json` (matches + js), add 
 3. Fill repeatable sections (`OA.fillSections`): click "Add another" until there's one entry per profile item, then fill each. Fields inside a filled entry (`[data-oa-section]`) are skipped by the rules and the AI.
 4. Fill from rules (`OA.ruleValue`, the `RULES` array in core.js). Order matters: sponsorship comes before authorization, and EEO comes before name rules.
 5. Send everything left over to `answerQuestions` (AI) with options read from selects, radios, and comboboxes.
-6. Mark required-but-empty fields, show the review banner, and report `filled` to the background.
+6. Mark required-but-empty fields, keep the result for the side panel (`lastFill`, returned by `oa:detect` so it survives tab switches), watch unanswered questions to learn the user's answers, and report `filled` to the background.
 7. Queue mode only: advance Workday steps, or auto-submit if enabled and nothing is missing.
 
 ### Dashboard and resume data
@@ -92,7 +93,10 @@ To add a site: write the adapter, add it to `manifest.json` (matches + js), add 
 These are keyed by `jobKey(url)`, which strips the query, hash, and any trailing `/apply...` or `/application...`, so a posting page and its form share one record (tailored resume text and PDF, cover letter, match score, scraped job info). The job description is captured on the posting page and reused on the form page.
 
 ### Queue
-The queue lives in `chrome.storage.local.queue`. `advanceQueue()` creates the tab at `about:blank`, **saves `tabId` before navigating** (this fixed a race), then navigates. Content scripts call `contentReady`, and the background replies `autoRun: true` if the tab is the queue tab. Submit detection uses a `sessionStorage` flag plus `isConfirmation()` on the next page, then `submitted` moves the queue forward.
+The queue lives in `chrome.storage.local.queue`. `advanceQueue()` creates the tab at `about:blank`, **saves `tabId` before navigating** (this fixed a race), then navigates. Content scripts call `contentReady`, and the background replies `autoRun: true` if the tab is the queue tab. Submit detection uses a `sessionStorage` flag plus `isConfirmation()` on the next page, then `submitted` moves the queue forward. A job waiting on the user (Workday sign-in) stays `running` with an `item.note` (`queueNote`), shown in Autopilot and the side panel.
+
+### Storage writes
+Read-modify-write goes through `withLock` in `storage.js` (the Web Locks API, shared by the service worker and every extension page). Use `updateProfile(fn)` and `updateQueue(fn)` instead of reading, changing, and saving the whole object: a page's copy can be older than an answer the background just learned. `advanceQueue()` takes the queue lock itself, so call it after a handler's `updateQueue` finishes, never inside one.
 
 ## Commands
 
@@ -108,7 +112,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 - Mock pages are served by a local **threaded** HTTPS server, with `--host-resolver-rules` mapping the real ATS hostnames so manifest matches fire. Playwright `route()` doesn't reliably intercept tabs created by the extension. A single-threaded server deadlocks on keep-alive TLS.
 - Pass `--no-proxy-server` and strip proxy env vars, or the mapped hosts fail with `ERR_TUNNEL_CONNECTION_FAILED`.
 - **Never `time.sleep()` in the sync Playwright API while routes are active.** It blocks route handlers (the Anthropic mock), so use `page.wait_for_timeout()`.
-- `window.*` from `page.evaluate` is the main world, not the content script's isolated world. Check DOM effects instead (e.g. `#oa-banner`).
+- `window.*` from `page.evaluate` is the main world, not the content script's isolated world. Check DOM effects instead (e.g. the `oa-filled` outlines).
 
 ## Known gaps / next steps (priority order)
 

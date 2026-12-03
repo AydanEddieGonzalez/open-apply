@@ -757,8 +757,13 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
 .stage-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--line-strong)); }
 
 /* Board: one column per stage; drag cards between them. */
-.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(232px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 6px; align-items: start; }
-.board-col { background: var(--sunken); border-radius: var(--r-card); padding: 10px; min-height: 380px; transition: background-color var(--t-ui) var(--ease), box-shadow var(--t-ui) var(--ease); }
+/* Seven stages fit side by side on a 1366px+ screen. Narrower, the board scrolls sideways and the
+   edge that has more columns past it fades out, so it's clear there's more. */
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(168px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 6px; align-items: start; }
+.board.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+.board.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); }
+.board.more-left.more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
+.board-col { background: var(--sunken); border-radius: var(--r-card); padding: 8px; min-width: 0; min-height: 380px; transition: background-color var(--t-ui) var(--ease), box-shadow var(--t-ui) var(--ease); }
 .board-col.drop-on { background: var(--brand-softer); box-shadow: inset 0 0 0 2px var(--brand); }
 .board-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 10px; }
 .board-head strong { font-size: 0.9375rem; }
@@ -766,7 +771,7 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
 .board-cards { display: flex; flex-direction: column; gap: 8px; }
 .board-empty { border: 1.5px dashed var(--line-strong); border-radius: 12px; padding: 22px 10px; text-align: center; color: var(--muted); font-size: 0.8125rem; }
 .board-card {
-  display: flex; gap: 10px; align-items: flex-start; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+  display: flex; gap: 8px; align-items: flex-start; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px;
   cursor: grab; box-shadow: var(--shadow); transition: border-color var(--t-ui) var(--ease), box-shadow var(--t-ui) var(--ease), transform var(--t-press) var(--ease), opacity var(--t-ui) ease;
 }
 .board-card:hover { border-color: var(--line-strong); box-shadow: 0 6px 18px -10px rgba(16, 24, 32, 0.25); }
