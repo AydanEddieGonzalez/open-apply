@@ -17,6 +17,8 @@ import {
   computeStreak,
   dayStr,
   getHiddenJobs,
+  getInboxState,
+  updateInboxState,
 } from "./lib/storage.js";
 import { relevance, matchesPrefs } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
@@ -25,6 +27,8 @@ import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScor
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { resumeHash } from "./lib/fit.js";
 import { cleanTailoredResume } from "./lib/resume.js";
+import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
+import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
@@ -45,10 +49,52 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await setupPanels();
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
   removeSensitiveAnswers();
+  resumeInboxCheck();
 });
 chrome.runtime.onStartup.addListener(() => {
   setupPanels();
   removeSensitiveAnswers();
+  resumeInboxCheck();
+});
+
+// ---------------- Inbox check (opt-in) ----------------
+const INBOX_ALARM = "inboxCheck";
+const GMAIL_ORIGINS = { origins: ["https://mail.google.com/*"] };
+const HOUR = 60 * 60 * 1000;
+
+// Runs a check only when the Gmail host permission is granted (the user can revoke it in Chrome).
+// Without it nothing is fetched and the problem is recorded for Settings to show.
+async function checkInbox() {
+  const allowed = await chrome.permissions?.contains?.(GMAIL_ORIGINS).catch(() => false);
+  let result;
+  if (!allowed) {
+    result = { at: Date.now(), ok: false, found: 0, moved: 0, error: "Allow Gmail access in Settings." };
+    const settings = await getSettings();
+    if (settings.inboxCheck) await updateInboxState((s) => ({ ...s, lastCheck: result }));
+    else result = { ...result, error: "Inbox check is off." };
+    return result;
+  }
+  result = await runInboxCheck();
+  if (result.moved) {
+    broadcast({ type: "trackerChanged" });
+    broadcast({ type: "inboxChanged" });
+  }
+  return result;
+}
+
+// Install and browser start: bring the hourly alarm back, and catch up if the last check is stale.
+async function resumeInboxCheck() {
+  try {
+    const settings = await getSettings();
+    if (!settings.inboxCheck) return;
+    await chrome.alarms?.create(INBOX_ALARM, { periodInMinutes: 60 });
+    const { lastCheck } = await getInboxState();
+    if (!lastCheck || Date.now() - lastCheck.at > HOUR) await checkInbox();
+  } catch {}
+}
+
+chrome.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === INBOX_ALARM) return checkInbox().catch(() => {});
 });
 
 // ---------------- Side panel, one per tab ----------------
@@ -314,10 +360,50 @@ const handlers = {
       const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(app.url));
       if (!existing?.appliedAt) app = { ...app, appliedAt: Date.now() };
     }
+    // A stage the user sets clears the "Checked by AI" flag. (AI moves and undo skip this handler.)
+    if (app.status) {
+      const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(app.url));
+      if (existing && existing.status !== app.status) app = { ...app, aiChecks: [] };
+    }
     return upsertApplication(app);
   },
   async untrack({ url }) {
     return removeApplication(url);
+  },
+
+  // ---------- Inbox check ----------
+  async inboxAccounts() {
+    if (!(await chrome.permissions?.contains?.(GMAIL_ORIGINS))) throw new Error("Allow Gmail access first.");
+    return findAccounts();
+  },
+  async inboxSetEnabled({ enabled, account }) {
+    const settings = await getSettings();
+    const next = { ...settings, inboxCheck: !!enabled, inboxAccount: enabled ? account || settings.inboxAccount : settings.inboxAccount };
+    await saveSettings(next);
+    if (enabled) {
+      await chrome.alarms?.create(INBOX_ALARM, { periodInMinutes: 60 });
+      await checkInbox();
+    } else {
+      await chrome.alarms?.clear(INBOX_ALARM);
+    }
+    return next;
+  },
+  async inboxCheckNow() {
+    return checkInbox();
+  },
+  async inboxState() {
+    return getInboxState();
+  },
+  async inboxUndo({ url }) {
+    const app = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
+    const patch = app && undoPatch(app, Date.now());
+    if (!patch) throw new Error("Nothing to undo.");
+    const tracker = await upsertApplication(patch);
+    broadcast({ type: "trackerChanged" });
+    return tracker;
+  },
+  async inboxSeen() {
+    return updateInboxState((s) => ({ ...s, seenAt: Date.now() }));
   },
 
   // ---------- Content script lifecycle ----------

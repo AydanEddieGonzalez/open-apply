@@ -14,6 +14,9 @@ const updatedListeners = new Set();
 const removedListeners = [];
 const injected = [];
 let allUrls = false;
+let mailAccess = false;
+const alarmCalls = [];
+let alarmListener;
 
 const event = (set) => ({ addListener: (f) => set.add?.(f) ?? set.push(f), removeListener: (f) => set.delete?.(f) });
 globalThis.chrome = {
@@ -50,7 +53,16 @@ globalThis.chrome = {
     onUpdated: event(updatedListeners),
     onRemoved: event(removedListeners),
   },
-  permissions: { contains: async () => allUrls },
+  permissions: {
+    contains: async ({ origins } = {}) => (origins?.includes("https://mail.google.com/*") ? mailAccess : allUrls),
+    request: async () => mailAccess,
+  },
+  alarms: {
+    create: async (name, info) => alarmCalls.push(["create", name, info]),
+    clear: async (name) => alarmCalls.push(["clear", name]),
+    get: async () => null,
+    onAlarm: { addListener: (f) => (alarmListener = f) },
+  },
   scripting: {
     insertCSS: async () => {},
     executeScript: async ({ target }) => injected.push(target.tabId),
@@ -74,6 +86,8 @@ beforeEach(() => {
   updatedListeners.clear();
   injected.length = 0;
   allUrls = false;
+  mailAccess = false;
+  alarmCalls.length = 0;
 });
 
 const items = (...urls) => urls.map((url) => ({ url, status: "pending" }));
@@ -263,4 +277,67 @@ test("leaving a job site closes that tab's panel, even after the worker restarte
   await send({ type: "applyTab", tabId: 8, url: "https://jobs.lever.co/acme/9" }).catch(() => {});
   await fire(8, { url: "https://careers.acme.com/jobs/9" });
   assert.equal(panelCalls.filter((o) => o.enabled === false).length, 0, "Apply tab keeps its panel");
+});
+
+// ---------- Inbox check wiring ----------
+const feedXml = '<feed><title>Gmail - Inbox for me@x.com</title></feed>';
+const fetchCalls = [];
+function stubGmail() {
+  fetchCalls.length = 0;
+  globalThis.fetch = async (url) => {
+    fetchCalls.push(url);
+    return { ok: true, status: 200, text: async () => feedXml };
+  };
+}
+
+test("inboxSetEnabled creates and clears the alarm", async () => {
+  stubGmail();
+  mailAccess = true;
+  const s = await send({ type: "inboxSetEnabled", enabled: true, account: { index: 0, address: "me@x.com" } });
+  assert.equal(s.inboxCheck, true);
+  assert.deepEqual(s.inboxAccount, { index: 0, address: "me@x.com" });
+  assert.deepEqual(alarmCalls[0], ["create", "inboxCheck", { periodInMinutes: 60 }]);
+  assert.ok(fetchCalls.some((u) => u.includes("/feed/atom")), "ran a check");
+  const off = await send({ type: "inboxSetEnabled", enabled: false });
+  assert.equal(off.inboxCheck, false);
+  assert.deepEqual(alarmCalls.at(-1), ["clear", "inboxCheck"]);
+});
+
+test("without the Gmail permission nothing is fetched and the check says why", async () => {
+  stubGmail();
+  store.settings = { inboxCheck: true, inboxAccount: { index: 0, address: "me@x.com" } };
+  const r = await send({ type: "inboxCheckNow" });
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, "Allow Gmail access in Settings.");
+  assert.equal((await send({ type: "inboxState" })).lastCheck.error, "Allow Gmail access in Settings.");
+  await alarmListener({ name: "inboxCheck" });
+  assert.equal(fetchCalls.length, 0, "the alarm respects it too");
+  await assert.rejects(send({ type: "inboxAccounts" }), /Allow Gmail access first\./);
+});
+
+test("a stage the user sets clears the AI flag", async () => {
+  const url = "https://a.co/job/1";
+  const checks = [{ prevStatus: "Applied", at: 1 }];
+  store.tracker = [{ url, title: "T", company: "C", status: "Interviewing", aiChecks: checks }];
+  let t = await send({ type: "track", app: { url, notes: "hi" } });
+  assert.deepEqual(t[0].aiChecks, checks, "notes only keeps the flag");
+  t = await send({ type: "track", app: { url, status: "Interviewing" } });
+  assert.deepEqual(t[0].aiChecks, checks, "same status keeps the flag");
+  t = await send({ type: "track", app: { url, status: "Offer" } });
+  assert.deepEqual(t[0].aiChecks, []);
+});
+
+test("inboxUndo restores the previous stage", async () => {
+  const url = "https://a.co/job/2";
+  store.tracker = [{ url, title: "T", company: "C", status: "Rejected", aiChecks: [{ prevStatus: "Applied", at: 1 }] }];
+  const t = await send({ type: "inboxUndo", url });
+  assert.equal(t[0].status, "Applied");
+  assert.deepEqual(t[0].aiChecks, []);
+  await assert.rejects(send({ type: "inboxUndo", url }), /Nothing to undo\./);
+});
+
+test("inboxSeen stamps seenAt", async () => {
+  const st = await send({ type: "inboxSeen" });
+  assert.ok(st.seenAt > 0);
 });
