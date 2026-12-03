@@ -4,7 +4,7 @@ manifest's content scripts match). The Anthropic API is mocked too.
 
 Run: python3 tests/e2e.py
 """
-import json, os, sys, tempfile, time, ssl, subprocess, threading, struct, zlib
+import json, os, re, shutil, sys, tempfile, time, ssl, subprocess, threading, struct, zlib
 from http.server import ThreadingHTTPServer as HTTPServer, BaseHTTPRequestHandler
 from playwright.sync_api import sync_playwright
 
@@ -156,6 +156,10 @@ def mock_anthropic(route):
             else:
                 answers.append({"id": q["id"], "value": ""})
         text = json.dumps({"answers": answers})
+    elif "Decide what this email says about the candidate's applications" in prompt:
+        urls = re.findall(r"^- url: (\S+)", prompt, re.M)
+        text = json.dumps({"jobUrl": next((u for u in urls if "acme-co" in u), None), "stage": "Rejected", "confidence": "high",
+                           "reason": "We have decided to move forward with other candidates."})
     elif "Score how well this candidate fits" in prompt:
         text = json.dumps({"score": 82, "verdict": "apply", "strengths": ["Python and PyTorch match"], "gaps": ["No Docker"]})
     else:
@@ -548,9 +552,30 @@ def png(size, rgb=(23, 128, 79)):
 # anything else is a 404 with a grey placeholder image, like the real service.
 ICONS = {"/ip3/globex.com.ico": png(64), "/ip3/initech.com.ico": png(16)}
 
+# Mock Gmail (mail.google.com is mapped to the mock server): the Atom feed for account 0 only, and the
+# printable thread view for any message id. Every request is logged so tests can prove what was (not) fetched.
+def _fixture(name):
+    with open(os.path.join(ROOT, "tests", "fixtures", name), encoding="utf-8") as f:
+        return f.read()
+GMAIL_FEED = _fixture("gmail-feed.xml")
+GMAIL_PRINT = _fixture("gmail-print.html")
+MAIL_REQUESTS = []  # full request paths (with query) under /mail/
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path.startswith("/mail/"):
+            MAIL_REQUESTS.append(self.path)
+            body, ctype = None, "text/plain"
+            if path == "/mail/u/0/feed/atom":
+                body, ctype = GMAIL_FEED, "application/atom+xml"
+            elif path == "/mail/u/0/" and "view=pt" in self.path:
+                body, ctype = GMAIL_PRINT, "text/html"
+            self.send_response(200 if body else 404)
+            self.send_header("content-type", ctype)
+            self.end_headers()
+            self.wfile.write((body or "not found").encode())
+            return
         if path.startswith("/ip3/"):
             body = ICONS.get(path) or png(48, (200, 200, 200))  # the real 404 carries a full-size placeholder
             self.send_response(200 if path in ICONS else 404)
@@ -589,13 +614,22 @@ def main():
         if not cond: failures.append(msg)
 
     port = start_mock_server()
-    with sync_playwright() as p, tempfile.TemporaryDirectory() as udd:
+    with sync_playwright() as p, tempfile.TemporaryDirectory() as udd, tempfile.TemporaryDirectory() as ext_copy:
+        # Gmail access is an optional host permission, which needs a click on a browser dialog to grant, so
+        # headless can't. Load a temporary copy whose manifest lists it under host_permissions. The repo's
+        # manifest.json is never touched.
+        shutil.copytree(os.path.join(ROOT, "src"), os.path.join(ext_copy, "src"))
+        with open(os.path.join(ROOT, "manifest.json"), encoding="utf-8") as f:
+            manifest = json.load(f)
+        manifest["host_permissions"].append("https://mail.google.com/*")
+        with open(os.path.join(ext_copy, "manifest.json"), "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2)
         ctx = p.chromium.launch_persistent_context(udd, headless=True, channel="chromium", ignore_https_errors=True, args=[
-            f"--disable-extensions-except={ROOT}", f"--load-extension={ROOT}",
+            f"--disable-extensions-except={ext_copy}", f"--load-extension={ext_copy}",
             f"--host-resolver-rules=MAP job-boards.greenhouse.io 127.0.0.1:{port}, MAP jobs.lever.co 127.0.0.1:{port}, "
             f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
             f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
-            f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}",
+            f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}",
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -1366,6 +1400,112 @@ def main():
         st = sp.inner_text("#apply-status")
         check("Storage is full" in st, f"#45 a failed save shows in the side panel ({st!r})")
         sp.close(); orphan.close()
+
+        # ---------- Inbox check: Gmail feed -> local match -> AI -> tracker move, with undo ----------
+        real_tracker = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker")
+        acme_url = "https://job-boards.greenhouse.io/acme-co/jobs/77"
+        sw.evaluate("""async (u) => { await chrome.storage.local.remove('inbox'); await chrome.storage.local.set({ tracker: [
+            { url: u, title: 'Software Engineer Intern', company: 'Acme & Co', status: 'Applied', appliedAt: Date.now() - 5 * 86400000, createdAt: Date.now() - 5 * 86400000 },
+            { url: 'https://job-boards.greenhouse.io/globex/jobs/7', title: 'Machine Learning Intern', company: 'Globex', status: 'Applied', appliedAt: Date.now() - 3 * 86400000, createdAt: Date.now() - 3 * 86400000 }] }); }""", acme_url)
+        send = lambda m: (ext.evaluate("(m) => chrome.runtime.sendMessage(m)", m) or {}).get("data")
+        accounts = send({"type": "inboxAccounts"})
+        check(accounts == [{"index": 0, "address": "you@example.com"}], f"inbox: the signed-in Gmail account is found ({accounts})")
+        ai_before = len(llm_calls)
+        send({"type": "inboxSetEnabled", "enabled": True, "account": accounts[0] if accounts else None})
+        lc = send({"type": "inboxState"}).get("lastCheck") or {}
+        check(lc.get("ok") and lc.get("found") == 1 and lc.get("moved") == 1, f"inbox: check ran, one email matched and one job moved ({lc})")
+        get_acme = lambda: next(t for t in sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker") if t["url"] == acme_url)
+        a = get_acme()
+        check(a["status"] == "Rejected" and a["history"][-1]["status"] == "Rejected" and a["history"][-1].get("ai") is True,
+              f"inbox: the tracked job moved to Rejected, history marked as AI ({a['status']})")
+        check(len(a.get("aiChecks", [])) == 1 and a["aiChecks"][0]["prevStatus"] == "Applied", "inbox: the move is logged with the status it replaced")
+        check(sum("Decide what this email says" in c for c in llm_calls[ai_before:]) == 1, "inbox: exactly one email was sent to the AI")
+        prints = [r for r in MAIL_REQUESTS if "view=pt" in r]
+        check(len(prints) == 1 and "th=18c2f0a1b2c3d4e5" in prints[0], f"inbox privacy: only the matched email was opened ({prints})")
+        check(not any("18c2f0a1b2c3d4e6" in r for r in MAIL_REQUESTS), "inbox privacy: the unmatched entry's print view was never requested")
+
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+        card = app.locator(".board-col[data-stage='Rejected'] .board-card", has_text="Software Engineer Intern")
+        check(card.count() == 1 and card.locator(".ai-flag").inner_text() == "Checked by AI", "inbox: tracker card shows the Checked by AI flag")
+        check(app.locator(".board-card", has_text="Machine Learning Intern").locator(".ai-flag").count() == 0, "inbox: untouched jobs have no flag")
+
+        # Pressing the flag and moving must not drag the card.
+        def flag_center():
+            b = card.locator(".ai-flag").bounding_box()
+            return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        cls = lambda: card.evaluate("e => [e.classList.contains('dragging'), e.getAttribute('draggable')]")
+        def press_flag_and_move(path):
+            fx, fy = flag_center()
+            app.mouse.move(fx, fy); app.mouse.down()
+            for dx, dy in path:
+                app.mouse.move(fx + dx, fy + dy)
+            during = cls()
+            app.mouse.up(); app.wait_for_timeout(200)
+            if app.locator(".drawer").count():  # a release over the card counts as a click on it
+                app.keyboard.press("Escape"); app.wait_for_timeout(400)
+            return during, cls()
+        during, after = press_flag_and_move([(4, -3), (10, -8), (20, -14), (30, -20)])
+        check(during == [False, "false"], f"inbox drag: pressing the flag and moving never starts a drag ({during})")
+        check(after == [False, "true"] and get_acme()["status"] == "Rejected", f"inbox drag: draggable again after release, status unchanged ({after})")
+        during, after = press_flag_and_move([(5, 5), (60, 40), (200, 120)])
+        check(during[0] is False and after == [False, "true"] and get_acme()["status"] == "Rejected",
+              f"inbox drag: released outside the card, draggable restored, status unchanged ({during}, {after})")
+
+        # The popover.
+        card.locator(".ai-flag").click()
+        app.wait_for_selector(".ai-pop")
+        pop = app.inner_text(".ai-pop")
+        check("Update on your application to Acme & Co" in pop and "move forward with other candidates" in pop and "Open in Gmail" in pop,
+              f"inbox: the flag's popover shows the subject, reason, and Open in Gmail ({pop[:80]!r})")
+        href = app.get_attribute(".ai-pop a", "href")
+        check(href == "https://mail.google.com/mail/u/0/#all/18c2f0a1b2c3d4e5", f"inbox: Open in Gmail links to the thread ({href})")
+
+        # Undo restores it.
+        app.click(".ai-pop button:has-text('Undo')")
+        app.wait_for_function("() => document.querySelector(\".board-col[data-stage='Applied'] .board-card[data-url$='acme-co/jobs/77']\")", timeout=5000)
+        a = get_acme()
+        check(a["status"] == "Applied" and not a.get("aiChecks") and app.locator(".ai-flag").count() == 0,
+              f"inbox: Undo moves the job back to Applied and drops the flag ({a['status']})")
+
+        # Dragging a flagged card by its title still works.
+        def recheck():
+            sw.evaluate("() => chrome.storage.local.remove('inbox')")
+            return send({"type": "inboxCheckNow"})
+        r = recheck()
+        check(r.get("ok") and r.get("moved") == 1, f"inbox: a second check moves it again ({r})")
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+        card = app.locator(".board-col[data-stage='Rejected'] .board-card", has_text="Software Engineer Intern")
+        card.locator(".board-card-title").drag_to(app.locator(".board-col[data-stage='Interviewing']"))
+        app.wait_for_function("() => document.querySelector(\".board-col[data-stage='Interviewing'] .board-card[data-url$='acme-co/jobs/77']\")", timeout=5000)
+        check(get_acme()["status"] == "Interviewing", "inbox drag: dragging a flagged card by its title still moves it")
+        sw.evaluate("""async (u) => { const { tracker } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: tracker.map((t) => t.url === u ? { ...t, status: 'Applied', aiChecks: [] } : t) }); }""", acme_url)
+
+        # Home: While you were away.
+        r = recheck()
+        check(r.get("ok") and r.get("moved") == 1, "inbox: a third check moves it for Home")
+        app.goto(base + "#home"); app.wait_for_selector(".away-card")
+        away = app.inner_text(".away-card")
+        check("While you were away" in away and "Acme & Co" in away and "Rejected" in away, f"inbox: Home shows While you were away ({away[:80]!r})")
+        app.locator(".away-card li button:has-text('Undo')").click()
+        app.wait_for_function("() => !document.querySelector('.away-card')", timeout=5000)
+        check(get_acme()["status"] == "Applied", "inbox: Undo on a Home row restores the job and the row goes away")
+        r = recheck()
+        check(r.get("ok") and r.get("moved") == 1, f"inbox: a fourth check moves it for Got it ({r})")
+        app.reload(); app.wait_for_selector(".away-card")  # Home builds the card on load, so reopen it
+        app.click(".away-card button:has-text('Got it')")
+        app.wait_for_timeout(400)
+        check(app.locator(".away-card").count() == 0, "inbox: Got it hides the card")
+        app.reload(); app.wait_for_selector(".home-band"); app.wait_for_timeout(500)
+        check(app.locator(".away-card").count() == 0, "inbox: the card stays hidden after reload")
+        check(not any("18c2f0a1b2c3d4e6" in r for r in MAIL_REQUESTS), "inbox privacy: after every check, the unmatched print view was never requested")
+
+        # Off means no Gmail requests; then put the tracker and settings back.
+        send({"type": "inboxSetEnabled", "enabled": False})
+        n = len(MAIL_REQUESTS)
+        r = send({"type": "inboxCheckNow"})
+        check(len(MAIL_REQUESTS) == n and not r.get("ok"), f"inbox: off means no Gmail requests ({r})")
+        sw.evaluate("""async ([t, s]) => { await chrome.storage.local.remove('inbox'); await chrome.storage.local.set({ tracker: t, settings: s }); }""", [real_tracker, SETTINGS])
 
         ext.reload(); ext.wait_for_timeout(600)
         ext.click("nav button[data-tab=tracker]"); ext.wait_for_timeout(400)

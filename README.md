@@ -10,6 +10,7 @@
 - **Auto-apply queue**: paste a list of job links, and it opens, tailors, and fills each one in turn
 - **Review gate**: it **stops before submit** by default. Nothing gets sent until you click Submit
 - **Tracker** with statuses and CSV export
+- **Inbox check** (opt-in): once an hour, your AI reads replies from companies you applied to and moves the job in your tracker (Screen, Interviewing, Offer, or Rejected). Every move is flagged "Checked by AI" and can be undone
 - **Dashboard** with Matches, Jobs, Autopilot, Tracker, Documents, and Profile, plus a daily streak and keyword match on every job
 
 Jobs come from public community internship and new-grad lists (updated daily) and from companies you follow, read live from their public Greenhouse, Lever, and Ashby job boards. No account and no server.
@@ -56,6 +57,7 @@ Every prompt tells the model never to invent employers, titles, dates, skills, t
 - Your profile, resume, keys, and tracker live only in `chrome.storage.local` on your machine.
 - AI requests go **directly** from your browser to the provider you picked. There's no OpenApply server.
 - Export (Settings → Data) leaves your API keys out.
+- With Inbox check on, OpenApply reads your Gmail's unread list on your machine, and only emails from companies in your tracker are sent to your AI provider. It never writes to Gmail.
 - Job listings are plain GET requests for public postings (GitHub raw files and the ATS job-board APIs). Nothing about you is sent.
 
 ## Site notes
@@ -69,10 +71,6 @@ Every prompt tells the model never to invent employers, titles, dates, skills, t
 | Other sites | ⚙️ | Settings → Data → "Allow on all sites", then "Try OpenApply on this page" |
 
 LinkedIn Easy Apply isn't supported on purpose, since automating it violates LinkedIn's terms and can get accounts restricted.
-
-## In progress
-
-**Inbox check (opt-in).** Each morning, OpenApply looks through the last 24 hours of your Gmail for replies from companies you've applied to. Your AI key reads each reply and moves the job in your tracker (Screen, Interviewing, Offer, or Rejected), with a "Checked by AI" flag so you know it wasn't you. You can undo any move. It's off unless you turn it on, and only emails from companies in your tracker are ever read by the AI.
 
 ## Development
 

@@ -48,12 +48,16 @@ src/app/                   full-tab dashboard (Simplify-style layout): app.js ha
 src/sidepanel/             on-page copilot: Apply / Queue / Tracker tabs
 tests/unit.test.mjs        node:test, covering the PDF writer, jobKey, and JSON parsing
 tests/dashboard.test.mjs   keywords, resume sections, job source parsing, relevance, streak
+src/lib/inbox.js            Inbox check parsing: Gmail Atom feed, print view to text, matchEntry, decideMove, aiMovePatch/undoPatch (regex only)
+src/lib/inbox-run.js        runInboxCheck(): feed -> local match -> print view for matches -> AI -> tracker move; findAccounts()
 src/lib/csv.js             tracker CSV export (shared by dashboard + side panel; guards against formula injection)
 src/lib/answers.js         Common questions (profile.answers): built-in list, question matching, merging answers learned on submit
 src/lib/tracker.js         tracker stages (Saved -> Applied -> Screen -> Interviewing -> Offer -> Accepted, Rejected, Archived), status history, job paths, Sankey flow data, pipeline stats
 tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
 tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scripts into a fake window
 tests/background.test.mjs  background.js against an in-memory chrome.* mock (queue, tracker, fit score, key test)
+tests/inbox.test.mjs        feed/print parsing, matching, move rules, undo
+tests/inbox-run.test.mjs    runInboxCheck against a fake fetch (matching, key missing, failures, processed ids)
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
 tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary
@@ -102,6 +106,9 @@ The queue lives in `chrome.storage.local.queue`. `advanceQueue()` creates the ta
 - Supported job pages get a green dot badge on the toolbar icon (`jobBadge`); the queue's "!" takes its place while up.
 - Dashboard **Apply** (`apply()` in job-detail.js) creates the tab at `about:blank`, opens its panel in the `tabs.create` callback (Chrome only allows `sidePanel.open` during the click, so nothing may be awaited before it), then `applyTab` marks the tab in `chrome.storage.session` and navigates. `contentReady` answers `autoRun: "apply"` for marked tabs: the content script goes to the form and fills with `auto: false`, so it **never** steps or submits (only queue runs may). The mark clears on `filled`, `autoRunError`, leaving the site, or after 10 minutes. The `autofill` command (Alt+Shift+F) uses the same mark.
 - Tailor / Cover letter in the side panel then send `oa:attach` to put the new file into the form's upload box (replacing what's there). On sites with `afterResumeUploadDelay` the status line warns that the site may re-read the resume.
+
+### Inbox check
+Opt-in (Settings -> Inbox check, `settings.inboxCheck`). It reads Gmail through the browser's own login: `fetch` with `credentials: "include"` from the service worker to `mail.google.com/mail/u/N/feed/atom` (unread list) and, only for entries matched to a tracked company, the print view (`?ui=2&view=pt&th=ID`). It needs the optional host permission `https://mail.google.com/*`; `checkInbox()` in `background.js` verifies it before every run (no permission means `lastCheck` says "Allow Gmail access in Settings."). An hourly `inboxCheck` alarm runs it, with a catch-up on startup. Only matched emails (sender domain, or an ATS sender plus the company name) reach the AI, capped at 4000 chars, via `inboxReplyPrompt` (fast model; the email is untrusted data). Moves are only forward or to Rejected, only on `confidence: "high"`, never from Accepted, Archived, or Rejected. Each move adds an `aiChecks` entry and an `ai: true` history entry; `inboxUndo` pops it. These Gmail endpoints are unofficial and for personal accounts, so every failure is soft (a `lastCheck` message, never a crash). Read-only: nothing is written to Gmail and no email bodies are stored. Gmail uses Trusted Types, so never parse its HTML with `DOMParser` or `innerHTML`. e2e loads a temp copy of the extension with the permission in `host_permissions`, since a headless run can't click the grant.
 
 ### Storage writes
 Read-modify-write goes through `withLock` in `storage.js` (the Web Locks API, shared by the service worker and every extension page). Use `updateProfile(fn)` and `updateQueue(fn)` instead of reading, changing, and saving the whole object: a page's copy can be older than an answer the background just learned. `advanceQueue()` takes the queue lock itself, so call it after a handler's `updateQueue` finishes, never inside one.
