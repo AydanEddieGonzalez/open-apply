@@ -508,6 +508,9 @@ PAGES = {
     "/acme/abc-123": LEVER_JOB,
     "/acme/abc-123/apply": LEVER_APPLY,
     "/acme/abc-123/thanks": LEVER_THANKS,
+    "/acme/apply-1": LEVER_JOB.replace("abc-123", "apply-1"),
+    "/acme/apply-1/apply": LEVER_APPLY.replace("abc-123", "apply-1"),
+    "/acme/apply-1/thanks": LEVER_THANKS,
 }
 
 def png(size, rgb=(23, 128, 79)):
@@ -603,6 +606,20 @@ def main():
         check(page.eval_on_selector("#consent", "e => !!e.closest('.oa-missing')"), "consent highlighted as missing")
         check(page.url.endswith("/jobs/1"), "did NOT auto-submit")
         check(any("Tailor" in c for c in llm_calls), "resume was tailored")
+        # Tailoring again from the side panel swaps the new PDF into the upload box that's already filled.
+        size_before = page.eval_on_selector("#resume", "e => e.files[0]?.size || 0")
+        att = sw.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
+            const key = "job:job-boards.greenhouse.io/acme/jobs/1";
+            const art = (await chrome.storage.local.get(key))[key] || {};
+            await chrome.storage.local.set({[key]: {...art, tailoredPdf: btoa("%PDF-1.4 retailored " + "x".repeat(50))}});
+            const cover = await chrome.tabs.sendMessage(tab.id, {type: "oa:attach", what: "cover"});
+            return { resume: await chrome.tabs.sendMessage(tab.id, {type: "oa:attach", what: "resume"}), cover };
+        }""")
+        size_after = page.eval_on_selector("#resume", "e => e.files[0]?.size || 0")
+        check(att["resume"].get("attached") and page.eval_on_selector("#resume", "e => e.files.length") == 1 and size_after != size_before,
+              f"re-tailored resume replaces the attached one ({att['resume']}, {size_before} -> {size_after})")
+        check(att["cover"].get("ok") and not att["cover"].get("attached"), f"no cover letter here: nothing attached ({att['cover']})")
         page.screenshot(path="/tmp/oa-greenhouse.png", full_page=True)
 
         # user reviews + submits
@@ -665,6 +682,32 @@ def main():
             check(qstate["items"][0]["status"] == "applied", "queue item marked applied after user submit")
             check(qstate["running"] is False, "queue finished")
 
+        # ---------- Dashboard Apply: opens the posting, goes to the form, fills it, never submits ----------
+        # autoSubmit is on here on purpose: only Autopilot may submit, never Apply.
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: {...s, autoSubmit: true}})", [SETTINGS])
+        ext.evaluate("""() => new Promise((r) => chrome.tabs.create({url: 'about:blank'}, (tab) =>
+            chrome.runtime.sendMessage({type: 'applyTab', tabId: tab.id, url: 'https://jobs.lever.co/acme/apply-1'}, r)))""")
+        ap = None
+        for _ in range(120):
+            ap = next((pg for pg in ctx.pages if "/acme/apply-1/apply" in pg.url), None)
+            if ap: break
+            ext.wait_for_timeout(250)
+        check(ap is not None, "Apply went from the posting to the application form")
+        if ap:
+            try:
+                ap.wait_for_function("() => document.querySelector('input[name=email]').value !== ''", timeout=20000)
+                filled = True
+            except Exception:
+                filled = False
+            check(filled and ap.eval_on_selector("input[name=resume]", "e => e.files.length") == 1, "Apply filled the form and attached the resume")
+            ap.wait_for_timeout(3000)
+            check(ap.url.endswith("/apply-1/apply"), f"Apply never submits, even with auto-submit on ({ap.url})")
+            ap.close()
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: s})", [SETTINGS])
+        # Same title as the Lever job the tracker checks below look up by title; take it back out.
+        sw.evaluate("""async () => { const { tracker = [] } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: tracker.filter((t) => !t.url.includes('/apply-1')) }); }""")
+
         # ---------- Dashboard ----------
         app = ctx.new_page()
         errors = []
@@ -725,6 +768,20 @@ def main():
         check("null" not in app.inner_text("#view"), f"no stray 'null' on the empty Saved matches view ({app.inner_text('#view')[:80]!r})")
         app.click(".mode-btn"); app.click(".menu button:has-text('For you')")
         app.wait_for_selector(".jd-title", timeout=15000)
+
+        # The real Apply button: a new tab goes to the job (through about:blank, after marking it for autofill).
+        before = set(id(pg) for pg in ctx.pages)
+        app.click(".jd-actions .btn.primary")
+        opened = None
+        for _ in range(40):
+            opened = next((pg for pg in ctx.pages if id(pg) not in before and pg.url.startswith("https://")), None)
+            if opened: break
+            app.wait_for_timeout(250)
+        check(opened is not None and any(h in opened.url for h in ("greenhouse.io", "example.com")), f"Apply opens the job in a new tab ({opened.url if opened else None})")
+        panel_pages = [pg.url for pg in ctx.pages if "sidepanel.html?tabId=" in pg.url]
+        print("INFO side panel pages after Apply:", panel_pages)
+        for pg in ctx.pages:
+            if id(pg) not in before and pg is not app: pg.close()
 
         # Next shows one "Loading match…" card, then the next job, not a card filling in piece by piece.
         app.evaluate("""() => { window.__sawLoading = false; new MutationObserver(() => {

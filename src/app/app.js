@@ -115,7 +115,6 @@ function renderNav(active) {
       { label: "Profile", onClick: () => go("#profile") },
       { label: "Job preferences", onClick: () => go("#profile/preferences") },
       { label: "Settings", onClick: () => go("#profile/settings") },
-      { label: "Open side panel", onClick: openSidePanel },
     ]);
   document.getElementById("topnav").replaceChildren(
     h("div", { class: "topnav-inner" },
@@ -160,13 +159,6 @@ function placeLens(nav, i) {
   }));
 }
 
-
-async function openSidePanel() {
-  try {
-    const win = await chrome.windows.getCurrent();
-    await chrome.sidePanel.open({ windowId: win.id });
-  } catch {}
-}
 
 // ---------- Live updates ----------
 chrome.storage.onChanged.addListener(async (changes, area) => {

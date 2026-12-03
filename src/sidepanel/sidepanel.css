@@ -129,6 +129,13 @@ p { margin: 0 0 10px; }
 }
 .notice ul { margin: 4px 0 10px; padding-left: 18px; }
 .notice .btn { background: var(--surface); }
+.notice.applied { font-size: 0.8125rem; }
+
+/* ---------- Not available here ---------- */
+#unsupported p { margin: 0 0 4px; }
+#unsupported .muted { color: var(--muted); font-size: 0.8125rem; margin-bottom: 10px; }
+#unsupported .link { background: none; border: 0; padding: 0; color: var(--brand-ink); font: inherit; font-size: 0.8125rem; text-decoration: underline; cursor: pointer; }
+#unsupported .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
 /* ---------- Job header ---------- */
 .job { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }

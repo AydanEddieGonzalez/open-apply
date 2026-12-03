@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 let store = {};
+let session = {};
+const panelCalls = [];
 let tabs = new Map();
 let nextTabId = 1;
 let messageListener;
@@ -23,11 +25,15 @@ globalThis.chrome = {
     getURL: (p) => "chrome-extension://x/" + p,
     getManifest: () => JSON.parse(fs.readFileSync("manifest.json", "utf8")),
   },
-  sidePanel: { setPanelBehavior: async () => {} },
+  sidePanel: { setPanelBehavior: async () => {}, setOptions: async (o) => panelCalls.push(o) },
   storage: {
     local: {
       get: async (k) => (k == null ? structuredClone(store) : typeof k === "string" ? (k in store ? { [k]: structuredClone(store[k]) } : {}) : Object.fromEntries(k.filter((x) => x in store).map((x) => [x, structuredClone(store[x])]))),
       set: async (o) => Object.assign(store, structuredClone(o)),
+    },
+    session: {
+      get: async (k) => (k in session ? { [k]: structuredClone(session[k]) } : {}),
+      set: async (o) => Object.assign(session, structuredClone(o)),
     },
   },
   tabs: {
@@ -52,6 +58,7 @@ globalThis.chrome = {
 };
 
 await import("../src/background.js");
+const bootUpdated = [...updatedListeners]; // background.js's own tab listeners (beforeEach clears the set)
 
 // Sends a message through the real router; `sender` defaults to an extension page.
 function send(msg, sender = {}) {
@@ -62,6 +69,7 @@ function send(msg, sender = {}) {
 
 beforeEach(() => {
   store = {};
+  session = {};
   tabs = new Map();
   updatedListeners.clear();
   injected.length = 0;
@@ -211,4 +219,48 @@ test("a queue job waiting on sign-in says so and keeps running", async () => {
   await send({ type: "filled", url: "https://a.myworkdayjobs.com/job/1", job: {}, summary: { missing: [] } }, sender);
   item = (await send({ type: "getQueue" })).items[0];
   assert.equal(item.note, undefined, "cleared once the form is filled");
+});
+
+test("a tab opened with the dashboard's Apply autofills (never as a queue run) until it's filled", async () => {
+  const tab = await chrome.tabs.create({ url: "about:blank" });
+  const url = "https://jobs.lever.co/acme/123";
+  const sender = { tab: { id: tab.id }, frameId: 0 };
+  assert.equal((await send({ type: "contentReady", url }, sender)).autoRun, false, "not marked yet");
+  await send({ type: "applyTab", tabId: tab.id, url });
+  assert.equal(tabs.get(tab.id).url, url, "sent to the job after marking");
+  assert.equal((await send({ type: "contentReady", url }, sender)).autoRun, "apply", "posting page fills in apply mode");
+  assert.equal((await send({ type: "contentReady", url: url + "/apply" }, sender)).autoRun, "apply", "still on after going to the form");
+  assert.equal((await send({ type: "contentReady", url }, { tab: { id: 999 } })).autoRun, false, "other tabs don't fill");
+  await send({ type: "filled", url: url + "/apply", job: {}, summary: { missing: [] } }, sender);
+  assert.equal((await send({ type: "contentReady", url }, sender)).autoRun, false, "done once filled");
+  await assert.rejects(send({ type: "applyTab", tabId: tab.id, url: "javascript:alert(1)" }), /doesn't look right/);
+});
+
+test("the side panel can ask whether a job was already applied to", async () => {
+  await send({ type: "track", app: { url: "https://jobs.lever.co/acme/123", title: "SWE", company: "Acme", status: "Applied" } });
+  const app = await send({ type: "trackedJob", url: "https://jobs.lever.co/acme/123/apply" });
+  assert.equal(app?.status, "Applied", "matched through the /apply form URL");
+  assert.equal(await send({ type: "trackedJob", url: "https://jobs.lever.co/acme/999" }), null);
+});
+
+test("leaving a job site closes that tab's panel, even after the worker restarted", async () => {
+  const fire = async (tabId, info) => {
+    for (const f of bootUpdated) await f(tabId, info, { id: tabId, url: info.url });
+  };
+  session = {}; // a fresh worker remembers nothing; the tab's state comes from session storage
+  await fire(7, { url: "https://jobs.lever.co/acme/123" });
+  panelCalls.length = 0;
+  await fire(7, { url: "https://jobs.lever.co/acme/123/apply" });
+  assert.equal(panelCalls.filter((o) => o.enabled === false).length, 0, "moving around the job site keeps it open");
+  await fire(7, { url: "https://news.example.com/" });
+  assert.deepEqual(panelCalls.find((o) => o.enabled === false), { tabId: 7, enabled: false }, "closed on leaving");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(panelCalls.some((o) => o.tabId === 7 && o.enabled === true), "turned back on so the icon still opens it");
+
+  // An Apply run isn't cut off when the posting redirects to the company's own site.
+  panelCalls.length = 0;
+  await fire(8, { url: "https://jobs.lever.co/acme/9" });
+  await send({ type: "applyTab", tabId: 8, url: "https://jobs.lever.co/acme/9" }).catch(() => {});
+  await fire(8, { url: "https://careers.acme.com/jobs/9" });
+  assert.equal(panelCalls.filter((o) => o.enabled === false).length, 0, "Apply tab keeps its panel");
 });

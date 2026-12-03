@@ -543,10 +543,13 @@
     return true;
   }
 
-  async function autoRun() {
+  // mode "queue" = an Autopilot run (may step through and submit, per settings); "apply" = the
+  // dashboard's Apply or the shortcut: open the form and fill it, then stop for the user.
+  async function autoRun(mode = "queue") {
     await OA.sleep(1500);
     // The confirmation page after a submit loads in the queue tab too. Never re-open the form from it.
     if (adapter.isConfirmation()) return;
+    if (mode === "apply" && running) return; // the shortcut's fill is already going on this page
     await currentJob();
     if (adapter.needsSignIn?.() && !(await waitForSignIn())) return;
     if (!adapter.isApplicationPage()) {
@@ -557,13 +560,47 @@
         if (!(await waitForSignIn())) return;
       } else if (r === "navigating") return; // the next page load picks up from here
       else if (r === "missing") {
-        OA.send("autoRunError", { error: "Couldn't find the application form on this page. It may have opened in a new tab." }).catch(() => {});
+        const error = "Couldn't find the application form on this page. It may have opened in a new tab.";
+        progress(error, "err");
+        OA.send("autoRunError", { error }).catch(() => {});
         return;
       }
       await OA.sleep(1500);
     }
     await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
-    await fillPage({ auto: true });
+    await fillPage({ auto: mode === "queue" });
+  }
+
+  // The side panel just tailored a resume or wrote a cover letter: put it in this form's upload box,
+  // replacing whatever is there. Returns { attached, field, reparse }.
+  async function attachDocument(what) {
+    if (!adapter.isApplicationPage()) return { attached: false };
+    const url = location.href;
+    const fileFields = collect().filter((f) => f.kind === "file");
+    const only = fileFields.length === 1 && !OA.isCoverLetterField(fileFields[0]) && !OA.isOtherDocField(fileFields[0]) ? fileFields[0] : null;
+    if (what === "resume") {
+      const f = fileFields.find((x) => OA.isResumeField(x)) || only;
+      const file = f && (await OA.send("getResumeFile", { url }));
+      if (!file) return { attached: false };
+      await OA.uploadFile(f.el, file);
+      OA.mark(f.el, "filled");
+      // Lever, Ashby, and Workday read the new resume and may rewrite fields from it.
+      return { attached: true, field: "resume", reparse: !!adapter.afterResumeUploadDelay };
+    }
+    const cl = await OA.send("getCoverLetterFile", { url });
+    if (!cl) return { attached: false };
+    const box = fileFields.find((x) => OA.isCoverLetterField(x));
+    if (box) {
+      await OA.uploadFile(box.el, cl);
+      OA.mark(box.el, "filled");
+      return { attached: true, field: "cover" };
+    }
+    const area = collect().find((x) => x.kind === "textarea" && OA.isCoverLetterField(x));
+    if (area && (await OA.applyValue(area, cl.text))) {
+      OA.mark(area.el, "ai");
+      return { attached: true, field: "cover" };
+    }
+    return { attached: false };
   }
 
   // ---------------- Messages from the side panel ----------------
@@ -639,6 +676,12 @@
       })().catch((e) => sendResponse({ ok: false, error: e.message }));
       return true;
     }
+    if (msg.type === "oa:attach") {
+      attachDocument(msg.what)
+        .then((r) => sendResponse({ ok: true, ...r }))
+        .catch((e) => sendResponse({ ok: false, error: e.message }));
+      return true;
+    }
     if (msg.type === "oa:goToApplication") {
       adapter.goToApplication().then((r) => sendResponse({ ok: !!r }));
       return true;
@@ -665,7 +708,7 @@
       // Learn the user's answers on submit / next step even if they never press Autofill.
       if (supported && adapter.isApplicationPage()) watchForSubmit(lastJob);
       const { autoRun: shouldRun } = await OA.send("contentReady", { url: location.href });
-      if (shouldRun && (isTop || adapter.isApplicationPage())) autoRun().catch((e) => OA.send("autoRunError", { error: e.message }).catch(() => {}));
+      if (shouldRun && (isTop || adapter.isApplicationPage())) autoRun(shouldRun === "apply" ? "apply" : "queue").catch((e) => OA.send("autoRunError", { error: e.message }).catch(() => {}));
     } catch {}
   })();
 })();

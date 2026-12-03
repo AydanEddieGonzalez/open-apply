@@ -42,13 +42,97 @@ const CONTENT_FILES = [
 ];
 
 chrome.runtime.onInstalled.addListener(async (details) => {
-  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  await setupPanels();
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
   removeSensitiveAnswers();
 });
 chrome.runtime.onStartup.addListener(() => {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  setupPanels();
   removeSensitiveAnswers();
+});
+
+// ---------------- Side panel, one per tab ----------------
+// The panel belongs to the tab it was opened in, so it doesn't follow the user to other tabs.
+// There's no window-wide panel: every tab gets its own (clicking the icon opens it there, and an
+// unsupported site shows "not available here"). Leaving a job site in the same tab closes it.
+const PANEL_PATH = "src/sidepanel/sidepanel.html";
+
+function panelFor(tabId) {
+  return chrome.sidePanel.setOptions?.({ tabId, path: `${PANEL_PATH}?tabId=${tabId}`, enabled: true })?.catch(() => {});
+}
+
+// Per-tab state in session storage, not in memory: the worker sleeps after ~30s idle and wakes up
+// with nothing, but the tab is still where it was. jobTabs: tabId -> on a job site (top page or an
+// embedded form); applyTabs: tabId -> when its Apply autofill expires.
+async function getSessionMap(key) {
+  return ((await chrome.storage.session?.get(key)) || {})[key] || {};
+}
+function updateSessionMap(key, fn) {
+  return withLock("session:" + key, async () => {
+    const map = await getSessionMap(key);
+    fn(map);
+    await chrome.storage.session?.set({ [key]: map });
+  });
+}
+const setJobTab = (tabId, on) => updateSessionMap("jobTabs", (m) => (on ? (m[tabId] = true) : delete m[tabId]));
+
+// Install, update, and browser start: no window-wide panel, one per open tab. (Per-tab options live
+// in the browser, so a worker waking up later doesn't need to redo this.)
+async function setupPanels() {
+  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  await chrome.sidePanel.setOptions?.({ enabled: false })?.catch(() => {});
+  const tabs = (await chrome.tabs.query?.({}).catch(() => [])) || [];
+  const jobTabs = {};
+  for (const t of tabs) {
+    panelFor(t.id);
+    if (isSupportedHost(t.url || "")) jobTabs[t.id] = true;
+    jobBadge(t.id, t.url);
+  }
+  await chrome.storage.session?.set({ jobTabs }).catch(() => {});
+}
+
+chrome.tabs.onCreated?.addListener((tab) => panelFor(tab.id));
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (info.status === "complete" && tab?.url) jobBadge(tabId, tab.url); // navigation can reset the badge
+  if (!info.url) return;
+  const supported = isSupportedHost(info.url);
+  const was = !!(await getSessionMap("jobTabs"))[tabId];
+  if (was !== supported) await setJobTab(tabId, supported);
+  jobBadge(tabId, info.url);
+  // Left a job site: close this tab's panel (turning it off closes it; back on so the icon still
+  // works). Not while Apply is running: a posting can redirect to the company's own site with the
+  // form embedded, and that page still fills.
+  if (was && !supported && !(await isApplyTab(tabId))) {
+    chrome.sidePanel.setOptions?.({ tabId, enabled: false })?.then(() => panelFor(tabId)).catch(() => {});
+  }
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  setJobTab(tabId, false);
+  dropApplyTab(tabId);
+});
+
+// ---------------- Dashboard "Apply" tabs ----------------
+// A tab the dashboard opened with Apply: its pages autofill on load (the posting page goes to the
+// form, the form fills), like a one-job Autopilot run that never submits. Kept in session storage
+// (the worker can restart mid-run) until the fill finishes or 10 minutes pass.
+const APPLY_TTL = 10 * 60 * 1000;
+const markApplyTab = (tabId) => updateSessionMap("applyTabs", (m) => (m[tabId] = Date.now() + APPLY_TTL));
+const dropApplyTab = (tabId) => updateSessionMap("applyTabs", (m) => delete m[tabId]);
+async function isApplyTab(tabId) {
+  const until = (await getSessionMap("applyTabs"))[tabId];
+  return !!until && until > Date.now();
+}
+
+// Keyboard shortcut (chrome://extensions/shortcuts): autofill the page in this tab and open its
+// panel so the progress shows. If the fill moves to the form page, that page picks it up.
+chrome.commands?.onCommand.addListener((command, tab) => {
+  if (command !== "autofill" || !tab?.id) return;
+  chrome.sidePanel.open({ tabId: tab.id }).catch(() => {}); // first, while the keypress still counts as a click
+  if (!/^https?:/.test(tab.url || "")) return;
+  markApplyTab(tab.id)
+    .then(() => chrome.tabs.sendMessage(tab.id, { type: "oa:fill" }))
+    .then((res) => !res?.navigating && dropApplyTab(tab.id))
+    .catch(() => dropApplyTab(tab.id));
 });
 
 // Common questions learned before passwords were filtered out (e.g. Workday's account step) are deleted.
@@ -242,7 +326,27 @@ const handlers = {
     const tabId = sender.tab?.id;
     // Only the job the queue is still working on auto-runs (not one already filled or submitted).
     const inQueue = queue.running && queue.tabId === tabId && queue.currentIndex >= 0 && queue.items[queue.currentIndex]?.status === "running";
-    return { autoRun: inQueue, settings: await getSettings() };
+    // An embedded form (a Greenhouse iframe on the company's site) makes the tab a job page too.
+    if (sender.frameId && tabId != null && isSupportedHost(url)) {
+      frameBadge(tabId);
+      await setJobTab(tabId, true);
+    }
+    // A tab opened with the dashboard's Apply fills too, but never submits ("apply" mode).
+    const autoRun = inQueue || (tabId != null && (await isApplyTab(tabId)) ? "apply" : false);
+    return { autoRun, settings: await getSettings() };
+  },
+  // The dashboard's Apply: the tab was just created (at about:blank, so this mark lands before any
+  // page asks "should I fill?"), then goes to the job.
+  async applyTab({ tabId, url }) {
+    if (!isJobUrl(url)) throw new Error("That job link doesn't look right.");
+    await markApplyTab(tabId);
+    await chrome.tabs.update(tabId, { url });
+    ensureInjected(tabId, url);
+    return { ok: true };
+  },
+  // The tracker entry for this job, if any (the side panel's "You already applied" note).
+  async trackedJob({ url }) {
+    return (await getTracker()).find((a) => jobKey(a.url) === jobKey(url)) || null;
   },
   async submitted({ url, job }, sender) {
     await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() });
@@ -304,11 +408,15 @@ const handlers = {
       }
     });
     if (isQueueTab(queue, sender)) clearQueueBadge(sender.tab.id);
+    if (sender.tab) await dropApplyTab(sender.tab.id);
     broadcast({ type: "queueChanged" });
     broadcast({ type: "trackerChanged" });
+    // The side panel redraws with this result (fills it didn't start: Apply, the shortcut, Autopilot).
+    if (sender.tab) broadcast({ type: "fillDone", tabId: sender.tab.id });
     return { ok: true };
   },
   async autoRunError({ error }, sender) {
+    if (sender.tab) await dropApplyTab(sender.tab.id);
     const queue = await updateQueue((q) => {
       const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {
@@ -544,7 +652,25 @@ function setBadge(tabId, text) {
     chrome.action.setBadgeText({ tabId, text }).catch(() => {});
   } catch {}
 }
-const clearQueueBadge = (tabId) => setBadge(tabId, "");
+// The toolbar icon's badge for a tab: a green dot on job sites OpenApply works on. The queue's "!"
+// (waiting on the user) takes its place while it's up; clearing it puts the dot back.
+const JOB_DOT = " ";
+async function jobBadge(tabId, url) {
+  if (tabId == null || !chrome.action?.setBadgeText) return;
+  if (url === undefined) url = (await chrome.tabs.get(tabId).catch(() => null))?.url || "";
+  const queue = await getQueue().catch(() => null);
+  if (queue?.running && queue.tabId === tabId && queue.items[queue.currentIndex]?.note) return; // "!" stays
+  const on = isSupportedHost(url);
+  if (on) chrome.action.setBadgeBackgroundColor?.({ tabId, color: "#17804f" })?.catch(() => {});
+  setBadge(tabId, on ? JOB_DOT : "");
+}
+// A job page inside another site (an embedded Greenhouse form) only shows up from its frame.
+function frameBadge(tabId) {
+  if (tabId == null || !chrome.action?.setBadgeText) return;
+  chrome.action.setBadgeBackgroundColor?.({ tabId, color: "#17804f" })?.catch(() => {});
+  setBadge(tabId, JOB_DOT);
+}
+const clearQueueBadge = (tabId) => jobBadge(tabId);
 
 // Only real web links go in the queue ("https://" alone, "javascript:", or a typo would break the run).
 function isJobUrl(url) {

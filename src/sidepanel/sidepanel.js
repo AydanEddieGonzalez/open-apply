@@ -12,6 +12,10 @@ const send = (type, payload = {}) =>
   });
 
 let current = { tabId: null, url: null, info: null };
+// Each tab has its own panel (background.js), which says which tab in its URL. Without one (opened
+// directly, as the tests do) it follows the active tab.
+const ownTabId = Number(new URLSearchParams(location.search).get("tabId")) || null;
+let filling = false; // a fill this panel started is running; its own response draws the result
 
 // ---------- Tabs ----------
 // A thumb slides under the active tab. Its position comes from the live layout, so a click
@@ -241,7 +245,7 @@ let refreshGen = 0;
 async function refresh() {
   const gen = ++refreshGen;
   const stale = () => gen !== refreshGen;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = ownTabId ? await chrome.tabs.get(ownTabId).catch(() => null) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!tab || stale()) return;
   current = { tabId: tab.id, url: tab.url, info: null, mode: "fill" };
   // A fill still running on another tab mustn't leave this tab's button stuck on "Filling…".
@@ -256,6 +260,7 @@ async function refresh() {
   paintAvatar($("job-avatar"), "");
   $("checklist").hidden = true;
   $("unsupported").hidden = true;
+  $("applied-note").hidden = true;
   $("actions").hidden = true;
   $("action-bar").hidden = true;
   $("match").hidden = true;
@@ -304,8 +309,18 @@ async function refresh() {
     afterFill(info.lastFill);
   }
   if (info.filling) setStatus("Autofill is still running on this page.");
+  showApplied(current.url, stale).catch(() => {});
   const art = await loadArtifacts();
   if (art && !stale()) autoFit(art).catch(() => {});
+}
+
+// "You already applied" when this job is in the tracker at Applied or later.
+async function showApplied(url, stale) {
+  const app = await send("trackedJob", { url });
+  if (stale() || !app || !APPLIED_STAGES.has(app.status)) return;
+  const when = app.appliedAt ? ` on ${new Date(app.appliedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "";
+  $("applied-text").textContent = app.status === "Applied" ? `You applied to this job${when}.` : `You applied to this job${when}. It's at ${app.status} in your tracker.`;
+  $("applied-note").hidden = false;
 }
 
 // Draws the saved tailored resume, cover letter, and fit score for the page the panel shows.
@@ -416,6 +431,7 @@ async function runFill(type) {
   // here: that tab's page keeps it, and the panel shows it on coming back.
   const tabId = current.tabId;
   const moved = () => current.tabId !== tabId;
+  filling = true;
   try {
     const res = await chrome.tabs.sendMessage(tabId, { type });
     if (moved()) return;
@@ -430,8 +446,27 @@ async function runFill(type) {
   } catch (e) {
     if (!moved()) throw e;
   } finally {
+    filling = false;
     if (!moved()) $("stay-notice").hidden = true;
   }
+}
+
+// Puts a just-made resume or cover letter into the form's upload box on this page (replacing
+// what's there). Returns the status line to show.
+async function attachToForm(what) {
+  const label = what === "resume" ? "Tailored resume" : "Cover letter";
+  let res = null;
+  try {
+    res = await chrome.tabs.sendMessage(current.tabId, { type: "oa:attach", what });
+  } catch {}
+  if (!res?.ok || !res.attached) {
+    // On the form, a slot that already shows an uploaded file may have no box left to swap into.
+    return current.info?.isApplicationPage
+      ? `${label} ready, but it couldn't be added to the form. If the page shows an older file, remove it, then press Autofill.`
+      : `${label} ready. It gets uploaded when you autofill the application.`;
+  }
+  if (res.reparse) return `${label} added to the form. The site may update some fields from it, so give them a quick look.`;
+  return `${label} added to the form.`;
 }
 
 $("btn-fill").onclick = () => {
@@ -446,7 +481,7 @@ $("btn-tailor").onclick = () =>
     await send("tailor", { url: current.url, job: job() });
     await loadArtifacts();
     $("tailored").open = true;
-    setStatus("Resume tailored. Edit it below if you want. It gets uploaded when you autofill.", "ok");
+    setStatus(await attachToForm("resume"), "ok");
   });
 
 $("btn-cover").onclick = () =>
@@ -454,7 +489,7 @@ $("btn-cover").onclick = () =>
     await send("coverLetter", { url: current.url, job: job() });
     await loadArtifacts();
     $("cover").open = true;
-    setStatus("Cover letter ready.", "ok");
+    setStatus(await attachToForm("cover"), "ok");
   });
 
 $("btn-track").onclick = () =>
@@ -672,8 +707,10 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   }
   if (msg.type === "queueChanged") renderQueue();
   if (msg.type === "trackerChanged" && $("tab-tracker").classList.contains("active")) renderTracker();
+  // A fill this panel didn't start finished on its page (Apply from the dashboard, the shortcut).
+  if (msg.type === "fillDone" && msg.tabId === current.tabId && !filling) refresh();
 });
-chrome.tabs.onActivated.addListener(() => refresh());
+if (!ownTabId) chrome.tabs.onActivated.addListener(() => refresh());
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (tabId === current.tabId && info.status === "complete") setTimeout(refresh, 600);
 });

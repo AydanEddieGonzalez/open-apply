@@ -124,7 +124,7 @@ export function renderJobDetail(job, { onHide } = {}) {
   const applyBtn = applied
     ? h("button", { class: "btn applied" }, icon("check", "sm"), "Applied")
     : h("button", { class: "btn primary lg" }, "Apply");
-  applyBtn.onclick = () => apply(job);
+  applyBtn.onclick = () => (applied ? openPosting(job) : apply(job));
 
   const metaBits = [job.category, job.posted && `Posted ${timeAgo(job.posted)}`, job.source === "followed" ? "Company you follow" : "Community list"].filter(Boolean);
   const salaryChip = h("span", { class: "chip-slot" });
@@ -201,7 +201,7 @@ export function renderJobDetail(job, { onHide } = {}) {
       about.replaceChildren(
         h("div", { class: "empty-inline" },
           h("p", {}, "This site doesn't share its description publicly. Open the posting to read it."),
-          h("button", { class: "btn", onclick: () => apply(job) }, "Open posting")
+          h("button", { class: "btn", onclick: () => openPosting(job) }, "Open posting")
         )
       );
       seg.hidden = true;
@@ -272,15 +272,30 @@ function sidebar(job, text) {
   send("getArtifacts", { url: job.url }).then((art) => art.tailoredText && showTailored(tailorBox, art, job)).catch(() => {});
 
   // AI tools
+  // The letter is saved for this job (Documents, and autofill uploads it), not downloaded: the
+  // "ready" line offers a preview and a download instead.
+  const coverBox = h("div", { class: "tailor-out" });
   const coverBtn = h("button", { class: "btn block" }, icon("documents", "sm"), "Write a cover letter");
   coverBtn.onclick = () =>
     busy(coverBtn, "Writing…", async () => {
       const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
-      toast("Cover letter saved to Documents.");
-      if (art.coverLetterPdf) downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`);
+      showCover(coverBox, art, job);
+      toast("Cover letter saved. It'll be uploaded when you autofill this job.");
     });
-  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn)));
+  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn, coverBox)));
+  send("getArtifacts", { url: job.url }).then((art) => art.coverLetterPdf && showCover(coverBox, art, job)).catch(() => {});
   return out;
+}
+
+function showCover(box, art, job) {
+  setChildren(box,
+    h("div", { class: "tailored-ready" },
+      icon("checkCircle", "ok"),
+      h("span", {}, "Cover letter ready"),
+      h("a", { class: "link", href: "#documents/cover" }, "View"),
+      h("button", { class: "link", onclick: () => downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
+    )
+  );
 }
 
 function glance(label, value, ok) {
@@ -430,8 +445,25 @@ export async function addToAutopilot(job) {
   toast("Added to Autopilot.");
 }
 
-export async function apply(job) {
-  await send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations?.[0] || "", posted: job.posted || 0, salary: job.salary || "" } }).catch(() => {});
+// Apply: opens the job in a new tab with its side panel, goes to the application form, and fills
+// it (stopping at Submit). Chrome only opens the panel during the click, so nothing is awaited
+// before it: the tab starts blank, its panel opens in the create callback, then the background marks
+// the tab for autofill and sends it to the job.
+export function apply(job) {
+  send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations?.[0] || "", posted: job.posted || 0, salary: job.salary || "" } }).catch(() => {});
+  chrome.tabs.create({ url: "about:blank" }, (tab) => {
+    // Same per-tab panel the background sets up on new tabs; set here too in case that hasn't run yet.
+    chrome.sidePanel.setOptions({ tabId: tab.id, path: `src/sidepanel/sidepanel.html?tabId=${tab.id}`, enabled: true }).catch(() => {});
+    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+    send("applyTab", { tabId: tab.id, url: job.url }).catch((e) => {
+      toast(e.message, "err");
+      chrome.tabs.update(tab.id, { url: job.url });
+    });
+  });
+}
+
+// Just the posting, no autofill (a job already applied to, "Open posting").
+export function openPosting(job) {
   chrome.tabs.create({ url: job.url });
 }
 
