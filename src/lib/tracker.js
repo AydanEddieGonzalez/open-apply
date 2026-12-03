@@ -109,10 +109,12 @@ export function pipelineStats(apps, now = Date.now()) {
 }
 
 // History entry for a status change (kept on the tracker entry as app.history).
+// next.historyExtra (optional) is spread into the pushed entry, e.g. { ai: true }; it isn't saved on the app.
 export function withHistory(prev, next, now = Date.now()) {
+  const { historyExtra, ...rest } = next;
   const before = prev ? normalizeStatus(prev.status) : null;
-  const after = next.status ? normalizeStatus(next.status) : before;
+  const after = rest.status ? normalizeStatus(rest.status) : before;
   const history = [...(prev?.history || [])];
-  if (after && after !== before) history.push({ status: after, at: now });
-  return { ...next, ...(next.status ? { status: after } : {}), history };
+  if (after && after !== before) history.push({ status: after, at: now, ...(historyExtra || {}) });
+  return { ...rest, ...(rest.status ? { status: after } : {}), history };
 }

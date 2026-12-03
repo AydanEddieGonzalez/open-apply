@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = {
   autoCoverLetter: false, // generate a cover letter when a field asks for one
   autoSubmit: false, // review gate: stop at submit unless this is on
   answerCustomQuestions: true, // use AI for questions the rules don't cover
+  inboxCheck: false, // opt-in: read Gmail's feed hourly and move tracked jobs when a reply arrives
+  inboxAccount: null, // { index, address } of the Gmail account to check
   autoConsent: false, // never tick "I agree / I certify" boxes unless the user opts in
   // Public community job lists (JSON). Editable in Settings in case the repos move.
   jobFeeds: [
@@ -222,6 +224,23 @@ export function removeApplication(url) {
     const tracker = (await getTracker()).filter((a) => jobKey(a.url) !== key);
     await chrome.storage.local.set({ tracker });
     return tracker;
+  });
+}
+
+// ---- Inbox check state ----
+
+export async function getInboxState() {
+  const { inbox } = await chrome.storage.local.get("inbox");
+  return { processed: [], lastCheck: null, seenAt: 0, ...(inbox || {}) };
+}
+
+// Read-modify-write: fn gets the state and returns the new one (or mutates it and returns nothing).
+export function updateInboxState(fn) {
+  return withLock("inbox-state", async () => {
+    const state = await getInboxState();
+    const next = (await fn(state)) || state;
+    await chrome.storage.local.set({ inbox: next });
+    return next;
   });
 }
 
