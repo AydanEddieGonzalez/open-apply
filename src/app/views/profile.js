@@ -3,7 +3,7 @@
 
 import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle } from "../ui.js";
 import { store, go } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { withCommonQuestions, answersAfterEdit } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
@@ -643,10 +643,25 @@ function inboxCard() {
     );
   };
 
+  // After a failure the toggle shows what's actually saved, whatever the click asked for.
+  const resync = async (e) => {
+    toast(e.message, "err");
+    try {
+      store.settings = await getSettings();
+    } catch {}
+    setToggle(!!store.settings.inboxCheck);
+    if (store.settings.inboxCheck) await showEnabled().catch(() => {});
+    else box.replaceChildren();
+  };
+
   const enable = async (account) => {
-    store.settings = await send("inboxSetEnabled", { enabled: true, account });
-    setToggle(true);
-    await showEnabled();
+    try {
+      store.settings = await send("inboxSetEnabled", { enabled: true, account });
+      setToggle(true);
+      await showEnabled();
+    } catch (e) {
+      await resync(e);
+    }
   };
 
   const fail = (msg) => {
@@ -656,8 +671,12 @@ function inboxCard() {
 
   const onToggle = async (on) => {
     if (!on) {
-      store.settings = await send("inboxSetEnabled", { enabled: false, account: null });
-      box.replaceChildren();
+      try {
+        store.settings = await send("inboxSetEnabled", { enabled: false, account: null });
+        box.replaceChildren();
+      } catch (e) {
+        await resync(e);
+      }
       return;
     }
     // Must be the first call in the click handler, before any await.
@@ -683,7 +702,7 @@ function inboxCard() {
     h("div", { class: "setting-row" },
       h("div", { class: "grow" },
         h("strong", {}, "Check my inbox for replies"),
-        h("div", { class: "muted small" }, "Once an hour, OpenApply looks at your unread Gmail for replies from companies you applied to. Only those emails go to your AI provider.")),
+        h("div", { class: "muted small" }, "Once an hour, OpenApply looks at your unread Gmail. Only emails that look like replies about your applications, from companies you're tracking, are read by your AI provider.")),
       sw),
     box
   );

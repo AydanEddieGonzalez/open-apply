@@ -8,6 +8,7 @@ import {
   saveJobArtifacts,
   getTracker,
   upsertApplication,
+  applyTrackerChange,
   removeApplication,
   getQueue,
   updateQueue,
@@ -361,11 +362,7 @@ const handlers = {
       if (!existing?.appliedAt) app = { ...app, appliedAt: Date.now() };
     }
     // A stage the user sets clears the "Checked by AI" flag. (AI moves and undo skip this handler.)
-    if (app.status) {
-      const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(app.url));
-      if (existing && existing.status !== app.status) app = { ...app, aiChecks: [] };
-    }
-    return upsertApplication(app);
+    return upsertApplication(app, { userMove: true });
   },
   async untrack({ url }) {
     return removeApplication(url);
@@ -380,11 +377,18 @@ const handlers = {
     const settings = await getSettings();
     const next = { ...settings, inboxCheck: !!enabled, inboxAccount: enabled ? account || settings.inboxAccount : settings.inboxAccount };
     await saveSettings(next);
-    if (enabled) {
-      await chrome.alarms?.create(INBOX_ALARM, { periodInMinutes: 60 });
-      await checkInbox();
-    } else {
-      await chrome.alarms?.clear(INBOX_ALARM);
+    // The setting is saved now, so a failure past this point is recorded, never thrown: the toggle
+    // must keep showing what's stored.
+    try {
+      if (enabled) {
+        await chrome.alarms?.create(INBOX_ALARM, { periodInMinutes: 60 });
+        await checkInbox();
+      } else {
+        await chrome.alarms?.clear(INBOX_ALARM);
+      }
+    } catch (e) {
+      const lastCheck = { at: Date.now(), ok: false, found: 0, moved: 0, error: "Couldn't check your inbox: " + (e?.message || e) };
+      await updateInboxState((s) => ({ ...s, lastCheck })).catch(() => {});
     }
     return next;
   },
@@ -395,10 +399,9 @@ const handlers = {
     return getInboxState();
   },
   async inboxUndo({ url }) {
-    const app = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
-    const patch = app && undoPatch(app, Date.now());
-    if (!patch) throw new Error("Nothing to undo.");
-    const tracker = await upsertApplication(patch);
+    // Undone on the entry as it is in storage now, inside the tracker lock.
+    const tracker = await applyTrackerChange(url, (app) => undoPatch(app));
+    if (!tracker) throw new Error("Nothing to undo.");
     broadcast({ type: "trackerChanged" });
     return tracker;
   },
@@ -435,7 +438,7 @@ const handlers = {
     return (await getTracker()).find((a) => jobKey(a.url) === jobKey(url)) || null;
   },
   async submitted({ url, job }, sender) {
-    await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() });
+    await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() }, { userMove: true });
     const queue = await updateQueue((q) => {
       const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {
@@ -482,7 +485,7 @@ const handlers = {
     const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
     // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
     const status = existing?.status || "Saved";
-    await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() });
+    await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() }, { userMove: true });
     const queue = await updateQueue((q) => {
       const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {

@@ -337,6 +337,52 @@ test("inboxUndo restores the previous stage", async () => {
   await assert.rejects(send({ type: "inboxUndo", url }), /Nothing to undo\./);
 });
 
+test("undoing an AI move leaves no phantom stage in the path or the stats", async () => {
+  const { jobPath, pipelineStats } = await import("../src/lib/tracker.js");
+  const url = "https://a.co/job/3";
+  const now = Date.now();
+  store.tracker = [{
+    url, title: "T", company: "C", status: "Interviewing", appliedAt: now - 1000,
+    history: [{ status: "Applied", at: now - 1000 }, { status: "Interviewing", at: now - 500, ai: true }],
+    aiChecks: [{ prevStatus: "Applied", status: "Interviewing", at: now - 500 }],
+  }];
+  const [app] = await send({ type: "inboxUndo", url });
+  assert.equal(app.status, "Applied");
+  assert.equal(app.history[1].undone, true);
+  assert.ok(!jobPath(app).includes("Interviewing"));
+  assert.equal(pipelineStats([app]).interviews, 0);
+});
+
+test("inboxSetEnabled keeps the setting and records a failed check", async () => {
+  stubGmail();
+  mailAccess = true;
+  const create = chrome.alarms.create;
+  chrome.alarms.create = async () => {
+    throw new Error("alarms broke");
+  };
+  try {
+    const s = await send({ type: "inboxSetEnabled", enabled: true, account: { index: 0, address: "me@x.com" } });
+    assert.equal(s.inboxCheck, true);
+    assert.equal(store.settings.inboxCheck, true);
+    const { lastCheck } = await send({ type: "inboxState" });
+    assert.equal(lastCheck.ok, false);
+    assert.match(lastCheck.error, /alarms broke/);
+  } finally {
+    chrome.alarms.create = create;
+  }
+});
+
+test("a submit that changes the stage clears the AI flag; a fill that doesn't keeps it", async () => {
+  const url = "https://a.co/job/4";
+  const checks = [{ prevStatus: "Saved", status: "Screen", at: 1 }];
+  store.tracker = [{ url, title: "T", company: "C", status: "Screen", aiChecks: checks }];
+  await send({ type: "filled", url, job: { title: "T", company: "C" }, summary: {} });
+  assert.deepEqual(store.tracker[0].aiChecks, checks);
+  await send({ type: "submitted", url, job: { title: "T", company: "C" } });
+  assert.equal(store.tracker[0].status, "Applied");
+  assert.deepEqual(store.tracker[0].aiChecks, []);
+});
+
 test("inboxSeen stamps seenAt", async () => {
   const st = await send({ type: "inboxSeen" });
   assert.ok(st.seenAt > 0);

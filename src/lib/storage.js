@@ -205,11 +205,14 @@ export async function getTracker() {
   return (tracker || []).map((a) => (STAGES.includes(a.status) ? a : { ...a, status: normalizeStatus(a.status) }));
 }
 
-export function upsertApplication(app) {
+// userMove: the change comes from the user (a stage they set, their own submit), so a stage change
+// clears the "Checked by AI" flag. AI moves and undo leave it to their own aiChecks.
+export function upsertApplication(app, { userMove = false } = {}) {
   return withLock("tracker", async () => {
     const tracker = await getTracker();
     const key = jobKey(app.url);
     const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (userMove && i >= 0 && app.status && normalizeStatus(app.status) !== tracker[i].status) app = { ...app, aiChecks: [] };
     // Status changes are recorded (app.history), which the tracker's flow chart reads.
     if (i >= 0) tracker[i] = { ...tracker[i], ...withHistory(tracker[i], app), updatedAt: Date.now() };
     else tracker.unshift({ createdAt: Date.now(), updatedAt: Date.now(), ...withHistory(null, { status: "Saved", ...app }) });
