@@ -113,6 +113,7 @@ Return JSON: {"answers": [{"id": "<question id>", "value": "<answer>"}]}
 - For "text" questions: concise. One line unless it's clearly an essay question.
 - For "textarea" essay questions: 80-200 words, specific, first person, no fluff.
 - Leave value "" if you genuinely can't answer from the materials.
+- A question with "savedAnswer" is one the candidate answered before, in their own words. Pick the option that means the same thing as that answer (e.g. savedAnswer "Yes, I'm a US citizen" -> "U.S. citizen or permanent resident"). If no option means the same thing, leave value "".
 
 QUESTIONS
 ${untrusted("application_questions", JSON.stringify(questions, null, 2))}

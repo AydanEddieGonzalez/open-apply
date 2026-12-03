@@ -36,6 +36,55 @@ GH_PAGE = """<!doctype html><html><head><title>ML Intern at Acme</title></head><
 
 GH_CONFIRM = "<html><body><h1>Thank you for applying!</h1></body></html>"
 
+# New Greenhouse boards (job-boards.greenhouse.io), like the real ones (Dec 2026):
+# - react-select dropdowns that open only on a full pointer press (pointerdown -> mousedown), not a lone
+#   mousedown, with a hidden aria-hidden "required" stand-in input next to each one until a value is picked;
+# - a phone field whose country picker keeps ~245 hidden <li role="option"> on the page.
+GH_REACT_SELECT = """<!doctype html><html><head><title>Greenhouse new board</title></head><body>
+<h1 class="app-title">Platform Intern</h1>
+<form id="application-form">
+  <label for="first_name">First Name *</label><input id="first_name" required>
+  <div class="iti"><input id="phone" type="tel"><ul class="iti__country-list" style="height:0;overflow:hidden">
+    """ + "".join(f'<li class="iti__country" role="option">Country {i}+{i}</li>' for i in range(245)) + """
+    <li class="iti__country" role="option">No Country+0</li></ul></div>
+  <div class="select" data-q="office"><label id="office-label" for="office">Which office would you prefer? *</label>
+    <div class="select-shell"><div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+      <input class="select__input" id="office" role="combobox" aria-labelledby="office-label" aria-required="true"></div></div></div>
+    <input required tabindex="-1" aria-hidden="true" class="requiredInput"></div>
+  <div class="select" data-q="team"><label id="team-label" for="team">Which team interests you most? *</label>
+    <div class="select-shell"><div class="select__control"><div class="select__value-container"><div class="select__placeholder">Select...</div>
+      <input class="select__input" id="team" role="combobox" aria-labelledby="team-label" aria-required="true"></div></div></div>
+    <input required tabindex="-1" aria-hidden="true" class="requiredInput"></div>
+  <button type="submit" id="submit_app">Submit Application</button>
+</form>
+<script>
+const OPTIONS = { office: ["New York", "San Francisco HQ", "Remote"], team: ["Infra", "Product", "Research"] };
+document.querySelectorAll(".select").forEach((sel) => {
+  const input = sel.querySelector("input.select__input"), shell = sel.querySelector(".select-shell"), q = sel.dataset.q;
+  let armed = false;
+  const close = () => shell.querySelector(".select__menu")?.remove();
+  const open = () => {
+    if (shell.querySelector(".select__menu")) return;
+    const menu = document.createElement("div");
+    menu.className = "select__menu";
+    menu.innerHTML = '<div role="listbox" id="react-select-' + input.id + '-listbox">' +
+      OPTIONS[q].map((o) => '<div class="select__option" role="option">' + o + "</div>").join("") + "</div>";
+    menu.querySelectorAll("[role=option]").forEach((o) => o.addEventListener("click", () => {
+      sel.querySelector(".select__value-container").innerHTML = '<div class="select__single-value">' + o.textContent + "</div>";
+      sel.querySelector(".select__value-container").append(input);
+      input.value = "";
+      sel.querySelector(".requiredInput")?.remove();
+      close();
+    }));
+    shell.append(menu);
+  };
+  // Like react-select here: a mousedown alone doesn't open it; it has to follow a pointerdown.
+  shell.addEventListener("pointerdown", () => (armed = true));
+  shell.addEventListener("mousedown", () => { if (armed) open(); armed = false; });
+  input.addEventListener("keydown", (e) => e.key === "Escape" && close());
+});
+</script></body></html>"""
+
 LEVER_JOB = """<!doctype html><html><head><title>Acme - Data Science Intern</title></head><body>
 <div class="posting-headline"><h2>Data Science Intern</h2></div>
 <div data-qa="job-description">Analyze data with Python and SQL.</div>
@@ -67,6 +116,7 @@ SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "auto
 
 llm_calls = []
 llm_models = []
+saved_hints = []  # (question, savedAnswer, options) the AI was asked to map to an option
 
 PARSED_RESUME = {
     "firstName": "Aydan", "lastName": "Gonzalez", "email": "aydan@example.com",
@@ -95,6 +145,10 @@ def mock_anthropic(route):
         for q in qs:
             if "graduate" in q["question"]:
                 answers.append({"id": q["id"], "value": "2030"})
+            elif q.get("savedAnswer"):
+                # The candidate's own wording; pick the option that means the same thing.
+                answers.append({"id": q["id"], "value": next((o for o in q.get("options") or [] if "San Francisco" in o), "")})
+                saved_hints.append((q["question"], q["savedAnswer"], q.get("options")))
             elif "internship terms" in q["question"]:
                 answers.append({"id": q["id"], "value": ["Summer 2027"] if "Summer 2027" in (q.get("options") or []) else "Yes"})
             elif "Why" in q["question"]:
@@ -441,6 +495,7 @@ PAGES = {
     "/careers": COMPANY_PAGE,
     "/acme/jobs/5": GH_CLASSIC,
     "/acme/jobs/6": GH_DROPZONE,
+    "/acme/jobs/8": GH_REACT_SELECT,
     "/External/job/Remote/Intern_R1/apply": WD_STUCK,
     "/External/job/Remote/Spa_R2": WD_SPA,
     "/External/job/Remote/Info_R3/apply": WD_INFO,
@@ -1016,6 +1071,29 @@ def main():
         terms = ash.eval_on_selector_all("fieldset input[type=checkbox]", "els => els.map(e => e.checked)")
         check(terms == [False, True, False], f"ashby checkbox group (one name per box) asked as one question and filled ({terms})")
         ash.close()
+
+        # New Greenhouse boards: react-select dropdowns, the phone field's hidden country options, and a
+        # saved answer worded differently from every option (the AI picks the option it means).
+        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            profile.answers = [...(profile.answers || []), { q: 'Which office would you prefer?', a: "I'd like to be in SF", kind: 'text', learned: true }];
+            await chrome.storage.local.set({ profile }); }""")
+        rs, res = fill("https://job-boards.greenhouse.io/acme/jobs/8")
+        check(res and res.get("ok"), "react-select page fill returned ok")
+        office = rs.eval_on_selector("[data-q=office]", "s => s.querySelector('.select__single-value')?.textContent || ''")
+        check(office == "San Francisco HQ", f"react-select dropdown opened and its own option picked, not a hidden country ({office!r})")
+        check(any(h[0].startswith("Which office") and h[1] == "I'd like to be in SF" and "San Francisco HQ" in (h[2] or []) for h in saved_hints),
+              f"saved answer sent to the AI with the options to pick from ({saved_hints})")
+        fields = (res or {}).get("summary", {}).get("fields", [])
+        team = [f for f in fields if f.get("raw", "").startswith("Which team interests you most")]
+        check(len(team) == 1 and team[0]["status"] == "missing", f"unanswered dropdown listed once, as needing you ({team})")
+        check(rs.eval_on_selector("#team", "e => e.value") == "", "a dropdown that wasn't picked keeps no typed text")
+        rev = sw.evaluate("""async (id) => { const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/acme/jobs/8"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:reveal", id}); }""", team[0]["id"] if team else "")
+        check(rev and rev.get("ok"), "clicking the needs-you item finds the dropdown on the page")
+        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            profile.answers = (profile.answers || []).filter((a) => a.q !== 'Which office would you prefer?');
+            await chrome.storage.local.set({ profile }); }""")
+        rs.close()
 
         # Company page + Greenhouse iframe, after "Enable here" injected the scripts into every frame.
         # raw.githubusercontent.com stands in for a company site: host permission, but no manifest content scripts.

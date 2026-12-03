@@ -114,6 +114,9 @@
       if (el.closest("[data-oa-ui]") || el.dataset.oaClaimed) continue;
       const type = (el.type || "").toLowerCase();
       if (["hidden", "submit", "button", "reset", "image", "search"].includes(type)) continue;
+      // Stand-ins a widget hides from everyone (react-select's "required" input next to each Greenhouse
+      // dropdown): not a question of their own. Listing them doubled every dropdown in the checklist.
+      if (el.getAttribute("aria-hidden") === "true" && el.tabIndex < 0 && type !== "file" && type !== "checkbox" && type !== "radio") continue;
       if (el.disabled || el.readOnly) {
         if (type !== "file") continue;
       }
@@ -365,48 +368,101 @@
     }
   };
 
-  OA.fillCombobox = async (input, value) => {
+  // A press the way a real mouse does it: pointer and mouse down, up, then click. react-select (Greenhouse's
+  // dropdowns) opens its menu on the pointer/mouse sequence; a lone mousedown or click left it shut.
+  OA.press = (el) => {
+    const r = el.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    const pointer = (type, buttons) => {
+      try {
+        el.dispatchEvent(new PointerEvent(type, { ...at, buttons, pointerType: "mouse", isPrimary: true }));
+      } catch {}
+    };
+    pointer("pointerdown", 1);
+    el.dispatchEvent(new MouseEvent("mousedown", { ...at, buttons: 1 }));
+    pointer("pointerup", 0);
+    el.dispatchEvent(new MouseEvent("mouseup", { ...at, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent("click", { ...at, buttons: 0 }));
+  };
+
+  // Opens a dropdown's menu and returns its options (empty if none showed up in time).
+  async function openMenu(input, timeout = 1500) {
     input.scrollIntoView({ block: "center" });
     OA.enter(input);
-    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    input.click();
-    OA.setNativeValue(input, String(value), { commit: false });
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    const optionEl = await OA.waitFor(() => {
-      const opts = visibleOptions();
-      if (!opts.length) return null;
+    if (!visibleOptions(input).length) OA.press(input);
+    if (!visibleOptions(input).length) input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true }));
+    return (await OA.waitFor(() => {
+      const o = visibleOptions(input);
+      return o.length ? o : null;
+    }, { timeout })) || [];
+  }
+
+  function closeMenu(input) {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
+    OA.leave(input);
+  }
+
+  // Picks the option matching value. The open menu's own options are tried first, so an answer worded
+  // differently from the option ("Yes, I'm a US citizen" vs "Yes") still lands; typing to search is for
+  // menus that only load results as you type (School, Location).
+  OA.fillCombobox = async (input, value) => {
+    const pick = (opts) => {
       const idx = OA.matchOption(opts.map(OA.text), value);
       return idx >= 0 ? opts[idx] : null;
-    }, { timeout: 3500 });
+    };
+    let optionEl = pick(await openMenu(input, 1200));
+    if (!optionEl) {
+      OA.setNativeValue(input, String(value), { commit: false });
+      optionEl = await OA.waitFor(() => pick(visibleOptions(input)), { timeout: 3500 });
+    }
     if (optionEl) {
       optionEl.scrollIntoView({ block: "nearest" });
-      optionEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      optionEl.click();
+      OA.press(optionEl);
       await OA.sleep(200);
-      return true;
+      if (visibleOptions(input).length) closeMenu(input);
+      return OA.comboHasValue(input) || !isMenuCombo(input);
     }
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    // Nothing matched: clear what was typed, so the box doesn't look answered when it isn't.
+    if (input.value) OA.setNativeValue(input, "", { commit: false });
+    closeMenu(input);
     return false;
   };
 
   OA.readComboOptions = async (input) => {
-    OA.enter(input);
-    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    input.click();
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    const opts = await OA.waitFor(() => {
-      const o = visibleOptions();
-      return o.length ? o : null;
-    }, { timeout: 1500 });
-    const labels = (opts || []).map(OA.text).filter(Boolean).slice(0, 60);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    OA.leave(input);
+    const opts = await openMenu(input);
+    const labels = opts.map(OA.text).filter(Boolean).slice(0, 60);
+    closeMenu(input);
     await OA.sleep(100);
     return labels;
   };
 
-  function visibleOptions() {
-    return [...document.querySelectorAll("[role='option'], .select__option, [data-automation-id='promptOption']")].filter(OA.isVisible);
+  // The options of this dropdown's own menu. Searching the whole page found other widgets' options
+  // first: Greenhouse's phone field keeps ~245 hidden country <li role="option"> on the page, so every
+  // dropdown was matched against "Afghanistan … Zimbabwe" and nothing got picked.
+  const OPTION_SEL = "[role='option'], .select__option, [data-automation-id='promptOption']";
+  const onScreen = (o) => {
+    if (!OA.isVisible(o)) return false;
+    const r = o.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return false;
+    // Inside a collapsed list (height 0, overflow hidden), like a closed country picker.
+    for (let p = o.parentElement, i = 0; p && i < 3; p = p.parentElement, i++) {
+      if (p.getBoundingClientRect().height === 0 && getComputedStyle(p).overflow !== "visible") return false;
+    }
+    return true;
+  };
+  function visibleOptions(input) {
+    if (input) {
+      const ids = [input.getAttribute("aria-controls"), input.getAttribute("aria-owns")].filter(Boolean).join(" ").split(/\s+/).filter(Boolean);
+      if (input.id) ids.push(`react-select-${input.id}-listbox`);
+      const lists = [...new Set(ids.map((id) => document.getElementById(id)).filter(Boolean))];
+      // react-select without those ids: the menu sits next to the control, inside the same shell.
+      const shell = input.closest(".select__control")?.parentElement;
+      if (!lists.length && shell) lists.push(...shell.parentElement.querySelectorAll(".select__menu, [role='listbox']"));
+      if (lists.length) return lists.flatMap((l) => [...l.querySelectorAll(OPTION_SEL)]).filter(onScreen);
+      // A react-select's options are only ever in its own menu: none open means none.
+      if (isMenuCombo(input)) return [];
+    }
+    return [...document.querySelectorAll(OPTION_SEL)].filter(onScreen);
   }
 
   OA.uploadFile = async (input, file) => {
@@ -483,8 +539,11 @@
 
   // A react-select style combobox shows its choice in a sibling "single-value" element. Look a few
   // levels up for it, but stop at a wrapper that also holds another dropdown: that value isn't ours.
+  // A pick-from-a-menu dropdown (react-select): its <input> only holds search text. What was picked
+  // shows in a separate element, so typed text alone isn't an answer.
+  const isMenuCombo = (el) => !!el.closest(".select__control, [class*='value-container' i], [class*='ValueContainer']");
   OA.comboText = (el) => {
-    if (el.value?.trim()) return el.value.trim();
+    if (el.value?.trim() && !isMenuCombo(el)) return el.value.trim();
     let node = el.parentElement;
     for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
       const others = [...node.querySelectorAll("input[role='combobox'], [role='combobox'] input")].some((x) => x !== el);

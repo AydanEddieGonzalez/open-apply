@@ -119,7 +119,11 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 ## Known gaps / next steps (priority order)
 
 1. **Live-site testing.** Try real Greenhouse (both `boards.` and `job-boards.`, plus embedded iframes on company sites), Lever, Ashby, and Workday postings. Expect selector fixes, especially:
-   - Greenhouse new boards use react-select comboboxes (location, school, degree). Check that `OA.fillCombobox` picks options.
+   - Greenhouse new boards use react-select comboboxes (location, school, degree). Checked live on a real Greenhouse form (Scale AI, Dec 2026):
+     - The menu opens only on a full pointer press (`OA.press`), not a lone mousedown.
+     - Options are read from that dropdown's own menu (`visibleOptions(input)`). The phone field keeps ~245 hidden country options on the page.
+     - The aria-hidden "required" stand-in input next to each dropdown is skipped.
+     - Text typed into a react-select is not a value; only the picked `single-value` is.
    - Ashby's class names are hashed (`_yesno_abc12`), so the adapter matches `[class*='yesno' i]`. Checked live on a real Ashby form (Netic, Dec 2026): the yes/no match works. Ashby also has stable `ashby-application-form-*` classes. The form is `.ashby-application-form-container`. Ashby's own "Autofill from resume" box (`ashby-application-form-autofill-pane`) sits above it and must be skipped. Checkbox groups name each box after its own option, so they're grouped by their fieldset (`choiceGroup` in core.js).
    - Workday's `data-automation-id` selectors and the step flow are the most fragile.
 2. **Verify model IDs.** The defaults in `storage.js` (`claude-sonnet-5-5`, `gpt-5-mini`, `gemini-2.5-flash`) are editable in settings, but check that they're current.

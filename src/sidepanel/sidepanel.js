@@ -153,11 +153,22 @@ function renderChecklist(s) {
     body.append(h, ul);
   }
   // Problems that aren't a single field (an AI failure, a cover letter that couldn't be written).
+  // One that does name a field on the page still gets a button that goes to it.
   const extra = (s.missing || []).filter((t) => !fields.some((x) => x.status === "missing" && t.startsWith(x.raw || x.label)));
   if (extra.length) {
     const ul = document.createElement("ul");
     ul.className = "check-list";
-    for (const t of extra) ul.appendChild(Object.assign(document.createElement("li"), { className: "missing", textContent: t }));
+    for (const t of extra) {
+      const li = Object.assign(document.createElement("li"), { className: "missing" });
+      const field = fields.find((x) => x.id && x.raw && t.replace(/\*/g, "").trim().startsWith(x.raw));
+      if (field) {
+        const btn = Object.assign(document.createElement("button"), { type: "button", className: "check-item", title: "Needs you. Show on page" });
+        btn.append(t.replace(/\s*\*\s*$/, ""));
+        btn.onclick = () => revealOnPage({ ...field, label: t });
+        li.append(btn);
+      } else li.textContent = t;
+      ul.appendChild(li);
+    }
     body.append(ul);
   }
 }

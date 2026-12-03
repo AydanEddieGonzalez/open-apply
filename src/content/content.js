@@ -142,13 +142,32 @@
         }
       }
 
-      // 4b. The user's own saved answers (Career hub -> Common questions) before the AI.
+      // 4b. The user's own saved answers (Career hub -> Common questions) before the AI. Text goes in as
+      // saved. A question with options takes the saved answer as is only when it's exactly one of the
+      // options; otherwise the AI picks the option that means the same thing (the saved wording rarely
+      // matches the option names, and guessing by words picked wrong ones).
+      const useAI = !!settings.answerCustomQuestions;
+      const optionsOf = async (f) => {
+        if (!f.options && f.readOptions) f.options = await f.readOptions();
+        else if (f.kind === "combobox" && !f.options) f.options = await OA.readComboOptions(f.el);
+        return f.options || [];
+      };
+      const hasChoices = (f) => ["select", "radio", "checkbox", "combobox"].includes(f.kind) || !!f.readOptions;
       if (pending.length) {
         try {
           const { answers } = await OA.send("savedAnswers", { questions: pending.map((f) => ({ id: f.id, question: f.label || f.name || "" })) });
           for (const f of [...pending]) {
             const v = answers[f.id];
-            if (v !== undefined && (await OA.applyValue(f, v))) {
+            if (v === undefined) continue;
+            if (useAI && hasChoices(f)) {
+              const opts = await optionsOf(f);
+              const exact = opts.some((o) => OA.norm(o) === OA.norm(v));
+              if (opts.length && !exact) {
+                f.savedAnswer = v; // the AI picks (step 5)
+                continue;
+              }
+            }
+            if (await OA.applyValue(f, v)) {
               markAs(f, "filled");
               summary.filled++;
               pending.splice(pending.indexOf(f), 1);
@@ -170,6 +189,7 @@
           question: f.label || f.name || "(unlabeled field)",
           required: !!f.required,
           ...(f.options?.length ? { options: f.options } : {}),
+          ...(f.savedAnswer ? { savedAnswer: f.savedAnswer } : {}),
         }));
         try {
           const { answers } = await OA.send("answerQuestions", { url, job, questions });
@@ -177,12 +197,20 @@
           for (const f of pending) {
             const v = byId.get(f.id);
             if (v !== undefined && v !== "" && (await OA.applyValue(f, v))) {
-              markAs(f, "ai");
-              summary.ai++;
+              markAs(f, f.savedAnswer ? "filled" : "ai"); // from the user's own answer, the AI only picked the option
+              if (f.savedAnswer) summary.filled++;
+              else summary.ai++;
             }
           }
         } catch (e) {
           summary.missing.push("AI answers failed: " + e.message);
+          // Without the AI, saved answers still go in the old way (matched to the options by their words).
+          for (const f of pending) {
+            if (f.savedAnswer && !OA.hasValue(f) && (await OA.applyValue(f, f.savedAnswer))) {
+              markAs(f, "filled");
+              summary.filled++;
+            }
+          }
         }
       }
 
@@ -263,9 +291,15 @@
         out.push({ label: `${section} · ${fieldLabel || raw}`, raw, required: true, status: "missing", id: f.id });
         continue;
       }
-      if (seen.has(raw)) continue;
-      seen.add(raw);
       const status = has ? how.get(f.el) === "ai" ? "ai" : how.get(f.el) === "filled" ? "filled" : "prefilled" : OA.needsUser(f) ? "missing" : "empty";
+      // Two fields with one label (a widget and its hidden helper): one line, and if either still
+      // needs the user, that's the line shown, so clicking it goes to the field that needs work.
+      if (seen.has(raw)) {
+        const prev = out.find((x) => x.raw === raw && !x.section);
+        if (prev && status === "missing" && prev.status !== "missing") Object.assign(prev, { status, id: f.id, required: prev.required || !!f.required });
+        continue;
+      }
+      seen.add(raw);
       out.push({ label: raw, raw, required: !!f.required, status, id: f.id });
     }
     for (const s of sections) {
