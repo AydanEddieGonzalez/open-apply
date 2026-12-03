@@ -1,7 +1,7 @@
-// Documents: uploaded resumes and cover letters, plus the tailored resumes and cover
-// letters OpenApply generated for specific jobs.
+// Documents: your uploaded resumes and cover letters, then a "Tailored for jobs" section with one
+// card per job holding the resume and cover letter OpenApply made for it.
 
-import { h, icon, send, toast, menu, modal, field, timeAgo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
+import { h, icon, send, toast, menu, modal, field, timeAgo, companyLogo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
 import { store } from "../app.js";
 import { saveDocuments, updateProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
 import { mergeParsedResume } from "../../lib/resume.js";
@@ -9,24 +9,24 @@ import { segmented } from "./job-detail.js";
 
 const state = { kind: "resume", q: "" };
 
-// All documents for a kind: uploads first, then generated ones newest first.
-async function collect(kind) {
-  const uploads = store.documents.filter((d) => d.kind === kind).map((d) => ({ ...d, origin: "upload" }));
+// The user's own uploads of one kind.
+const uploadsOf = (kind) => store.documents.filter((d) => d.kind === kind);
+
+// Jobs OpenApply tailored a resume or wrote a cover letter for, newest first. One entry per job.
+async function tailoredJobs() {
   const all = await getAllJobArtifacts();
-  const generated = [];
+  const jobs = [];
   for (const [k, art] of Object.entries(all)) {
-    if (!art) continue;
+    if (!art || (!art.tailoredPdf && !art.coverLetterPdf)) continue;
     const job = art.job || {};
-    const label = [job.company, job.title].filter(Boolean).join(" ") || k.slice(4);
-    if (kind === "resume" && art.tailoredPdf) {
-      generated.push({ id: k + ":r", key: k, kind, origin: "tailored", name: `Resume for ${label}`, base64: art.tailoredPdf, text: art.tailoredText, createdAt: art.updatedAt, url: "https://" + k.slice(4) });
-    }
-    if (kind === "cover" && art.coverLetterPdf) {
-      generated.push({ id: k + ":c", key: k, kind, origin: "tailored", name: `Cover letter for ${label}`, base64: art.coverLetterPdf, text: art.coverLetter, createdAt: art.updatedAt, url: "https://" + k.slice(4) });
-    }
+    const url = "https://" + k.slice(4);
+    let host = "";
+    try {
+      host = new URL(url).host.replace(/^www\./, "");
+    } catch {}
+    jobs.push({ url, company: job.company || "", title: job.title || "", host, art, at: art.updatedAt || 0 });
   }
-  generated.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return [...uploads, ...generated];
+  return jobs.sort((a, b) => b.at - a.at);
 }
 
 // Ask the AI to read a resume PDF and fill the profile's resume sections.
@@ -109,29 +109,55 @@ function paper(text, kind) {
 
 export async function render(ctx, params) {
   if (params[0] === "cover") state.kind = "cover";
-  const docs = await collect(state.kind);
-  const q = state.q.toLowerCase();
-  const shown = docs.filter((d) => !q || d.name.toLowerCase().includes(q));
+  const uploads = uploadsOf(state.kind);
+  const jobs = await tailoredJobs();
+  const isResume = state.kind === "resume";
 
   const search = h("input", { type: "search", placeholder: "Search documents", value: state.q, "aria-label": "Search documents" });
   search.oninput = () => {
     state.q = search.value;
-    grid.replaceChildren(...cards());
+    drawUploads();
+    drawTailored();
+  };
+  const matches = (...texts) => {
+    const q = state.q.trim().toLowerCase();
+    return !q || texts.some((t) => (t || "").toLowerCase().includes(q));
   };
 
-  const cards = () => {
-    const qq = state.q.toLowerCase();
-    return [
+  // Your uploads: the "New" card, then each upload (paper thumbnails).
+  const grid = h("div", { class: "doc-grid" });
+  const uploadsBody = h("div", {});
+  const drawUploads = () => {
+    const shown = uploads.filter((d) => matches(d.name));
+    grid.replaceChildren(
       h("button", { class: "doc-card new", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) },
         h("div", { class: "paper new" }, icon("plus", "xxl")),
-        h("div", { class: "doc-name" }, state.kind === "resume" ? "New resume" : "New cover letter")
+        h("div", { class: "doc-name" }, isResume ? "New resume" : "New cover letter")
       ),
-      ...docs.filter((d) => !qq || d.name.toLowerCase().includes(qq)).map((d) => docCard(d, ctx)),
-    ];
+      ...shown.map((d) => docCard(d, ctx))
+    );
+    uploadsBody.replaceChildren(state.q.trim() && !shown.length && uploads.length ? h("p", { class: "muted" }, "None of your uploads match your search.") : grid);
   };
-  const grid = h("div", { class: "doc-grid" }, cards());
+
+  // Tailored for jobs: one card per job with its tailored resume and cover letter.
+  const tailoredBody = h("div", {});
+  const count = h("span", { class: "docs-count" });
+  const drawTailored = () => {
+    const shown = jobs.filter((j) => matches(j.company, j.title, j.host));
+    count.textContent = shown.length === jobs.length ? String(jobs.length) : `${shown.length} of ${jobs.length}`;
+    tailoredBody.replaceChildren(
+      !jobs.length
+        ? h("div", { class: "tailor-empty" }, icon("documents", "lg"), h("p", {}, "Nothing tailored yet. When you autofill a job, OpenApply tailors your resume for it and it shows up here."))
+        : shown.length
+          ? h("div", { class: "tailor-grid" }, shown.map((j) => tailoredCard(j, ctx)))
+          : h("p", { class: "muted" }, "No tailored documents match your search.")
+    );
+  };
+  drawUploads();
+  drawTailored();
+
   // The page re-renders on switch, so start the thumb where it last was and let it slide over.
-  const kindIndex = state.kind === "resume" ? 0 : 1;
+  const kindIndex = isResume ? 0 : 1;
   const segFrom = state.segIndex ?? kindIndex;
   state.segIndex = kindIndex;
 
@@ -145,33 +171,69 @@ export async function render(ctx, params) {
       }, { from: segFrom }),
       h("button", { class: "btn", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) }, icon("plus", "sm"), "Add")
     ),
-    shown.length || !q ? grid : h("p", { class: "muted" }, "No documents match your search."),
-    state.kind === "resume" ? h("p", { class: "muted small foot-note" }, "Tailored resumes are made per job from your profile and uploaded automatically when you autofill that job.") : null
+    h("section", { class: "docs-sec", "aria-labelledby": "docs-yours" },
+      h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-yours" }, isResume ? "Your resumes" : "Your cover letters")),
+      uploadsBody
+    ),
+    h("section", { class: "docs-sec", "aria-labelledby": "docs-tailored" },
+      h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-tailored" }, "Tailored for jobs"), count),
+      h("p", { class: "muted small docs-sec-sub" }, "Made from your profile for one job each. Autofill uploads them on that job's application."),
+      tailoredBody
+    )
+  );
+}
+
+// One job's tailored documents: which job (logo, company, title), a button per file, and actions.
+function tailoredCard(j, ctx) {
+  const { art } = j;
+  const company = j.company || j.host || "Job";
+  const slugCo = company.replace(/\W+/g, "_");
+  const files = [
+    art.tailoredPdf && { kind: "resume", label: "Resume", base64: art.tailoredPdf, file: `Resume_${slugCo}.pdf` },
+    art.coverLetterPdf && { kind: "cover", label: "Cover letter", base64: art.coverLetterPdf, file: `Cover_Letter_${slugCo}.pdf` },
+  ].filter(Boolean);
+  const preview = (f) => window.open(base64ToBlobUrl(f.base64), "_blank");
+
+  const more = h("button", { class: "icon-btn", "aria-label": `Actions for ${company} documents` }, icon("kebab"));
+  more.onclick = () =>
+    menu(more, [
+      ...files.map((f) => ({ label: `Download ${f.label.toLowerCase()}`, onClick: () => downloadBase64(f.base64, f.file) })),
+      { label: "Open job posting", onClick: () => window.open(j.url, "_blank", "noopener") },
+      ...files.map((f) => ({ label: `Delete ${f.label.toLowerCase()}`, danger: true, onClick: () => removeTailored(j, f, ctx) })),
+    ]);
+
+  return h("article", { class: "tailor-card", "aria-label": `${company}${j.title ? ", " + j.title : ""}` },
+    h("div", { class: "tailor-head" },
+      companyLogo(company, "", { url: j.url, logo: !!j.company }),
+      h("div", { class: "tailor-text" },
+        h("div", { class: "tailor-co" }, company),
+        h("div", { class: "tailor-title" }, j.title || "Untitled job")
+      ),
+      more
+    ),
+    h("div", { class: "tailor-files" },
+      files.map((f) => h("button", { class: "tailor-file " + f.kind, title: `Preview the ${f.label.toLowerCase()}`, onclick: () => preview(f) }, icon("documents", "sm"), f.label))
+    ),
+    h("div", { class: "muted small" }, j.at ? `Tailored ${timeAgo(j.at)}` : "")
   );
 }
 
 function docCard(d, ctx) {
-  const text = d.text || (d.origin === "upload" && d.isDefault && d.kind === "resume" ? store.profile.resumeText : "");
+  const text = d.text || (d.isDefault && d.kind === "resume" ? store.profile.resumeText : "");
   const more = h("button", { class: "icon-btn", "aria-label": `Actions for ${d.name}` }, icon("kebab"));
   const items = [
     { label: "Preview", onClick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
     { label: "Download", onClick: () => downloadBase64(d.base64, d.name.replace(/[^\w.-]+/g, "_") + ".pdf") },
   ];
-  if (d.origin === "upload") {
-    if (d.kind === "resume" && !d.isDefault) items.push({ label: "Set as default", onClick: () => setDefault(d, ctx) });
-    if (d.kind === "resume") items.push({ label: "Fill profile from this resume", onClick: () => importResume(d).then(() => ctx.refresh()).catch((e) => toast(e.message, "err")) });
-    items.push({ label: "Rename", onClick: () => rename(d, ctx) });
-    items.push({ label: "Delete", danger: true, onClick: () => remove(d, ctx) });
-  } else {
-    items.push({ label: "Open job posting", onClick: () => window.open(d.url, "_blank", "noopener") });
-    items.push({ label: "Delete", danger: true, onClick: () => removeGenerated(d, ctx) });
-  }
+  if (d.kind === "resume" && !d.isDefault) items.push({ label: "Set as default", onClick: () => setDefault(d, ctx) });
+  if (d.kind === "resume") items.push({ label: "Fill profile from this resume", onClick: () => importResume(d).then(() => ctx.refresh()).catch((e) => toast(e.message, "err")) });
+  items.push({ label: "Rename", onClick: () => rename(d, ctx) });
+  items.push({ label: "Delete", danger: true, onClick: () => remove(d, ctx) });
   more.onclick = () => menu(more, items);
   return h("div", { class: "doc-card" },
     h("button", { class: "paper-btn", "aria-label": `Preview ${d.name}`, onclick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
       paper(text, d.kind),
-      d.isDefault ? h("span", { class: "default-star", title: "Default resume" }, icon("star", "sm")) : null,
-      d.origin === "tailored" ? h("span", { class: "tag-ai" }, "Tailored") : null
+      d.isDefault ? h("span", { class: "default-star", title: "Default resume" }, icon("star", "sm")) : null
     ),
     h("div", { class: "doc-foot" },
       h("div", { class: "grow" }, h("div", { class: "doc-name" }, d.name), h("div", { class: "muted small" }, [timeAgo(d.createdAt), "PDF"].filter(Boolean).join(" · "))),
@@ -218,11 +280,12 @@ async function remove(d, ctx) {
   ctx.refresh();
 }
 
-async function removeGenerated(d, ctx) {
-  if (!confirm(`Delete "${d.name}"?`)) return;
-  const url = d.url;
-  const patch = d.id.endsWith(":r") ? { tailoredText: null, tailoredPdf: null, tailoredNotes: null } : { coverLetter: null, coverLetterPdf: null };
-  await saveJobArtifacts(url, patch);
+// Deletes one of a job's tailored files. Autofill makes a new one next time if tailoring is on.
+async function removeTailored(j, f, ctx) {
+  const name = `the ${f.label.toLowerCase()} for ${j.company || j.host || "this job"}`;
+  if (!confirm(`Delete ${name}?`)) return;
+  const patch = f.kind === "resume" ? { tailoredText: null, tailoredPdf: null, tailoredNotes: null } : { coverLetter: null, coverLetterPdf: null };
+  await saveJobArtifacts(j.url, patch);
   toast("Deleted.");
   ctx.refresh();
 }

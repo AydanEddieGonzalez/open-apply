@@ -682,7 +682,15 @@ def main():
         check(len(docs) == 1 and docs[0]["isDefault"], "uploaded resume is the default document")
         check(bool(prof.get("resumePdf")) and prof["resumePdf"]["name"] == "Aydan_Resume", "default resume mirrored for autofill uploads")
         app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
-        check(app.locator(".doc-card").count() >= 3, "documents shows upload + tailored resume")
+        check(app.locator(".doc-grid .doc-card").count() == 2, "your resumes: the New card and the upload")
+        tailored = app.locator(".tailor-grid .tailor-card")
+        check(tailored.count() >= 2, f"tailored for jobs: one card per job ({tailored.count()})")
+        first = tailored.first
+        check(first.locator(".tailor-file.resume").count() == 1 and first.locator(".tailor-title").inner_text().strip() != "",
+              "a tailored card shows the job title and its resume")
+        app.fill(".docs-top input[type=search]", "zzz-nothing")
+        check(app.locator(".tailor-card").count() == 0 and "No tailored documents match" in app.inner_text(".page"), "search filters the tailored section")
+        app.fill(".docs-top input[type=search]", "")
         # A second resume is only stored: it doesn't replace the profile or the default.
         parses_before = sum("Read the attached resume" in c for c in llm_calls)
         alt_path = os.path.join(udd, "Hardware_Resume.pdf")
