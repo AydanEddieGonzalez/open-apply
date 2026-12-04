@@ -708,6 +708,62 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   .kv { grid-template-columns: 1fr; gap: 2px; }
   .kv > .muted { margin-top: 8px; }
 }
+/* ---------- Walkthrough and reminders (guide-ui.js) ---------- */
+.welcome-modal { max-width: 460px; }
+.welcome p { margin: 0 0 10px; line-height: 1.5; }
+/* The tour pop-over: next to what it points at, or in the bottom corner when that isn't on screen. */
+.tour-pop {
+  position: fixed; right: 24px; bottom: 24px; z-index: 90; width: min(340px, calc(100vw - 32px));
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow-pop);
+  animation: tour-in 220ms var(--ease);
+}
+.tour-pop.anchored { right: auto; bottom: auto; }
+.tour-pop h3 { margin: 4px 0 6px; font-size: 1rem; }
+.tour-pop p { margin: 0; color: var(--ink-2); font-size: 0.9rem; line-height: 1.5; }
+.tour-top { display: flex; align-items: center; justify-content: space-between; margin: -4px -8px 0 0; }
+.tour-count { font-size: 0.75rem; font-weight: 600; color: var(--brand-ink); text-transform: uppercase; letter-spacing: 0.04em; }
+.tour-dots { display: flex; gap: 5px; margin-top: 14px; }
+.tour-dots i { width: 18px; height: 4px; border-radius: 2px; background: var(--line); }
+.tour-dots i.on { background: var(--brand); }
+.tour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: -4px; }
+.tour-target { outline: 2px solid var(--brand); outline-offset: 4px; border-radius: var(--r-card); transition: outline-color var(--t-ui) var(--ease); }
+@keyframes tour-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* A reminder: a row on Home, or one floating card in the corner on other pages. */
+.nudge { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.nudge:first-child { border-top: 0; }
+.nudge[hidden] { display: none; }
+.nudge .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nudge .link { margin-top: 4px; align-self: flex-start; }
+.nudge-ic { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand-ink); }
+.nudge.k-problem .nudge-ic { background: var(--danger-soft); color: var(--danger); }
+.nudge.k-streak .nudge-ic { background: var(--need-soft); color: var(--need-ink); }
+.nudge.k-feature .nudge-ic { background: var(--ai-soft); color: var(--ai); }
+.nudge.floating {
+  position: fixed; right: 24px; bottom: 24px; z-index: 80; width: min(360px, calc(100vw - 32px));
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 12px 14px 16px; box-shadow: var(--shadow-pop);
+  animation: tour-in 260ms var(--ease);
+}
+@media (max-width: 560px) {
+  .tour-pop:not(.anchored), .nudge.floating { right: 16px; bottom: 16px; }
+}
+
+/* Home: pipeline numbers and what to do next */
+.home-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.home-stats .stat { padding: 14px 16px; }
+.home-stats .stat-n { font-size: 1.5rem; }
+.home-stats .stat-label { font-size: 0.8125rem; color: var(--muted); }
+.stage-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--sunken); margin: 18px 0 8px; }
+.stage-bar i { display: block; height: 100%; }
+.stage-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.8125rem; color: var(--muted); }
+.stage-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.stage-legend b { color: var(--ink); font-weight: 600; }
+.stage-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.gs-tour { margin-left: 12px; }
+@media (max-width: 900px) {
+  .home-stats { grid-template-columns: repeat(2, 1fr); }
+}
+
 /* Reduced motion keeps gentle fades (they aid comprehension) but drops movement and scaling. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
@@ -715,6 +771,7 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   #toast, #toast.show { transform: translate(-50%, 0); transition: opacity 200ms ease; }
   .sw::after, .progress i, .step > .ic.sm { transition: none; }
   .nav-lens, .seg-thumb { transition: opacity 160ms ease !important; }
+  .tour-pop, .nudge.floating { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   :root { --material: var(--surface); }

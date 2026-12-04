@@ -53,6 +53,8 @@ src/lib/inbox.js            Inbox check parsing: Gmail Atom feed, print view to 
 src/lib/inbox-run.js        runInboxCheck(): feed -> local match -> print view for matches -> AI -> tracker move; findAccounts()
 src/lib/csv.js             tracker CSV export (shared by dashboard + side panel; guards against formula injection)
 src/lib/answers.js         Common questions (profile.answers): built-in list, question matching, merging answers learned on submit
+src/lib/guide.js           walkthrough + reminders (pure): setupSteps (Home checklist), TOUR steps, tourStep, reminders(), panelTip()
+src/app/guide-ui.js        dashboard walkthrough (welcome, pop-over on [data-tour] anchors), corner reminder card, reminderCard for Home
 src/lib/tracker.js         tracker stages (Saved -> Applied -> Screen -> Interviewing -> Offer -> Accepted, Rejected, Archived), status history, job paths, Sankey flow data, pipeline stats
 tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
 tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scripts into a fake window
@@ -60,6 +62,7 @@ tests/background.test.mjs  background.js against an in-memory chrome.* mock (que
 tests/inbox.test.mjs        feed/print parsing, matching, move rules, undo
 tests/inbox-run.test.mjs    runInboxCheck against a fake fetch (matching, key missing, failures, processed ids)
 tests/fonts.test.mjs       resume font detection and per-font PDF output
+tests/guide.test.mjs       tour steps, reminders (follow-ups, streak, features, problems), side panel tips
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
 tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary
@@ -111,6 +114,14 @@ The queue lives in `chrome.storage.local.queue`. `advanceQueue()` creates the ta
 
 ### Inbox check
 Opt-in (Settings -> Inbox check, `settings.inboxCheck`). It reads Gmail through the browser's own login: `fetch` with `credentials: "include"` from the service worker to `mail.google.com/mail/u/N/feed/atom` (unread list) and, only for entries matched to a tracked company, the print view (`?ui=2&view=pt&th=ID`). It needs the optional host permission `https://mail.google.com/*`; `checkInbox()` in `background.js` verifies it before every run (no permission means `lastCheck` says "Allow Gmail access in Settings."). An hourly `inboxCheck` alarm runs it, with a catch-up on startup. Only matched emails reach the AI: an ATS sender plus the company name, or a sender on the company's domain plus a hiring signal in the subject, snippet, or sender address (`hasHiringSignal`). The print view must name the entry's subject or sender (else it's a sign-in page and is skipped); the newest 4000 chars plus the feed snippet go via `inboxReplyPrompt` (fast model; the email is untrusted data). The AI must name the job's exact url. The move is decided again on the fresh entry inside the tracker lock (`applyTrackerChange`). Network/HTTP AI errors leave the email unprocessed for the next check; a bad answer marks it processed. Moves are only forward or to Rejected, only on `confidence: "high"`, never from Accepted, Archived, or Rejected. Each move adds an `aiChecks` entry and an `ai: true` history entry; `inboxUndo` pops it and marks that history entry `undone: true`, which `jobPath` skips. These Gmail endpoints are unofficial and for personal accounts, so every failure is soft (a `lastCheck` message, never a crash). Read-only: nothing is written to Gmail and no email bodies are stored. Gmail uses Trusted Types, so never parse its HTML with `DOMParser` or `innerHTML`. e2e loads a temp copy of the extension with the permission in `host_permissions`, since a headless run can't click the grant.
+
+### Walkthrough and reminders
+State lives in `chrome.storage.local.guide` (`getGuide`/`updateGuide`, own lock): `tour` (null -> "new" -> "active" -> "done"), `step`, `replay`, `dismissed` (reminder id -> time), `used` (tailor, coverLetter, autopilot), `keyError`.
+- First dashboard load decides `tour`: anyone with a key, a document, or a tracker entry (`isExperienced`) is "done" and never sees it. New users get a welcome (Show me around / Skip), then five steps (key, resume, profile, prefs, matches). Each step routes to its page and points at an element marked `data-tour="..."`; `auto` steps move on once done. The resume step waits for the import to finish. Settings → Data has "Replay the tour".
+- The tour ends with "open a job and click Apply"; the side panel takes over with `panelTip()` (in the page flow, never over the form): click Autofill, then what green/purple/yellow mean, then one-time tips. No tips during a queue run, and the copy never claims OpenApply can't submit (Autopilot can when `autoSubmit` is on).
+- After the tour: `reminders()` (problems, follow-ups grouped weekly, streak after 5pm, features not tried). Home lists the top 3 under "Up next"; other pages show one in the corner. Ids with a day/week suffix come back later; dismissing hides an id for good.
+- background.js notes `used` flags and AI key refusals (`noteForGuide` in the message router; cleared by the next AI call that works).
+- e2e hides the corner card (`#e2e-no-nudge` style) because it can sit over buttons other tests click; the walkthrough section removes the style and tests it.
 
 ### Storage writes
 Read-modify-write goes through `withLock` in `storage.js` (the Web Locks API, shared by the service worker and every extension page). Use `updateProfile(fn)` and `updateQueue(fn)` instead of reading, changing, and saving the whole object: a page's copy can be older than an answer the background just learned. `advanceQueue()` takes the queue lock itself, so call it after a handler's `updateQueue` finishes, never inside one.

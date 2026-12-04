@@ -768,6 +768,11 @@ def main():
 
         # ---------- Dashboard ----------
         app = ctx.new_page()
+        # The corner reminder card would sit over buttons these tests click. It's hidden here and
+        # checked on its own in the walkthrough section.
+        app.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+            const s = document.createElement('style'); s.id = 'e2e-no-nudge';
+            s.textContent = '.nudge.floating { display: none !important; }'; document.head.append(s); });""")
         errors = []
         app.on("pageerror", lambda e: errors.append(str(e)))
         app.set_viewport_size({"width": 1440, "height": 1000})
@@ -1304,6 +1309,18 @@ def main():
         panel.wait_for_function("() => document.getElementById('site').textContent.includes('My Experience')", timeout=30000)
         errs = info.inner_text("#errors")
         check(errs == "" and info.inner_text("#step") == "My Experience", f"Save and Continue accepts the filled step (errors: {errs!r})")
+        # Walkthrough in the side panel: a new user's first fill result explains the colors.
+        sw.evaluate("async () => chrome.storage.local.set({ guide: { tour: 'done', dismissed: {}, used: {} } })")
+        panel.reload(); panel.wait_for_selector("#checklist:not([hidden])", timeout=10000)
+        panel.wait_for_selector("#guide-tip:not([hidden])", timeout=5000)
+        tip = panel.inner_text("#guide-tip")
+        check("Here's what OpenApply filled" in tip and "Answered by AI" in tip and "Submit on the page yourself" in tip, f"panel tour: first fill explains the colors ({tip[:90]!r})")
+        panel.click("#guide-ok")
+        panel.wait_for_timeout(400)
+        g = sw.evaluate("async () => (await chrome.storage.local.get('guide')).guide")
+        check(g["dismissed"].get("panel-colors") and g["dismissed"].get("panel-fill"), "panel tour: Got it dismisses the colors card (and the fill tip after a fill)")
+        check(panel.inner_text("#guide-tip") == "" or "tailor" in panel.inner_text("#guide-tip").lower(), "panel tour: the next tip is a one-time tailoring tip")
+        sw.evaluate("async () => chrome.storage.local.remove('guide')")
         panel.close(); info.close()
 
         # Workday My Experience: MM / YYYY dates entered once, not scrambled.
@@ -1506,6 +1523,86 @@ def main():
         r = send({"type": "inboxCheckNow"})
         check(len(MAIL_REQUESTS) == n and not r.get("ok"), f"inbox: off means no Gmail requests ({r})")
         sw.evaluate("""async ([t, s]) => { await chrome.storage.local.remove('inbox'); await chrome.storage.local.set({ tracker: t, settings: s }); }""", [real_tracker, SETTINGS])
+
+        # ---------- Walkthrough and reminders ----------
+        guide = lambda: sw.evaluate("async () => (await chrome.storage.local.get('guide')).guide")
+        sw.evaluate("async () => chrome.storage.local.set({ guide: { tour: 'new' } })")
+        app.goto(base + "#home"); app.wait_for_selector("dialog.welcome-modal", timeout=5000)
+        check("Welcome to OpenApply" in app.inner_text("dialog.welcome-modal"), "tour: a new user gets the welcome")
+        app.click("dialog.welcome-modal button:has-text('Skip for now')")
+        app.wait_for_function("() => !document.querySelector('dialog.welcome-modal')", timeout=3000)
+        check(guide()["tour"] == "done", "tour: Skip for now ends it")
+        app.goto(base + "#profile/settings"); app.wait_for_selector("#key-anthropic")
+        app.click("button:has-text('Replay the tour')")
+        app.wait_for_selector(".tour-pop.anchored", timeout=5000)
+        check("1 of 5" in app.inner_text(".tour-pop").lower() and app.locator("[data-tour=key].tour-target").count() == 1, "tour: replay starts at the AI key and points at it")
+        app.set_viewport_size({"width": 1100, "height": 800}); app.wait_for_timeout(400)
+        box = app.evaluate("""() => { const p = document.querySelector('.tour-pop').getBoundingClientRect(); const k = document.getElementById('key-anthropic').getBoundingClientRect();
+            return !(p.right < k.left || p.left > k.right || p.bottom < k.top || p.top > k.bottom); }""")
+        check(not box, "tour: the key step's pop-over doesn't cover the key field on a smaller window")
+        app.wait_for_timeout(800)  # a resize repaints late in headless runs
+        shot("tour-key")
+        app.set_viewport_size({"width": 1440, "height": 1000})
+        app.click(".tour-pop button:has-text('Next')")
+        app.wait_for_function("() => location.hash === '#documents'", timeout=3000)
+        app.wait_for_function("() => document.querySelector('.tour-pop.anchored')?.innerText.toLowerCase().includes('2 of 5')", timeout=5000)
+        check("2 of 5" in app.inner_text(".tour-pop").lower() and app.locator("[data-tour=new-resume].tour-target").count() == 1, "tour: Next goes to the resume step on Documents")
+        shot("tour")
+        app.click(".tour-pop button[aria-label='End the tour']")
+        app.wait_for_function("() => !document.querySelector('.tour-pop')", timeout=3000)
+        g = guide()
+        check(g["tour"] == "done" and not g.get("replay"), "tour: the X ends it")
+        app.goto(base + "#home"); app.wait_for_selector(".home-band")
+        check(app.locator(".home-stats .stat").count() == 4 and "Your search" in app.inner_text(".home-body"), "home shows your search in numbers")
+        nudges = app.locator(".home-body .nudge")
+        n = nudges.count()
+        check(n >= 1 and "Up next" in app.inner_text(".home-body"), f"home lists what to do next ({n})")
+        if n:
+            first = nudges.first.get_attribute("data-id")
+            nudges.first.locator("button[aria-label=Dismiss]").click()
+            app.wait_for_timeout(500)
+            check(guide()["dismissed"].get(first) and app.locator(f".nudge[data-id='{first}']").count() == 0, "home: dismissing a reminder removes it for good")
+        shot("home-guide")
+        # Elsewhere, one reminder floats in the corner.
+        app.goto(base + "#autopilot"); app.reload(); app.wait_for_selector(".ap-grid")  # once per visit: start a new one
+        app.evaluate("() => document.getElementById('e2e-no-nudge')?.remove()")
+        app.wait_for_selector(".nudge.floating", timeout=5000)
+        app.wait_for_timeout(300)
+        check(app.locator(".nudge.floating").count() == 1, "elsewhere, one reminder floats in the corner")
+        floating = app.locator(".nudge.floating").get_attribute("data-id")
+        app.locator(".nudge.floating button[aria-label=Dismiss]").click()
+        app.wait_for_timeout(300)
+        check(app.locator(".nudge.floating").count() == 0 and guide()["dismissed"].get(floating), "dismissing the corner reminder hides it for good")
+        # It's one card per visit: a page re-rendering itself (a save) leaves it alone.
+        app.goto(base + "#profile/settings"); app.reload(); app.wait_for_selector("#key-anthropic")
+        app.evaluate("() => document.getElementById('e2e-no-nudge')?.remove()")
+        app.wait_for_selector(".nudge.floating", timeout=5000)
+        shown = app.locator(".nudge.floating").get_attribute("data-id")
+        app.click(".card:has(#key-anthropic) button:has-text('Save')")
+        app.wait_for_timeout(2500)
+        check(app.locator(".nudge.floating").count() == 1 and app.locator(".nudge.floating").get_attribute("data-id") == shown, "a save doesn't make the corner reminder slide in again")
+
+        # A step moves on by itself once it's done: saving preferences goes on to Matches.
+        real_profile = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile")
+        sw.evaluate("""async (p) => { const { guide } = await chrome.storage.local.get('guide');
+            await chrome.storage.local.set({ profile: { ...p, preferences: { ...(p.preferences || {}), roles: [], jobTypes: [] } },
+                guide: { ...guide, tour: 'active', step: 'prefs', replay: false } }); }""", real_profile)
+        app.goto(base + "#profile/preferences"); app.reload()
+        app.wait_for_selector("[data-tour=prefs].tour-target", timeout=8000)
+        check("4 of 5" in app.inner_text(".tour-pop").lower(), "tour: the preferences step points at the preferences")
+        app.fill("[data-tour=prefs] .chips-input input >> nth=0", "Data Science"); app.keyboard.press("Enter")
+        app.click("button:has-text('Save preferences')")
+        try:
+            app.wait_for_function("() => location.hash === '#matches' && document.querySelector('.tour-pop')?.innerText.toLowerCase().includes('5 of 5')", timeout=8000)
+            moved = True
+        except Exception:
+            moved = False
+        check(moved, f"tour: saving preferences moves on to Matches by itself ({app.evaluate('location.hash')})")
+        if moved:
+            app.click(".tour-pop button:has-text('Finish tour')")
+            app.wait_for_function("() => !document.querySelector('.tour-pop')", timeout=3000)
+            check(guide()["tour"] == "done", "tour: Finish tour ends it")
+        sw.evaluate("async (p) => chrome.storage.local.set({ profile: p })", real_profile)
 
         ext.reload(); ext.wait_for_timeout(600)
         ext.click("nav button[data-tab=tracker]"); ext.wait_for_timeout(400)

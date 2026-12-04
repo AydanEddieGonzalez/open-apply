@@ -8,6 +8,7 @@ import { syncDerived } from "../../lib/resume.js";
 import { withCommonQuestions, answersAfterEdit } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
+import { startTour } from "../guide-ui.js";
 
 const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
@@ -57,7 +58,7 @@ export async function render(ctx, params) {
   const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, answers: answersSection, settings: settingsSection }[section](ctx);
   return h("div", { class: "page wide profile-page" },
     pageTitle("Profile", "What OpenApply fills your applications with. Edit anything here."),
-    h("div", { class: "profile-grid" }, left, h("div", { class: "stack" }, right))
+    h("div", { class: "profile-grid" }, left, h("div", { class: "stack", "data-tour": section === "profile" ? "profile" : null }, right))
   );
 }
 
@@ -483,7 +484,7 @@ function preferencesSection(ctx) {
     });
 
   return [
-    h("div", { class: "card" },
+    h("div", { class: "card", "data-tour": "prefs" },
       h("h2", {}, "Job preferences"),
       h("p", { class: "muted" }, "These shape your Matches and the relevance order on Jobs."),
       h("div", { class: "pref" }, h("h3", {}, "Roles you want"), chipsInput(prefs.roles, (v) => (prefs.roles = v), "e.g. Software Engineer, Data Science")),
@@ -558,6 +559,8 @@ function settingsSection(ctx) {
     ["autoSubmit", "Auto-submit in Autopilot", "Submits only when nothing required is missing. When off, OpenApply always stops for your review."],
   ];
 
+  const providerField = field("Provider", provider);
+  providerField.dataset.tour = "key"; // the walkthrough's first step points here
   const feeds = s.jobFeeds || DEFAULT_SETTINGS.jobFeeds;
   const feedInputs = feeds.map((f) => h("input", { value: f.url, "aria-label": `${f.name} list URL` }));
 
@@ -565,7 +568,7 @@ function settingsSection(ctx) {
     h("div", { class: "card" },
       h("h2", {}, "AI provider"),
       h("p", { class: "muted" }, "Bring your own key. You only need one provider. Requests go straight from your browser to the provider."),
-      field("Provider", provider),
+      providerField,
       keysGrid,
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => (await saveAi(), toast("Saved.", "ok"), ctx.refresh()) }, "Save"), testBtn)
     ),
@@ -745,6 +748,9 @@ function dataCard(ctx) {
       h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),
       importInput
     ),
+    h("h3", {}, "Tour"),
+    h("p", { class: "muted" }, "Walk through setup again, including the tips in the side panel on your next application."),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: () => startTour({ replay: true }) }, "Replay the tour")),
     h("h3", {}, "Other job sites"),
     h("p", { class: "muted" }, "Greenhouse, Lever, Ashby, and Workday work out of the box. To autofill anywhere else, allow OpenApply on all sites."),
     h("div", { class: "row" }, grant, perm)

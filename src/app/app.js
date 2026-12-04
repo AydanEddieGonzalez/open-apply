@@ -1,7 +1,7 @@
 // OpenApply dashboard: Home, Matches, Jobs, Autopilot, Tracker, Documents, Profile.
 // Hash router; each view module exports render(ctx, params) -> Node.
 
-import { getSettings, getProfile, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, computeStreak } from "../lib/storage.js";
+import { getSettings, getProfile, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, getGuide, computeStreak } from "../lib/storage.js";
 import { loadJobs } from "../lib/jobs.js";
 import { h, icon, logoMark, initials, menu, send } from "./ui.js";
 
@@ -32,12 +32,13 @@ export const store = {
   documents: [],
   activity: {},
   hidden: [],
+  guide: null,
   jobsCache: null,
   jobsPromise: null,
 };
 
 async function loadAll() {
-  [store.settings, store.profile, store.tracker, store.queue, store.documents, store.activity, store.hidden] = await Promise.all([
+  [store.settings, store.profile, store.tracker, store.queue, store.documents, store.activity, store.hidden, store.guide] = await Promise.all([
     getSettings(),
     getProfile(),
     getTracker(),
@@ -45,6 +46,7 @@ async function loadAll() {
     getDocuments(),
     getActivity(),
     getHiddenJobs(),
+    getGuide(),
   ]);
 }
 
@@ -104,6 +106,8 @@ async function route() {
   if (changed) scrollTo(0, 0);
   else scrollTo(0, y);
   document.title = view === "home" ? "OpenApply" : `${view[0].toUpperCase() + view.slice(1)} | OpenApply`;
+  // The walkthrough re-finds what it points at on the new page (guide-ui.js).
+  document.dispatchEvent(new CustomEvent("oa:routed", { detail: { view } }));
 }
 
 function renderNav(active) {
@@ -171,6 +175,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (keys.includes("documents")) store.documents = await getDocuments();
   if (keys.includes("activity")) store.activity = await getActivity();
   if (keys.includes("hiddenJobs")) store.hidden = await getHiddenJobs();
+  if (keys.includes("guide")) store.guide = await getGuide();
   const view = (location.hash.slice(1) || "home").split("/")[0];
   // The nav shows the streak (activity, tracker) and the avatar (profile). Per-job saves, logo
   // misses, and the jobs cache write often and don't change it.
@@ -186,6 +191,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
 });
 
 window.addEventListener("hashchange", route);
-loadAll().then(route);
+loadAll().then(async () => {
+  await route();
+  (await import("./guide-ui.js")).startGuide();
+});
 
 export { send };

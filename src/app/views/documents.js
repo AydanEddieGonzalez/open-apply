@@ -130,7 +130,7 @@ export async function render(ctx, params) {
   const drawUploads = () => {
     const shown = uploads.filter((d) => matches(d.name));
     grid.replaceChildren(
-      h("button", { class: "doc-card new", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) },
+      h("button", { class: "doc-card new", "data-tour": isResume ? "new-resume" : null, onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) },
         h("div", { class: "paper new" }, icon("plus", "xxl")),
         h("div", { class: "doc-name" }, isResume ? "New resume" : "New cover letter")
       ),

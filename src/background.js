@@ -20,6 +20,9 @@ import {
   getHiddenJobs,
   getInboxState,
   updateInboxState,
+  getGuide,
+  updateGuide,
+  getAllJobArtifacts,
 } from "./lib/storage.js";
 import { relevance, matchesPrefs } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
@@ -51,6 +54,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await setupPanels();
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
   removeSensitiveAnswers();
+  backfillGuideUsage().catch(() => {});
   resumeInboxCheck();
 });
 chrome.runtime.onStartup.addListener(() => {
@@ -652,10 +656,51 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handler = handlers[msg?.type];
   if (!handler) return false;
   Promise.resolve(handler(msg, sender))
-    .then((data) => sendResponse({ ok: true, data }))
-    .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    .then((data) => {
+      sendResponse({ ok: true, data });
+      noteForGuide(msg.type, null).catch(() => {});
+    })
+    .catch((err) => {
+      sendResponse({ ok: false, error: err?.message || String(err) });
+      noteForGuide(msg.type, err).catch(() => {});
+    });
   return true; // async response
 });
+
+// The dashboard's reminders: features tried for the first time, and an AI key that's being refused
+// (cleared by the next AI request that works). Reads first, so most messages never take the lock.
+const AI_HANDLERS = new Set(["tailor", "coverLetter", "matchScore", "answerQuestions", "parseResume", "testKey"]);
+const FEATURE_OF = { tailor: "tailor", coverLetter: "coverLetter", queueStart: "autopilot" };
+const KEY_REFUSED_RE = /HTTP 40[13]|invalid.{0,20}(api.?)?key|incorrect api key|api key not valid|authenticat|permission_denied/i;
+// Features used before OpenApply kept track (on update): a tailored resume, a cover letter, or a
+// queued job anywhere means it's been tried, so the reminders don't suggest it.
+export async function backfillGuideUsage() {
+  const [arts, queue] = await Promise.all([getAllJobArtifacts(), getQueue()]);
+  const list = Object.values(arts);
+  const found = {
+    tailor: list.some((a) => a?.tailoredText),
+    coverLetter: list.some((a) => a?.coverLetter),
+    autopilot: !!queue.items?.length,
+  };
+  await updateGuide((g) => {
+    for (const [k, v] of Object.entries(found)) if (v && !g.used[k]) g.used = { ...g.used, [k]: true };
+  });
+}
+
+async function noteForGuide(type, err) {
+  const feature = !err && FEATURE_OF[type];
+  const ai = AI_HANDLERS.has(type);
+  if (!feature && !ai) return;
+  const guide = await getGuide();
+  const refused = ai && err && KEY_REFUSED_RE.test(err.message || "");
+  const fixed = ai && !err && guide.keyError;
+  if (!refused && !fixed && !(feature && !guide.used[feature])) return;
+  await updateGuide((g) => {
+    if (feature) g.used = { ...g.used, [feature]: true };
+    if (refused) g.keyError = { at: Date.now(), message: String(err.message).slice(0, 200) };
+    if (fixed) g.keyError = null;
+  });
+}
 
 // ---------------- Queue runner ----------------
 

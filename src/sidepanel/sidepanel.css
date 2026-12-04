@@ -130,6 +130,19 @@ p { margin: 0 0 10px; }
 .notice ul { margin: 4px 0 10px; padding-left: 18px; }
 .notice .btn { background: var(--surface); }
 .notice.applied { font-size: 0.8125rem; }
+/* Walkthrough tips: in the page flow, never over the form's buttons. */
+.notice.guide { background: var(--brand-soft); color: var(--ink); border-color: color-mix(in srgb, var(--brand) 25%, transparent); animation: tip-in 220ms var(--ease); }
+.notice.guide p { margin: 4px 0 10px; color: var(--ink-2); font-size: 0.8125rem; line-height: 1.5; }
+.guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guide-head .icon-btn { font-size: 1.1rem; line-height: 1; width: 26px; height: 26px; margin: -4px -6px -4px 0; }
+.guide-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: -4px 0 10px; font-size: 0.75rem; color: var(--ink-2); }
+.guide-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.guide-legend span::before { content: ""; width: 10px; height: 10px; border-radius: 3px; border: 2px solid; }
+.guide-legend .f::before { border-color: var(--brand); }
+.guide-legend .a::before { border-color: var(--ai); }
+.guide-legend .m::before { border-color: var(--need); border-style: dashed; }
+@keyframes tip-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .notice.guide { animation: none; } }
 
 /* ---------- Not available here ---------- */
 #unsupported p { margin: 0 0 4px; }

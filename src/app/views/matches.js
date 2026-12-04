@@ -87,8 +87,8 @@ export async function render() {
         ? h("div", { class: "hint-bar" }, icon("target", "sm"), "Tell OpenApply what you're looking for to sharpen these matches.", h("a", { href: "#profile/preferences" }, "Set job preferences"))
         : null,
       job
-        ? matchCard(job, draw)
-        : h("div", { class: "card empty-state" },
+        ? h("div", { "data-tour": "matches" }, matchCard(job, draw))
+        : h("div", { class: "card empty-state", "data-tour": "matches" },
             icon("matches", "xl"),
             h("h2", {}, state.mode === "saved" ? "No saved jobs yet" : "No matches right now"),
             h("p", {}, state.mode === "saved" ? "Bookmark jobs from Matches or Jobs and they'll show up here." : "Widen your job preferences or follow more companies to see more."),

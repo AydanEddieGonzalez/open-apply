@@ -3,6 +3,8 @@ import { typeFromTitle } from "../lib/jobs.js";
 import { attachLogo } from "../lib/logos.js";
 import { trackerCsv } from "../lib/csv.js";
 import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
+import { panelTip } from "../lib/guide.js";
+import { getGuide, updateGuide } from "../lib/storage.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -261,6 +263,7 @@ async function refresh() {
   $("checklist").hidden = true;
   $("unsupported").hidden = true;
   $("applied-note").hidden = true;
+  $("guide-tip").hidden = true;
   $("actions").hidden = true;
   $("action-bar").hidden = true;
   $("match").hidden = true;
@@ -308,6 +311,7 @@ async function refresh() {
     renderChecklist(info.lastFill.summary || {});
     afterFill(info.lastFill);
   }
+  if (!info.filling) renderTip(!!info.lastFill).catch(() => {});
   if (info.filling) setStatus("Autofill is still running on this page.");
   showApplied(current.url, stale).catch(() => {});
   const art = await loadArtifacts();
@@ -432,6 +436,7 @@ async function runFill(type) {
   const tabId = current.tabId;
   const moved = () => current.tabId !== tabId;
   filling = true;
+  $("guide-tip").hidden = true; // no tips while it fills
   try {
     const res = await chrome.tabs.sendMessage(tabId, { type });
     if (moved()) return;
@@ -442,6 +447,7 @@ async function runFill(type) {
     if (res.step) $("site").textContent = $("site").textContent.replace(/ · .*$/, "") + " · " + res.step;
     renderChecklist(res.summary || {});
     afterFill(res);
+    renderTip(true).catch(() => {});
     await loadArtifacts();
   } catch (e) {
     if (!moved()) throw e;
@@ -707,6 +713,42 @@ $("tracker-csv").onclick = async () => {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 };
 
+// ---------- Walkthrough tips ----------
+// The tour on the dashboard ends with "open a job and click Apply"; the panel picks it up here:
+// what to click, then what the colors on the page mean. After that, small one-time tips.
+let tipShown = null; // { id, hasFill }
+async function renderTip(hasFill) {
+  const tabId = current.tabId;
+  const [guide, q, tracker] = await Promise.all([getGuide(), send("getQueue"), send("getTracker")]);
+  if (current.tabId !== tabId || filling) return;
+  const tip = panelTip({
+    guide,
+    onJobPage: !!current.info,
+    hasFill,
+    queueRun: q.running && q.tabId === tabId,
+    // Used OpenApply before the walkthrough existed and never opened the dashboard since.
+    experienced: !guide.tour && tracker.length > 0,
+    appliedCount: tracker.filter((a) => APPLIED_STAGES.has(a.status)).length,
+  });
+  // A first fill happened: the "click Autofill" tip has done its job.
+  if (hasFill && !guide.dismissed?.["panel-fill"]) updateGuide((g) => void (g.dismissed = { ...g.dismissed, "panel-fill": Date.now() })).catch(() => {});
+  tipShown = tip ? { id: tip.id, hasFill } : null;
+  $("guide-tip").hidden = !tip;
+  if (!tip) return;
+  $("guide-title").textContent = tip.title;
+  $("guide-body").textContent = tip.body;
+  $("guide-legend").hidden = tip.id !== "panel-colors";
+}
+const dismissTip = () => {
+  if (!tipShown) return;
+  const { id } = tipShown;
+  $("guide-tip").hidden = true;
+  tipShown = null;
+  updateGuide((g) => void (g.dismissed = { ...g.dismissed, [id]: Date.now() })).catch(() => {});
+};
+$("guide-ok").onclick = dismissTip;
+$("guide-close").onclick = dismissTip;
+
 // ---------- Live updates ----------
 chrome.runtime.onMessage.addListener((msg, sender) => {
   // What the page is doing (filling progress, problems, "submitted"), for the tab this panel shows.
@@ -725,6 +767,8 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 });
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.settings || changes.profile) checkSetup();
+  // A tip dismissed or replayed elsewhere (another panel, the dashboard's Replay).
+  if (changes.guide && current.info && !filling) renderTip(!!tipShown?.hasFill || !$("checklist").hidden).catch(() => {});
 });
 
 checkSetup();

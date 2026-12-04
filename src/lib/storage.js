@@ -266,6 +266,29 @@ export function updateInboxState(fn) {
   });
 }
 
+// ---- Guide (walkthrough and reminders) ----
+// tour: null (not decided yet), "new" (show the welcome), "active", or "done". step: the tour step
+// shown. replay: the tour was started again from Settings (steps already done still show).
+// dismissed: reminder id -> when. used: features tried (tailor, coverLetter, autopilot).
+// keyError: { at, message } while the AI key is being refused.
+
+export async function getGuide() {
+  const { guide } = await chrome.storage.local.get("guide");
+  return { tour: null, step: null, replay: false, dismissed: {}, used: {}, keyError: null, ...(guide || {}) };
+}
+
+// Read-modify-write: fn gets the state and returns the new one (or mutates it and returns nothing).
+// Its own lock: never call it from inside another update (updateProfile, updateQueue).
+export function updateGuide(fn) {
+  return withLock("guide", async () => {
+    const guide = await getGuide();
+    const before = JSON.stringify(guide);
+    const next = (await fn(guide)) || guide;
+    if (JSON.stringify(next) !== before) await chrome.storage.local.set({ guide: next });
+    return next;
+  });
+}
+
 // ---- Queue ----
 
 export async function getQueue() {

@@ -1,23 +1,14 @@
-// Home: welcome band with the daily streak, a get-started checklist, and shortcuts.
+// Home: welcome band with the daily streak, a get-started checklist, your pipeline in numbers,
+// what to do next (the same reminders the corner card shows elsewhere), and shortcuts.
 
 import { h, icon, companyLogo, fmtDate, pageTitle, send, toast } from "../ui.js";
 import { store, streak } from "../app.js";
 import { STREAK_VIEWS } from "../../lib/storage.js";
-import { hasStructuredResume } from "../../lib/resume.js";
+import { setupSteps } from "../../lib/guide.js";
+import { pipelineStats, normalizeStatus } from "../../lib/tracker.js";
+import { startTour, reminderCard, currentReminders } from "../guide-ui.js";
 
-function steps() {
-  const s = store.settings;
-  const p = store.profile;
-  const prefs = p.preferences || {};
-  return [
-    { id: "key", ic: "key", title: "Add your AI key", desc: "Bring your own Anthropic, OpenAI, or Gemini key. It stays in your browser.", done: !!s.keys[s.provider], href: "#profile/settings" },
-    { id: "resume", ic: "documents", title: "Upload your resume", desc: "OpenApply reads it and fills your profile for you.", done: store.documents.some((d) => d.kind === "resume"), href: "#documents" },
-    { id: "profile", ic: "user", title: "Complete your profile", desc: "Add details to autofill more of every application.", done: !!(p.firstName && p.email && p.phone && hasStructuredResume(p)), href: "#profile" },
-    { id: "prefs", ic: "target", title: "Set job preferences", desc: "Roles, job types, and locations shape your matches.", done: !!(prefs.roles?.length || prefs.jobTypes?.length), href: "#profile/preferences" },
-    { id: "explore", ic: "list", title: "Explore your matches", desc: "Browse jobs picked for you from thousands of listings.", done: Object.keys(store.activity).length > 0, href: "#matches" },
-    { id: "apply", ic: "autopilot", title: "Autofill your first application", desc: "Open a posting and let OpenApply fill it. You review and submit.", done: store.tracker.some((a) => a.filledAt || a.status !== "Saved"), href: "#jobs" },
-  ];
-}
+const steps = () => setupSteps(store);
 
 // "While you were away": jobs the inbox check moved since the card was last dismissed.
 // Everything in a row comes from an email, so it is only ever set as text.
@@ -121,12 +112,15 @@ export async function render(ctx) {
             h("div", { class: "gs-head" },
               h("div", {}, h("h2", {}, "Get started with OpenApply"), h("p", { class: "muted" }, "Complete a few steps to land your next job.")),
               h("div", { class: "grow" }),
+              store.guide?.tour !== "active" ? h("button", { class: "btn small gs-tour", onclick: () => startTour() }, "Show me around") : null,
               h("div", { class: "progress" }, h("i", { style: { width: `${(doneCount / list.length) * 100}%` } })),
               h("span", { class: "progress-label" }, `${doneCount}/${list.length}`)
             ),
             stepGrid
           )
         : null,
+      upNextCard(ctx),
+      pipelineCard(),
       h("div", { class: "card split-card" },
         h("div", { class: "split-text" },
           h("h2", {}, "Let Autopilot fill applications for you"),
@@ -152,3 +146,43 @@ export async function render(ctx) {
 }
 
 export const slug = (s) => (s || "").toLowerCase().replace(/[^a-z]+/g, "-");
+
+// What to do next: the reminders (problems first, then follow-ups, streak, things to try).
+// Hidden during the tour, which is already saying what to do.
+function upNextCard(ctx) {
+  if (store.guide?.tour === "active") return null;
+  const list = currentReminders().slice(0, 3);
+  if (!list.length) return null;
+  const card = h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Up next")),
+    h("div", {}, list.map((r) => reminderCard(r, { onDone: () => ctx.refresh() })))
+  );
+  return card;
+}
+
+// Your search in numbers, once there's something to count.
+const STAGE_COLORS = { Saved: "var(--line-strong)", Applied: "var(--brand)", Screen: "var(--info-ink)", Interviewing: "var(--ai)", Offer: "var(--need)", Accepted: "var(--brand-ink)", Rejected: "var(--danger)", Archived: "var(--muted)" };
+function pipelineCard() {
+  const apps = store.tracker;
+  if (!apps.length) return null;
+  const s = pipelineStats(apps);
+  const counts = {};
+  for (const a of apps) counts[normalizeStatus(a.status)] = (counts[normalizeStatus(a.status)] || 0) + 1;
+  const stages = Object.keys(STAGE_COLORS).filter((k) => counts[k]);
+  const week = Date.now() - 7 * 86400000;
+  const thisWeek = apps.filter((a) => a.appliedAt >= week).length;
+  const tile = (label, value) => h("div", { class: "stat" }, h("div", { class: "stat-n" }, value), h("div", { class: "stat-label" }, label));
+  return h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Your search"), h("div", { class: "grow" }), h("a", { class: "link", href: "#tracker" }, "Open tracker")),
+    h("div", { class: "home-stats" },
+      tile("Applied", s.applied),
+      tile("This week", thisWeek),
+      tile("Response rate", s.applied ? `${Math.round(s.responseRate * 100)}%` : "–"),
+      tile("Interviews", s.interviews)
+    ),
+    h("div", { class: "stage-bar", role: "img", "aria-label": stages.map((k) => `${counts[k]} ${k}`).join(", ") },
+      stages.map((k) => h("i", { style: { flex: String(counts[k]), background: STAGE_COLORS[k] } }))
+    ),
+    h("div", { class: "stage-legend" }, stages.map((k) => h("span", {}, h("i", { style: { background: STAGE_COLORS[k] } }), h("b", {}, counts[k]), k)))
+  );
+}

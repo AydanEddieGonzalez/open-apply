@@ -58,6 +58,14 @@
       <span id="applied-text"></span>
     </div>
 
+    <!-- The walkthrough's tips for a first application, then small one-time tips (lib/guide.js panelTip). -->
+    <div id="guide-tip" class="notice guide" role="status" hidden>
+      <div class="guide-head"><strong id="guide-title"></strong><button id="guide-close" class="icon-btn small" aria-label="Dismiss tip" title="Dismiss">&times;</button></div>
+      <p id="guide-body"></p>
+      <div id="guide-legend" class="guide-legend" hidden><span class="f">From your profile</span><span class="a">Answered by AI</span><span class="m">Needs you</span></div>
+      <button id="guide-ok" class="btn small">Got it</button>
+    </div>
+
     <div id="actions" hidden>
       <section id="checklist" class="checklist" hidden>
         <button id="check-toggle" class="check-head" aria-expanded="true" aria-controls="check-body">

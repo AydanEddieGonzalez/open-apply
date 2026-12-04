@@ -402,3 +402,33 @@ test("a resume tailored before the font was known is redrawn in the uploaded res
   assert.match(Buffer.from(file.base64, "base64").toString("latin1"), /\/BaseFont \/Times-Roman/);
   assert.equal((await send({ type: "getArtifacts", url })).tailoredFont, "times");
 });
+
+test("a refused key is noted for the reminders and cleared by the next AI call that works", async () => {
+  store.settings = SETTINGS;
+  globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: "invalid x-api-key" } }) });
+  await assert.rejects(send({ type: "testKey" }), /401/);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(store.guide.keyError.message, /401/);
+  reply("ok");
+  await send({ type: "testKey" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(store.guide.keyError, null);
+});
+
+test("the first tailor, cover letter, and queue start are noted as tried", async () => {
+  store.settings = SETTINGS;
+  store.profile = { firstName: "Jane", lastName: "Doe", resumeText: "Jane Doe\n## Experience\n- Built things" };
+  reply("Jane Doe\n## Experience\n- Built things");
+  await send({ type: "tailor", url: "https://boards.greenhouse.io/acme/jobs/2", job: { title: "Engineer", company: "Acme" } });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(store.guide.used, { tailor: true });
+});
+
+test("features used before the walkthrough existed count as tried", async () => {
+  const { backfillGuideUsage } = await import("../src/background.js");
+  store["job:boards.greenhouse.io/acme/jobs/9"] = { tailoredText: "x" };
+  store.queue = { items: [{ url: "https://jobs.lever.co/a/1", status: "applied" }], running: false, currentIndex: -1, tabId: null };
+  store.guide = { tour: "done", used: { coverLetter: false }, dismissed: {} };
+  await backfillGuideUsage();
+  assert.deepEqual(store.guide.used, { coverLetter: false, tailor: true, autopilot: true });
+});
