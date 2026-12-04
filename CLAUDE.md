@@ -123,6 +123,14 @@ State lives in `chrome.storage.local.guide` (`getGuide`/`updateGuide`, own lock)
 - background.js notes `used` flags and AI key refusals (`noteForGuide` in the message router; cleared by the next AI call that works).
 - e2e hides the corner card (`#e2e-no-nudge` style) because it can sit over buttons other tests click; the walkthrough section removes the style and tests it.
 
+### Store listing and privacy policy
+- `docs/` is the GitHub Pages site: `index.html` (landing), `privacy.html` (the policy the store links), `site.css`, `logo.svg` (a copy of `src/icons/logo.svg`, test-checked), `_config.yml` (keeps `docs/superpowers/` off the site).
+- **Update `docs/privacy.html` whenever data handling changes** (a new request, a new provider, new stored data). `tests/store.test.mjs` pins the parts that drift (Inbox check's `TEXT_CAP`, the `showLogos` default).
+- `store/listing.md`: listing text and one justification per permission. A test fails if a manifest permission has no `### <permission>` entry, or if the short description and `manifest.json`'s `description` differ (max 132 characters).
+- `store/zip.mjs` + `store/package.mjs`: dependency-free zip of `manifest.json`, `LICENSE`, and `src/` only.
+- `store/make_assets.py`: screenshots and promo tile from `store/demo-greenhouse.html` (made-up "Northwind Labs") and a made-up profile (Jordan Rivera). Never use real names there.
+- No competitor names in the listing, the pages, or the manifest.
+
 ### Storage writes
 Read-modify-write goes through `withLock` in `storage.js` (the Web Locks API, shared by the service worker and every extension page). Use `updateProfile(fn)` and `updateQueue(fn)` instead of reading, changing, and saving the whole object: a page's copy can be older than an answer the background just learned. `advanceQueue()` takes the queue lock itself, so call it after a handler's `updateQueue` finishes, never inside one.
 
@@ -131,7 +139,9 @@ Read-modify-write goes through `withLock` in `storage.js` (the Web Locks API, sh
 ```bash
 npm test                                   # unit tests (node --test tests/*.test.mjs)
 python3 tests/e2e.py                       # e2e; needs `pip install playwright` + chromium
-python3 tests/render_icons.py              # regenerate src/icons/icon{16,48,128}.png from src/icons/logo.svg
+python3 tests/render_icons.py              # regenerate src/icons/icon{16,48,128}.png and store/assets/icon-store-128.png from src/icons/logo.svg
+npm run package                            # dist/open-apply-<version>.zip for the Chrome Web Store (refuses while docs/privacy.html says CONTACT_EMAIL)
+python3 store/make_assets.py               # store screenshots + promo tile (made-up profile, reuses the e2e mock server)
 ```
 To load it manually: open `chrome://extensions`, turn on Developer mode, use Load unpacked on the repo root, and reload after edits.
 
@@ -158,7 +168,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 5. Add e2e mocks for Ashby and Workday, and an OpenAI/Gemini mock (including the PDF file part for resume parsing).
 6. Verify the community feed URLs in `DEFAULT_SETTINGS.jobFeeds` each season; the repos rename yearly (they're editable in Settings → Job lists).
 7. **Inbox check live test.** Two things are owner-verified only from a DevTools console so far, not from the extension itself: that the service worker's `fetch` with `credentials: "include"` carries the Gmail cookies (feed and print view), and that reading the feed and print view leaves emails unread. Check both from a loaded extension with a real account.
-8. Prep for Chrome Web Store publishing: a privacy policy page, screenshots, a narrower `optional_host_permissions` story, and a store description. The owner has already published a Gmail summarizer extension, so he knows the process.
+8. Chrome Web Store: the submission material is in place (`store/`, `docs/privacy.html`, `npm run package`). First listing goes in **Unlisted**, then Public once it holds up on real sites. Before submitting: put the owner's OpenApply contact email in `docs/privacy.html` (replacing `CONTACT_EMAIL`) and turn on GitHub Pages (branch `main`, folder `/docs`).
 
 ## Conventions
 - Plain modern JS, no TypeScript, no framework. 2-space indent, double quotes, semicolons.

@@ -17,6 +17,10 @@ Jobs come from public community internship and new-grad lists (updated daily) an
 
 Built-in support: **Greenhouse, Lever, Ashby, Workday (beta)**. Other sites work in best-effort generic mode once you allow it.
 
+## Install from the Chrome Web Store
+
+Coming soon: the store link goes here once the listing is live.
+
 ## Install (developer mode)
 
 1. Clone this repo (or download the ZIP and unzip it).
@@ -60,6 +64,8 @@ Every prompt tells the model never to invent employers, titles, dates, skills, t
 - With Inbox check on, OpenApply reads your Gmail's unread list on your machine, and only emails that look like replies about your applications, from companies in your tracker, are sent to your AI provider. It never writes to Gmail.
 - Job listings are plain GET requests for public postings (GitHub raw files and the ATS job-board APIs). Nothing about you is sent.
 
+The full privacy policy: [aydaneddiegonzalez.github.io/open-apply/privacy.html](https://aydaneddiegonzalez.github.io/open-apply/privacy.html).
+
 ## Site notes
 
 | Site | Status | Notes |
@@ -101,6 +107,14 @@ node --test tests/*.test.mjs        # PDF writer, keywords, resume sections, job
 pip install playwright && python3 -m playwright install chromium
 python3 tests/e2e.py                 # extension in Chromium: mock Greenhouse + Lever forms, job feed, dashboard
 ```
+
+**Store release**
+```bash
+npm run package                      # dist/open-apply-<version>.zip, the Chrome Web Store upload
+python3 store/make_assets.py         # store screenshots and promo tile into store/assets/
+python3 tests/render_icons.py        # toolbar icons and the store icon, after editing src/icons/logo.svg
+```
+Listing text and permission justifications are in `store/listing.md`. The privacy policy and landing page are `docs/privacy.html` and `docs/index.html` (GitHub Pages).
 
 Adding a site means writing an adapter in `src/content/adapters/` (see `lever.js` for a small one), registering it in `manifest.json`, and adding its host to `isSupportedHost` in `background.js`.
 
