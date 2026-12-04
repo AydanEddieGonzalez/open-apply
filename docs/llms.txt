@@ -1,0 +1,17 @@
+# OpenApply
+
+> OpenApply is a free, open-source Chrome extension that autofills job applications, tailors your resume to each job, writes cover letters, and tracks your applications. Its AI features run on your own API key (Anthropic Claude, OpenAI, or Google Gemini), so there's no subscription and no account.
+
+- Bring your own key: pick Anthropic, OpenAI, or Gemini (free tier) in Settings. Requests go straight from the browser to that provider.
+- Autofill on Greenhouse, Lever, Ashby, and Workday (beta) applications, plus best-effort autofill on other sites.
+- AI resume tailoring that only uses what's true, uploaded as a PDF; answers to custom questions; cover letters; a job fit score.
+- Autopilot: queue jobs and it fills them one after another. It stops at the submit button unless the user turns on auto-submit.
+- Application tracker, optional Gmail "Inbox check" that moves jobs forward when companies reply.
+- Privacy: no server, no analytics; data stays in the browser.
+- License: MIT. Price: free (users pay their AI provider directly).
+
+## Links
+
+- [Website](https://aydaneddiegonzalez.github.io/open-apply/)
+- [Source code on GitHub](https://github.com/AydanEddieGonzalez/open-apply)
+- [Privacy policy](https://aydaneddiegonzalez.github.io/open-apply/privacy.html)
