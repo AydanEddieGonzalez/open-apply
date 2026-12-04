@@ -3,10 +3,103 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>OpenApply</title>
+  <title>OpenApply: bring-your-own-key job application copilot for Chrome</title>
   <meta name="description" content="Open-source job application copilot for Chrome: autofill, AI resume tailoring, cover letters, and tracking, with your own AI key." />
+  <link rel="canonical" href="https://aydaneddiegonzalez.github.io/open-apply/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="OpenApply: bring-your-own-key job application copilot" />
+  <meta property="og:description" content="Open-source job application copilot for Chrome: autofill, AI resume tailoring, cover letters, and tracking, with your own AI key." />
+  <meta property="og:url" content="https://aydaneddiegonzalez.github.io/open-apply/" />
+  <meta name="twitter:card" content="summary" />
   <link rel="icon" href="logo.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="site.css" />
+  <!-- What search engines and AI assistants read about this page. The FAQ entries must match the
+       FAQ shown below (tests/store.test.mjs checks). -->
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "OpenApply",
+      "url": "https://aydaneddiegonzalez.github.io/open-apply/",
+      "description": "A free, open-source Chrome extension that autofills job applications, tailors your resume to each job, writes cover letters, and tracks your applications, using your own Anthropic, OpenAI, or Gemini API key.",
+      "applicationCategory": "BrowserApplication",
+      "operatingSystem": "Chrome",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "license": "https://opensource.org/licenses/MIT",
+      "codeRepository": "https://github.com/AydanEddieGonzalez/open-apply",
+      "image": "https://aydaneddiegonzalez.github.io/open-apply/logo.svg",
+      "featureList": [
+        "Job application autofill",
+        "AI resume tailoring",
+        "Cover letters",
+        "Answers to custom questions",
+        "Job fit score",
+        "Application tracker",
+        "Bring your own API key (Anthropic, OpenAI, Gemini)"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is there a job application autofill extension that uses my own API key?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. OpenApply is a free, open-source Chrome extension that autofills job applications and runs its AI features (resume tailoring, cover letters, answers to custom questions) on your own API key. You bring your own key, so there's no subscription."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which AI providers does it work with?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Anthropic (Claude), OpenAI (GPT), and Google Gemini, which has a free tier. You pick one in Settings and paste its key. Requests go straight from your browser to that provider."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is OpenApply free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. The extension is free and open source under the MIT license. You only pay your AI provider for what you use."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which job sites does it work on?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Greenhouse, Lever, Ashby, and Workday (beta) job applications, plus best-effort autofill on other sites when you choose \"Try it anyway\"."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does it submit applications for me?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. OpenApply fills the form and stops at the submit button so you can check everything first. Only Autopilot can submit, and only if you turn on auto-submit."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Where is my data stored?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "In your browser. There's no server and no account, and your profile, resumes, and tracker only leave your computer in the AI requests you make with your own key and the applications you choose to submit."
+          }
+        }
+      ]
+    }
+  ]
+}
+  </script>
 </head>
 <body>
   <div class="wrap">
@@ -35,6 +128,16 @@
     </ul>
 
     <p class="muted">Works on Greenhouse, Lever, Ashby, and Workday (beta) job pages.</p>
+
+    <section class="faq">
+      <h2>Questions</h2>
+      <div class="faq-item"><h3>Is there a job application autofill extension that uses my own API key?</h3><p>Yes. OpenApply is a free, open-source Chrome extension that autofills job applications and runs its AI features (resume tailoring, cover letters, answers to custom questions) on your own API key. You bring your own key, so there's no subscription.</p></div>
+      <div class="faq-item"><h3>Which AI providers does it work with?</h3><p>Anthropic (Claude), OpenAI (GPT), and Google Gemini, which has a free tier. You pick one in Settings and paste its key. Requests go straight from your browser to that provider.</p></div>
+      <div class="faq-item"><h3>Is OpenApply free?</h3><p>Yes. The extension is free and open source under the MIT license. You only pay your AI provider for what you use.</p></div>
+      <div class="faq-item"><h3>Which job sites does it work on?</h3><p>Greenhouse, Lever, Ashby, and Workday (beta) job applications, plus best-effort autofill on other sites when you choose &quot;Try it anyway&quot;.</p></div>
+      <div class="faq-item"><h3>Does it submit applications for me?</h3><p>No. OpenApply fills the form and stops at the submit button so you can check everything first. Only Autopilot can submit, and only if you turn on auto-submit.</p></div>
+      <div class="faq-item"><h3>Where is my data stored?</h3><p>In your browser. There's no server and no account, and your profile, resumes, and tracker only leave your computer in the AI requests you make with your own key and the applications you choose to submit.</p></div>
+    </section>
 
     <footer class="muted"><a href="privacy.html">Privacy policy</a> · Open source under the MIT license</footer>
   </div>

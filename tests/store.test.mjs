@@ -178,3 +178,42 @@ test("store assets: five 1280x800 screenshots and a 440x280 tile", () => {
   for (let i = 1; i <= 5; i++) assert.deepEqual(pngSize(fs.readFileSync(`store/assets/screenshot-${i}.png`)), { width: 1280, height: 800 });
   assert.deepEqual(pngSize(fs.readFileSync("store/assets/promo-small.png")), { width: 440, height: 280 });
 });
+
+// ---------- Discoverability (search engines and AI assistants) ----------
+const SITE = "https://aydaneddiegonzalez.github.io/open-apply/";
+
+test("landing page: structured data describes a free Chrome extension, and its FAQ matches the page", () => {
+  const index = fs.readFileSync("docs/index.html", "utf8");
+  const raw = index.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(raw, "has JSON-LD");
+  const graph = JSON.parse(raw[1])["@graph"];
+  const app = graph.find((n) => n["@type"] === "SoftwareApplication");
+  assert.equal(app.name, "OpenApply");
+  assert.equal(app.offers.price, "0");
+  assert.match(app.operatingSystem, /Chrome/);
+  assert.equal(app.url, SITE);
+  const faq = graph.find((n) => n["@type"] === "FAQPage");
+  assert.ok(faq.mainEntity.length >= 4);
+  const text = pageText(index);
+  for (const q of faq.mainEntity) assert.ok(text.includes(q.name), `FAQ question shown on the page: ${q.name}`);
+  assert.match(text, /bring your own (API )?key/i);
+  assert.match(index, /<link rel="canonical" href="https:\/\/aydaneddiegonzalez\.github\.io\/open-apply\/"/);
+});
+
+test("crawlers: robots.txt allows search and AI crawlers and points at the sitemap", () => {
+  const robots = fs.readFileSync("docs/robots.txt", "utf8");
+  for (const bot of ["GPTBot", "OAI-SearchBot", "PerplexityBot", "ClaudeBot", "Google-Extended"]) assert.match(robots, new RegExp(String.raw`User-agent: ${bot}\s+Allow: /`));
+  assert.doesNotMatch(robots, /Disallow: \/\s*$/m);
+  assert.match(robots, new RegExp(`Sitemap: ${SITE}sitemap\.xml`));
+  const sitemap = fs.readFileSync("docs/sitemap.xml", "utf8");
+  for (const u of [SITE, `${SITE}privacy.html`]) assert.ok(sitemap.includes(`<loc>${u}</loc>`), `sitemap lists ${u}`);
+});
+
+test("crawlers: llms.txt says what OpenApply is and links the pages", () => {
+  const llms = fs.readFileSync("docs/llms.txt", "utf8");
+  assert.match(llms, /^# OpenApply/);
+  assert.match(llms, /own (API )?key/i);
+  for (const u of [`${SITE}privacy.html`, "https://github.com/AydanEddieGonzalez/open-apply"]) assert.ok(llms.includes(u));
+  assert.doesNotMatch(llms, /simplify/i);
+  assert.doesNotMatch(llms, /\u2014/);
+});

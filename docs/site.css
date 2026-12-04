@@ -53,6 +53,10 @@ li { margin: 6px 0; }
 .features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0; list-style: none; }
 .features li { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0; }
 .features strong { display: block; color: var(--ink); }
+.faq { margin-top: 40px; }
+.faq-item { border-top: 1px solid var(--line); padding: 14px 0 4px; }
+.faq-item h3 { font-size: 1rem; margin: 0 0 4px; color: var(--ink); }
+.faq-item p { margin: 0 0 10px; }
 footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); }
 @media (max-width: 560px) {
   h1 { font-size: 1.75rem; }
