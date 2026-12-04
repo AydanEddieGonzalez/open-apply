@@ -82,7 +82,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .ic.ok svg { fill: var(--brand); stroke: var(--surface); }
 .ic.warn { color: var(--need); width: 16px; height: 16px; }
 
-/* The mark: a form checkbox left open at one corner, with the check leaving through it (src/icons/logo.svg). */
+/* The mark: a check with a paper plane taking off from it (src/icons/logo.svg). */
 .logo-mark { display: block; width: 30px; height: 30px; flex: none; }
 
 /* ---------- Top nav ---------- */
