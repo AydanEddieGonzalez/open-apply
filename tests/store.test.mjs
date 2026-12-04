@@ -116,3 +116,27 @@ test("pages: design docs are kept off the site, and the landing page links the p
 test("pages: the site's logo is the extension's logo", () => {
   assert.equal(fs.readFileSync("docs/logo.svg", "utf8"), fs.readFileSync("src/icons/logo.svg", "utf8"));
 });
+
+// ---------- Store listing (store/listing.md) ----------
+const listing = () => fs.readFileSync("store/listing.md", "utf8").replace(/\r\n/g, "\n");
+const manifest = () => JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+
+test("listing: short description fits and matches the manifest", () => {
+  const short = listing().split("## Short description")[1].split("\n## ")[0].trim();
+  assert.ok(short.length <= 132, `${short.length} chars`);
+  assert.equal(manifest().description, short);
+});
+
+test("listing: every permission has a justification", () => {
+  const md = listing();
+  const m = manifest();
+  const all = [...m.permissions, ...m.host_permissions, ...m.optional_host_permissions];
+  assert.deepEqual(all.filter((p) => !md.includes(`### ${p}\n`)), []);
+});
+
+test("listing: no competitor names, no em dashes, links the privacy page", () => {
+  const md = listing();
+  assert.doesNotMatch(md, /simplify/i);
+  assert.doesNotMatch(md, /\u2014/);
+  assert.match(md, /aydaneddiegonzalez\.github\.io\/open-apply\/privacy\.html/);
+});
