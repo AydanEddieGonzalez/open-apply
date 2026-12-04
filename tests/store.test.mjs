@@ -3,6 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { zip } from "../store/zip.mjs";
+import { packageExtension } from "../store/package.mjs";
 
 // Width and height from a PNG's IHDR chunk.
 export function pngSize(buf) {
@@ -16,4 +20,70 @@ test("icons: toolbar icons are 16/48/128 and the store icon is 128 with the new 
   const svg = fs.readFileSync("src/icons/logo.svg", "utf8");
   assert.match(svg, /M5\.8 18\.2 10\.2 22\.6 17\.4 15\.4/); // the check the plane takes off from
   assert.match(svg, /#17804F/i);
+});
+
+// ---------- The upload zip ----------
+
+// File names in a zip, read from its central directory.
+function listZip(buf) {
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(end >= 0, "no end of central directory");
+  const count = buf.readUInt16LE(end + 10);
+  let at = buf.readUInt32LE(end + 16);
+  const names = [];
+  for (let i = 0; i < count; i++) {
+    assert.equal(buf.readUInt32LE(at), 0x02014b50, "bad central directory entry");
+    const nameLen = buf.readUInt16LE(at + 28);
+    const extraLen = buf.readUInt16LE(at + 30);
+    const commentLen = buf.readUInt16LE(at + 32);
+    names.push(buf.toString("utf8", at + 46, at + 46 + nameLen));
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  return names;
+}
+
+// A copy of what the zip is built from, in a temp folder. privacy: the privacy page's text.
+function tmpRoot({ privacy = "<p>Email: openapply@example.com</p>", version } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pkg-"));
+  for (const f of ["manifest.json", "package.json", "LICENSE"]) fs.copyFileSync(f, path.join(root, f));
+  fs.cpSync("src", path.join(root, "src"), { recursive: true });
+  fs.mkdirSync(path.join(root, "docs"));
+  if (privacy != null) fs.writeFileSync(path.join(root, "docs", "privacy.html"), privacy);
+  if (version) {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, version }));
+  }
+  return root;
+}
+const tmpOut = () => fs.mkdtempSync(path.join(os.tmpdir(), "oa-out-"));
+
+test("zip: round-trips names", () => {
+  const buf = zip([{ name: "a.txt", data: Buffer.from("hello") }, { name: "dir/b.txt", data: Buffer.alloc(5000, 120) }]);
+  assert.deepEqual(listZip(buf), ["a.txt", "dir/b.txt"]);
+});
+
+test("package: refuses while the privacy page still has the placeholder email", async () => {
+  await assert.rejects(packageExtension({ root: tmpRoot({ privacy: "<a href='mailto:CONTACT_EMAIL'>CONTACT_EMAIL</a>" }), outDir: tmpOut() }), /CONTACT_EMAIL/);
+});
+
+test("package: refuses without a privacy page", async () => {
+  await assert.rejects(packageExtension({ root: tmpRoot({ privacy: null }), outDir: tmpOut() }), /privacy/i);
+});
+
+test("package: refuses when manifest and package.json versions differ", async () => {
+  await assert.rejects(packageExtension({ root: tmpRoot({ version: "9.9.9" }), outDir: tmpOut() }), /version/i);
+});
+
+test("package: the zip has every file the manifest needs and nothing outside src", async () => {
+  const out = await packageExtension({ root: tmpRoot(), outDir: tmpOut() });
+  const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+  assert.equal(path.basename(out), `open-apply-${m.version}.zip`);
+  const names = listZip(fs.readFileSync(out));
+  const needed = [
+    ...Object.values(m.icons), m.background.service_worker, m.side_panel.default_path, m.options_page,
+    ...m.content_scripts.flatMap((c) => [...(c.js || []), ...(c.css || [])]),
+  ];
+  for (const f of needed) assert.ok(names.includes(f), `missing ${f}`);
+  assert.ok(names.includes("manifest.json") && names.includes("LICENSE"));
+  assert.ok(names.every((n) => n === "manifest.json" || n === "LICENSE" || n.startsWith("src/")), "only manifest, LICENSE, src/");
 });
