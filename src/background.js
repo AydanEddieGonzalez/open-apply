@@ -8,6 +8,7 @@ import {
   saveJobArtifacts,
   getTracker,
   upsertApplication,
+  applyTrackerChange,
   removeApplication,
   getQueue,
   updateQueue,
@@ -17,6 +18,8 @@ import {
   computeStreak,
   dayStr,
   getHiddenJobs,
+  getInboxState,
+  updateInboxState,
 } from "./lib/storage.js";
 import { relevance, matchesPrefs } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
@@ -25,6 +28,8 @@ import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScor
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { resumeHash } from "./lib/fit.js";
 import { cleanTailoredResume } from "./lib/resume.js";
+import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
+import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
@@ -45,10 +50,52 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await setupPanels();
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
   removeSensitiveAnswers();
+  resumeInboxCheck();
 });
 chrome.runtime.onStartup.addListener(() => {
   setupPanels();
   removeSensitiveAnswers();
+  resumeInboxCheck();
+});
+
+// ---------------- Inbox check (opt-in) ----------------
+const INBOX_ALARM = "inboxCheck";
+const GMAIL_ORIGINS = { origins: ["https://mail.google.com/*"] };
+const HOUR = 60 * 60 * 1000;
+
+// Runs a check only when the Gmail host permission is granted (the user can revoke it in Chrome).
+// Without it nothing is fetched and the problem is recorded for Settings to show.
+async function checkInbox() {
+  const allowed = await chrome.permissions?.contains?.(GMAIL_ORIGINS).catch(() => false);
+  let result;
+  if (!allowed) {
+    result = { at: Date.now(), ok: false, found: 0, moved: 0, error: "Allow Gmail access in Settings." };
+    const settings = await getSettings();
+    if (settings.inboxCheck) await updateInboxState((s) => ({ ...s, lastCheck: result }));
+    else result = { ...result, error: "Inbox check is off." };
+    return result;
+  }
+  result = await runInboxCheck();
+  if (result.moved) {
+    broadcast({ type: "trackerChanged" });
+    broadcast({ type: "inboxChanged" });
+  }
+  return result;
+}
+
+// Install and browser start: bring the hourly alarm back, and catch up if the last check is stale.
+async function resumeInboxCheck() {
+  try {
+    const settings = await getSettings();
+    if (!settings.inboxCheck) return;
+    await chrome.alarms?.create(INBOX_ALARM, { periodInMinutes: 60 });
+    const { lastCheck } = await getInboxState();
+    if (!lastCheck || Date.now() - lastCheck.at > HOUR) await checkInbox();
+  } catch {}
+}
+
+chrome.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name === INBOX_ALARM) return checkInbox().catch(() => {});
 });
 
 // ---------------- Side panel, one per tab ----------------
@@ -314,10 +361,52 @@ const handlers = {
       const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(app.url));
       if (!existing?.appliedAt) app = { ...app, appliedAt: Date.now() };
     }
-    return upsertApplication(app);
+    // A stage the user sets clears the "Checked by AI" flag. (AI moves and undo skip this handler.)
+    return upsertApplication(app, { userMove: true });
   },
   async untrack({ url }) {
     return removeApplication(url);
+  },
+
+  // ---------- Inbox check ----------
+  async inboxAccounts() {
+    if (!(await chrome.permissions?.contains?.(GMAIL_ORIGINS))) throw new Error("Allow Gmail access first.");
+    return findAccounts();
+  },
+  async inboxSetEnabled({ enabled, account }) {
+    const settings = await getSettings();
+    const next = { ...settings, inboxCheck: !!enabled, inboxAccount: enabled ? account || settings.inboxAccount : settings.inboxAccount };
+    await saveSettings(next);
+    // The setting is saved now, so a failure past this point is recorded, never thrown: the toggle
+    // must keep showing what's stored.
+    try {
+      if (enabled) {
+        await chrome.alarms?.create(INBOX_ALARM, { periodInMinutes: 60 });
+        await checkInbox();
+      } else {
+        await chrome.alarms?.clear(INBOX_ALARM);
+      }
+    } catch (e) {
+      const lastCheck = { at: Date.now(), ok: false, found: 0, moved: 0, error: "Couldn't check your inbox: " + (e?.message || e) };
+      await updateInboxState((s) => ({ ...s, lastCheck })).catch(() => {});
+    }
+    return next;
+  },
+  async inboxCheckNow() {
+    return checkInbox();
+  },
+  async inboxState() {
+    return getInboxState();
+  },
+  async inboxUndo({ url }) {
+    // Undone on the entry as it is in storage now, inside the tracker lock.
+    const tracker = await applyTrackerChange(url, (app) => undoPatch(app));
+    if (!tracker) throw new Error("Nothing to undo.");
+    broadcast({ type: "trackerChanged" });
+    return tracker;
+  },
+  async inboxSeen() {
+    return updateInboxState((s) => ({ ...s, seenAt: Date.now() }));
   },
 
   // ---------- Content script lifecycle ----------
@@ -349,7 +438,7 @@ const handlers = {
     return (await getTracker()).find((a) => jobKey(a.url) === jobKey(url)) || null;
   },
   async submitted({ url, job }, sender) {
-    await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() });
+    await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() }, { userMove: true });
     const queue = await updateQueue((q) => {
       const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {
@@ -396,7 +485,7 @@ const handlers = {
     const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
     // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
     const status = existing?.status || "Saved";
-    await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() });
+    await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() }, { userMove: true });
     const queue = await updateQueue((q) => {
       const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {

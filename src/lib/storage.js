@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = {
   autoCoverLetter: false, // generate a cover letter when a field asks for one
   autoSubmit: false, // review gate: stop at submit unless this is on
   answerCustomQuestions: true, // use AI for questions the rules don't cover
+  inboxCheck: false, // opt-in: read Gmail's feed hourly and move tracked jobs when a reply arrives
+  inboxAccount: null, // { index, address } of the Gmail account to check
   autoConsent: false, // never tick "I agree / I certify" boxes unless the user opts in
   // Public community job lists (JSON). Editable in Settings in case the repos move.
   jobFeeds: [
@@ -203,14 +205,36 @@ export async function getTracker() {
   return (tracker || []).map((a) => (STAGES.includes(a.status) ? a : { ...a, status: normalizeStatus(a.status) }));
 }
 
-export function upsertApplication(app) {
+// userMove: the change comes from the user (a stage they set, their own submit), so a stage change
+// clears the "Checked by AI" flag. AI moves and undo leave it to their own aiChecks.
+export function upsertApplication(app, { userMove = false } = {}) {
   return withLock("tracker", async () => {
     const tracker = await getTracker();
     const key = jobKey(app.url);
     const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (userMove && i >= 0 && app.status && normalizeStatus(app.status) !== tracker[i].status) app = { ...app, aiChecks: [] };
     // Status changes are recorded (app.history), which the tracker's flow chart reads.
     if (i >= 0) tracker[i] = { ...tracker[i], ...withHistory(tracker[i], app), updatedAt: Date.now() };
     else tracker.unshift({ createdAt: Date.now(), updatedAt: Date.now(), ...withHistory(null, { status: "Saved", ...app }) });
+    await chrome.storage.local.set({ tracker });
+    return tracker;
+  });
+}
+
+// Changes one tracked job as it is in storage right now: fn gets the latest entry and returns a patch
+// (or null for no change). The patch is applied like upsertApplication's, history and historyExtra
+// included; a patch.history replaces the history the new entry is added to. Returns the tracker,
+// or null when the job isn't tracked or fn changed nothing. Takes the tracker lock, so fn must not.
+export function applyTrackerChange(url, fn, now = Date.now()) {
+  return withLock("tracker", async () => {
+    const tracker = await getTracker();
+    const key = jobKey(url);
+    const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (i < 0) return null;
+    const patch = await fn(tracker[i]);
+    if (!patch) return null;
+    const prev = patch.history ? { ...tracker[i], history: patch.history } : tracker[i];
+    tracker[i] = { ...tracker[i], ...withHistory(prev, patch, now), updatedAt: Date.now() };
     await chrome.storage.local.set({ tracker });
     return tracker;
   });
@@ -222,6 +246,23 @@ export function removeApplication(url) {
     const tracker = (await getTracker()).filter((a) => jobKey(a.url) !== key);
     await chrome.storage.local.set({ tracker });
     return tracker;
+  });
+}
+
+// ---- Inbox check state ----
+
+export async function getInboxState() {
+  const { inbox } = await chrome.storage.local.get("inbox");
+  return { processed: [], lastCheck: null, seenAt: 0, ...(inbox || {}) };
+}
+
+// Read-modify-write: fn gets the state and returns the new one (or mutates it and returns nothing).
+export function updateInboxState(fn) {
+  return withLock("inbox-state", async () => {
+    const state = await getInboxState();
+    const next = (await fn(state)) || state;
+    await chrome.storage.local.set({ inbox: next });
+    return next;
   });
 }
 

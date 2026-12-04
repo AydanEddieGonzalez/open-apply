@@ -3,7 +3,7 @@
 
 import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle } from "../ui.js";
 import { store, go } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { withCommonQuestions, answersAfterEdit } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
@@ -582,6 +582,7 @@ function settingsSection(ctx) {
           }, title))
       )
     ),
+    inboxCard(),
     h("div", { class: "card" },
       h("h2", {}, "Job lists"),
       h("p", { class: "muted" }, "Public community lists OpenApply reads for Matches and Jobs. Change a link if a list moves."),
@@ -609,6 +610,102 @@ function settingsSection(ctx) {
     ),
     dataCard(ctx),
   ];
+}
+
+// Opt-in Gmail reply check. Nothing is fetched from Gmail while the toggle is off.
+function inboxCard() {
+  const box = h("div", { class: "inbox-body" });
+  const sw = toggleSwitch(!!store.settings.inboxCheck, (v) => onToggle(v), "Check my inbox for replies");
+  const input = sw.querySelector("input");
+  const setToggle = (v) => (input.checked = v);
+
+  const lastLine = (last) => {
+    if (!last) return null;
+    if (last.error) return h("div", { class: "muted small" }, last.error);
+    const n = last.found || 0;
+    const time = new Date(last.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return h("div", { class: "muted small" }, `Checked ${time}, ${n ? `${n} ${n === 1 ? "reply" : "replies"} found` : "no replies"}`);
+  };
+
+  const showEnabled = async () => {
+    const acct = store.settings.inboxAccount;
+    const state = await send("inboxState").catch(() => null);
+    const checkBtn = h("button", { class: "btn" }, "Check now");
+    checkBtn.onclick = () =>
+      busy(checkBtn, "Checking…", async () => {
+        await send("inboxCheckNow");
+        await showEnabled();
+      });
+    box.replaceChildren(
+      acct ? h("div", { class: "muted small" }, `Signed in as ${acct.address}`) : null,
+      lastLine(state && state.lastCheck),
+      h("div", { class: "row" }, checkBtn)
+    );
+  };
+
+  // After a failure the toggle shows what's actually saved, whatever the click asked for.
+  const resync = async (e) => {
+    toast(e.message, "err");
+    try {
+      store.settings = await getSettings();
+    } catch {}
+    setToggle(!!store.settings.inboxCheck);
+    if (store.settings.inboxCheck) await showEnabled().catch(() => {});
+    else box.replaceChildren();
+  };
+
+  const enable = async (account) => {
+    try {
+      store.settings = await send("inboxSetEnabled", { enabled: true, account });
+      setToggle(true);
+      await showEnabled();
+    } catch (e) {
+      await resync(e);
+    }
+  };
+
+  const fail = (msg) => {
+    setToggle(false);
+    box.replaceChildren(h("div", { class: "muted small" }, msg));
+  };
+
+  const onToggle = async (on) => {
+    if (!on) {
+      try {
+        store.settings = await send("inboxSetEnabled", { enabled: false, account: null });
+        box.replaceChildren();
+      } catch (e) {
+        await resync(e);
+      }
+      return;
+    }
+    // Must be the first call in the click handler, before any await.
+    const granted = await chrome.permissions.request({ origins: ["https://mail.google.com/*"] });
+    if (!granted) return fail("Gmail access is needed for this.");
+    try {
+      const accounts = await send("inboxAccounts");
+      if (!accounts || !accounts.length) return fail("Sign in to Gmail in this browser, then try again.");
+      if (accounts.length === 1) return await enable(accounts[0]);
+      const pick = h("select", { "aria-label": "Gmail account" }, accounts.map((a, i) => h("option", { value: i }, a.address)));
+      const onBtn = h("button", { class: "btn primary" }, "Turn on");
+      onBtn.onclick = () => busy(onBtn, "Turning on…", () => enable(accounts[Number(pick.value)]));
+      box.replaceChildren(h("div", { class: "row" }, pick, onBtn));
+    } catch (e) {
+      fail(e.message);
+    }
+  };
+
+  if (store.settings.inboxCheck) showEnabled();
+
+  return h("div", { class: "card" },
+    h("h2", {}, "Inbox check"),
+    h("div", { class: "setting-row" },
+      h("div", { class: "grow" },
+        h("strong", {}, "Check my inbox for replies"),
+        h("div", { class: "muted small" }, "Once an hour, OpenApply looks at your unread Gmail. Only emails that look like replies about your applications, from companies you're tracking, are read by your AI provider.")),
+      sw),
+    box
+  );
 }
 
 function dataCard(ctx) {

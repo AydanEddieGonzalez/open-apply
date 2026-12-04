@@ -668,6 +668,7 @@ async function renderTracker() {
       send("track", { app: { url: app.url, status: sel.value } });
     };
     top.append(a, sel);
+    const lastAi = Array.isArray(app.aiChecks) && app.aiChecks.length ? app.aiChecks[app.aiChecks.length - 1] : null;
     const meta = document.createElement("div");
     meta.className = "meta";
     const co = document.createElement("span");
@@ -681,7 +682,15 @@ async function renderTracker() {
       await send("untrack", { url: app.url });
       renderTracker();
     };
-    meta.append(co, date, del);
+    meta.append(co, date);
+    if (lastAi) {
+      const tag = document.createElement("span");
+      tag.className = "ai-tag";
+      tag.textContent = "AI";
+      tag.title = `Checked by AI: ${lastAi.reason || ""}`; // email text, so text only
+      meta.append(tag);
+    }
+    meta.append(del);
     body.append(top, meta);
     li.append(avatar(app.company || app.title || "?", app.company ? app.url : ""), body);
     ul.appendChild(li);

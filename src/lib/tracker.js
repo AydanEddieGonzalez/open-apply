@@ -23,7 +23,8 @@ const PROGRESS = ["Applied", "Screen", "Interviewing", "Offer", "Accepted"];
 export function jobPath(app, now = Date.now()) {
   const status = normalizeStatus(app.status);
   if (status === "Saved") return []; // moved back to Saved: not an application (yet), whatever its history says
-  const seen = (app.history || []).map((h) => normalizeStatus(h.status)).filter((s) => PROGRESS.includes(s));
+  // An undone AI move never happened as far as the path is concerned.
+  const seen = (app.history || []).filter((h) => !h.undone).map((h) => normalizeStatus(h.status)).filter((s) => PROGRESS.includes(s));
   if (!seen.length) {
     // No history: the furthest stage the current status implies (Screen isn't assumed before an interview).
     const inferred = { Applied: ["Applied"], Screen: ["Applied", "Screen"], Interviewing: ["Applied", "Interviewing"], Offer: ["Applied", "Interviewing", "Offer"], Accepted: ["Applied", "Interviewing", "Offer", "Accepted"] };
@@ -109,10 +110,12 @@ export function pipelineStats(apps, now = Date.now()) {
 }
 
 // History entry for a status change (kept on the tracker entry as app.history).
+// next.historyExtra (optional) is spread into the pushed entry, e.g. { ai: true }; it isn't saved on the app.
 export function withHistory(prev, next, now = Date.now()) {
+  const { historyExtra, ...rest } = next;
   const before = prev ? normalizeStatus(prev.status) : null;
-  const after = next.status ? normalizeStatus(next.status) : before;
+  const after = rest.status ? normalizeStatus(rest.status) : before;
   const history = [...(prev?.history || [])];
-  if (after && after !== before) history.push({ status: after, at: now });
-  return { ...next, ...(next.status ? { status: after } : {}), history };
+  if (after && after !== before) history.push({ status: after, at: now, ...(historyExtra || {}) });
+  return { ...rest, ...(rest.status ? { status: after } : {}), history };
 }

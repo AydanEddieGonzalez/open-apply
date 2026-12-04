@@ -1,6 +1,6 @@
 // Home: welcome band with the daily streak, a get-started checklist, and shortcuts.
 
-import { h, icon, companyLogo, fmtDate, pageTitle } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, pageTitle, send, toast } from "../ui.js";
 import { store, streak } from "../app.js";
 import { STREAK_VIEWS } from "../../lib/storage.js";
 import { hasStructuredResume } from "../../lib/resume.js";
@@ -19,7 +19,60 @@ function steps() {
   ];
 }
 
-export async function render() {
+// "While you were away": jobs the inbox check moved since the card was last dismissed.
+// Everything in a row comes from an email, so it is only ever set as text.
+async function awayCard(ctx) {
+  let seenAt;
+  try {
+    seenAt = (await send("inboxState"))?.seenAt || 0;
+  } catch {
+    return null;
+  }
+  const moves = [];
+  for (const a of store.tracker) {
+    const checks = Array.isArray(a.aiChecks) ? a.aiChecks : [];
+    checks.forEach((c, i) => {
+      if (c && c.at > seenAt) moves.push({ a, c, last: i === checks.length - 1 });
+    });
+  }
+  if (!moves.length) return null;
+  moves.sort((x, y) => y.c.at - x.c.at);
+
+  const undo = async (a, c) => {
+    try {
+      await send("inboxUndo", { url: a.url });
+      toast(`Moved back to ${c.prevStatus || "the last stage"}.`);
+      ctx.refresh();
+    } catch (e) {
+      toast(e.message || "Couldn't undo that.", "err");
+    }
+  };
+  const card = h("div", { class: "card away-card" },
+    h("div", { class: "card-head" }, h("h2", {}, "While you were away"), h("div", { class: "grow" }),
+      h("button", {
+        class: "btn small",
+        onclick: () => {
+          card.remove();
+          send("inboxSeen").catch(() => {});
+        },
+      }, "Got it")
+    ),
+    h("ul", { class: "mini-list" }, moves.map(({ a, c, last }) =>
+      h("li", {},
+        companyLogo(a.company, "sm", { url: a.url }),
+        h("div", { class: "grow" },
+          h("div", { class: "strong" }, `${a.company || a.title || a.url} · ${c.status}`),
+          c.reason ? h("div", { class: "muted small" }, c.reason) : null
+        ),
+        last ? h("button", { class: "btn small", onclick: () => undo(a, c) }, "Undo") : null
+      )
+    ))
+  );
+  return card;
+}
+
+export async function render(ctx) {
+  const awayNode = await awayCard(ctx);
   const p = store.profile;
   const st = streak();
   const list = steps();
@@ -62,6 +115,7 @@ export async function render() {
   return h("div", { class: "home" },
     h("div", { class: "home-band" }, h("div", { class: "home-band-inner" }, pageTitle(p.firstName ? `Welcome, ${p.firstName}` : "Welcome to OpenApply", "Here's where your job search stands today."), streakCard)),
     h("div", { class: "home-body" },
+      awayNode,
       doneCount < list.length
         ? h("div", { class: "card get-started" },
             h("div", { class: "gs-head" },

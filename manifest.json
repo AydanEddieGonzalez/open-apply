@@ -32,7 +32,8 @@
     "sidePanel",
     "tabs",
     "scripting",
-    "activeTab"
+    "activeTab",
+    "alarms"
   ],
   "host_permissions": [
     "https://api.anthropic.com/*",
@@ -54,7 +55,8 @@
     "https://*.myworkdaysite.com/*"
   ],
   "optional_host_permissions": [
-    "<all_urls>"
+    "<all_urls>",
+    "https://mail.google.com/*"
   ],
   "content_scripts": [
     {
