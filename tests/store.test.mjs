@@ -140,3 +140,9 @@ test("listing: no competitor names, no em dashes, links the privacy page", () =>
   assert.doesNotMatch(md, /\u2014/);
   assert.match(md, /aydaneddiegonzalez\.github\.io\/open-apply\/privacy\.html/);
 });
+
+// ---------- Screenshots and promo tile (store/make_assets.py) ----------
+test("store assets: five 1280x800 screenshots and a 440x280 tile", () => {
+  for (let i = 1; i <= 5; i++) assert.deepEqual(pngSize(fs.readFileSync(`store/assets/screenshot-${i}.png`)), { width: 1280, height: 800 });
+  assert.deepEqual(pngSize(fs.readFileSync("store/assets/promo-small.png")), { width: 440, height: 280 });
+});
