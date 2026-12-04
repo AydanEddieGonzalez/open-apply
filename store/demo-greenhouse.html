@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Software Engineer Intern at Northwind Labs</title>
+<!-- A made-up job application, styled like a modern job board, for the store screenshots
+     (store/make_assets.py serves it at job-boards.greenhouse.io/northwind/jobs/1). Its structure
+     follows the Greenhouse markup the extension's adapter reads. -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2328; background: #fff; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 18px 40px; border-bottom: 1px solid #eaecef; font-weight: 700; }
+  .bar .mark { width: 30px; height: 30px; border-radius: 8px; background: #2b4c8c; color: #fff; display: grid; place-items: center; font-size: 13px; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 40px 80px; }
+  .job__title h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .meta { color: #59636e; margin-bottom: 18px; }
+  .job__description { color: #3b434b; margin-bottom: 28px; }
+  .job__description ul { margin: 6px 0; padding-left: 20px; }
+  h2 { font-size: 19px; margin: 28px 0 12px; }
+  form label, legend { display: block; font-weight: 600; font-size: 14px; margin: 16px 0 6px; }
+  input:not([type=checkbox]):not([type=radio]), select, textarea {
+    width: 100%; font: inherit; padding: 9px 11px; border: 1px solid #d0d7de; border-radius: 8px; background: #fff;
+  }
+  textarea { min-height: 84px; resize: vertical; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+  fieldset label { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; margin: 0 18px 0 0; }
+  .check { display: flex; align-items: flex-start; gap: 8px; font-weight: 400 !important; }
+  button { margin-top: 24px; font: 600 15px system-ui; color: #fff; background: #2b4c8c; border: 0; border-radius: 8px; padding: 11px 20px; }
+</style>
+</head>
+<body>
+<div class="bar"><span class="mark">NL</span>Northwind Labs</div>
+<main>
+  <div class="job__title"><h1>Software Engineer Intern</h1></div>
+  <div class="meta">Seattle, WA (Hybrid) · Summer 2027</div>
+  <div class="job__description">
+    <p>Northwind Labs builds tools that help small shops run their inventory. Interns ship real features with a mentor, from design to launch.</p>
+    <p><strong>You might be a fit if you have</strong></p>
+    <ul><li>Experience with Python or TypeScript</li><li>Some exposure to SQL and REST APIs</li><li>Curiosity and clear writing</li></ul>
+  </div>
+
+  <h2>Apply for this job</h2>
+  <form id="application-form" action="/northwind/jobs/1/submit" method="get">
+    <div class="two">
+      <div><label for="first_name">First Name *</label><input id="first_name" name="first_name" required></div>
+      <div><label for="last_name">Last Name *</label><input id="last_name" name="last_name" required></div>
+      <div><label for="email">Email *</label><input id="email" type="email" required></div>
+      <div><label for="phone">Phone</label><input id="phone" type="tel"></div>
+    </div>
+    <label for="resume">Resume/CV *</label><input id="resume" type="file" required>
+    <label for="li">LinkedIn Profile</label><input id="li">
+    <label for="sponsor">Will you now or in the future require sponsorship for employment visa status? *</label>
+    <select id="sponsor" required><option>Select...</option><option>Yes</option><option>No</option></select>
+    <fieldset><legend>Are you legally authorized to work in the United States? *</legend>
+      <label><input type="radio" name="auth" value="1" required>Yes</label>
+      <label><input type="radio" name="auth" value="0">No</label></fieldset>
+    <label for="years">What year will you graduate? *</label>
+    <select id="years" required><option>Select...</option><option>2027</option><option>2028</option><option>2029</option></select>
+    <label for="why">Why do you want to work at Northwind Labs? *</label><textarea id="why" required></textarea>
+    <label class="check"><input type="checkbox" id="consent" required> I certify that the information provided is true *</label>
+    <button type="submit" id="submit_app">Submit Application</button>
+  </form>
+</main>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy | OpenApply</title>
+  <meta name="description" content="What OpenApply does with your data: it stays in your browser, and AI requests go straight to the provider you pick, with your own key." />
+  <link rel="icon" href="logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <!-- Keep this page true to the code. tests/store.test.mjs checks the parts that can drift
+       (the Inbox check character limit, the logo default). Update it whenever data handling changes. -->
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="./"><img src="logo.svg" alt="" />OpenApply</a>
+      <nav><a href="./">Home</a><a href="https://github.com/AydanEddieGonzalez/open-apply">GitHub</a></nav>
+    </header>
+
+    <h1>Privacy Policy</h1>
+    <p class="muted">Last updated: December 3, 2026</p>
+    <p class="lead">OpenApply is a Chrome extension that helps you fill in and keep track of your own job applications. It has no server and no account. Your data stays in your browser, and AI requests go straight from your browser to the AI provider you pick, using your own key.</p>
+
+    <h2>What's stored, and where</h2>
+    <p>Everything OpenApply keeps is stored in your browser, in the extension's local storage on your computer:</p>
+    <ul>
+      <li>Your profile: contact details, links, education, work history, skills, and the answers you give to common application questions (including optional demographic answers, which default to "decline to self-identify").</li>
+      <li>Resumes and cover letters you upload, and the ones OpenApply makes for each job.</li>
+      <li>Your job tracker, job preferences, saved jobs, and settings.</li>
+      <li>Your AI provider key.</li>
+    </ul>
+    <p>None of this is sent to the people who make OpenApply. There is no server and no analytics.</p>
+
+    <h2>What goes to your AI provider</h2>
+    <p>The AI features (reading your resume, tailoring it to a job, cover letters, answering application questions, fit scores, and Inbox check) send a request to the provider you choose in Settings, using your own key: Anthropic, OpenAI, or Google (Gemini). Depending on the feature, a request contains:</p>
+    <ul>
+      <li>your profile and resume text (or, when you import a resume, the PDF itself),</li>
+      <li>the job's title, company, and description,</li>
+      <li>the questions on the application form and their answer options,</li>
+      <li>for Inbox check, the matched emails described below.</li>
+    </ul>
+    <p>That provider handles the request under its own terms: see the privacy policies of <a href="https://www.anthropic.com/legal/privacy">Anthropic</a>, <a href="https://openai.com/policies/privacy-policy">OpenAI</a>, and <a href="https://policies.google.com/privacy">Google</a>. Nothing is sent to a provider until you add a key.</p>
+
+    <h2>Inbox check (Gmail)</h2>
+    <p>Inbox check is off by default. Turning it on asks Chrome for a separate permission to read Gmail. When it's on, once an hour OpenApply:</p>
+    <ul>
+      <li>reads the list of unread emails in Gmail, through the Gmail login already in your browser (no password or Google sign-in is given to OpenApply). To find the account you pick, it checks which Gmail accounts are signed in in this browser, and saves that account's address in your settings,</li>
+      <li>matches them on your computer against the companies in your tracker,</li>
+      <li>for matched emails only, sends your AI provider the sender, subject, date, the short preview, and at most the newest 4,000 characters of the email, along with the matching jobs from your tracker (title, company, stage, and when you applied), to decide whether the company replied about your application,</li>
+      <li>if the answer is clear, moves that job forward in your tracker, or to Rejected. You can undo any move.</li>
+    </ul>
+    <p>Emails that don't match a company in your tracker are never opened or sent anywhere: OpenApply only sees their sender, subject, and preview in the unread list, on your computer. OpenApply never sends, deletes, labels, or changes anything in Gmail. It doesn't store email bodies: it keeps the ids of emails it has already checked, and for each tracker move, the email's sender, subject, and a one-line reason (which may quote a line from the email), so you can see why the job moved.</p>
+
+    <h2>Job lists and other requests</h2>
+    <ul>
+      <li><strong>Job lists</strong> come from public sources: community internship and new-grad lists hosted on GitHub, the public job boards of companies you follow, and the public job pages behind those listings, to read a job's description (Greenhouse, Lever, Ashby, and Workday). These requests don't include any of your information.</li>
+      <li><strong>Company logos</strong> are on by default and come from DuckDuckGo's icon service, which sees the website names of the companies whose jobs you browse. You can turn logos off in Settings, under Behavior; OpenApply then shows initials instead.</li>
+      <li><strong>Job sites:</strong> OpenApply fills in application forms on the job sites you open. What you submit goes to that employer, as with any application you fill in yourself. OpenApply stops at the submit button unless you turn on auto-submit for Autopilot.</li>
+    </ul>
+
+    <h2>What OpenApply doesn't do</h2>
+    <ul>
+      <li>It doesn't sell your data or share it with anyone.</li>
+      <li>It doesn't use your data for anything except the features above: no advertising, no profiling, no creditworthiness or lending decisions.</li>
+      <li>It doesn't collect analytics or usage data, and it loads no code from the internet.</li>
+    </ul>
+    <p>The use of information received by OpenApply will adhere to the <a href="https://developer.chrome.com/docs/webstore/program-policies/policies">Chrome Web Store User Data Policy</a>, including the Limited Use requirements.</p>
+
+    <h2>Your control</h2>
+    <ul>
+      <li>Edit or delete anything on the Profile, Documents, and Tracker pages.</li>
+      <li>Export your data from Settings. Exports never include your API keys.</li>
+      <li>Removing the extension from Chrome deletes everything it stored.</li>
+    </ul>
+
+    <h2>Changes and contact</h2>
+    <p>If this policy changes, the new version will be posted on this page with a new date. OpenApply is open source, so you can read exactly what it does on <a href="https://github.com/AydanEddieGonzalez/open-apply">GitHub</a>.</p>
+    <p>Questions: email <a href="mailto:CONTACT_EMAIL">CONTACT_EMAIL</a> or <a href="https://github.com/AydanEddieGonzalez/open-apply/issues">open an issue on GitHub</a>.</p>
+
+    <footer class="muted">OpenApply is open source under the MIT license.</footer>
+  </div>
+</body>
+</html>

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "OpenApply",
   "version": "0.1.0",
-  "description": "Open-source job application copilot. Autofill, AI resume tailoring, cover letters, tracking, and an auto-apply queue, using your own API key.",
+  "description": "Open-source job application copilot: autofill, AI resume tailoring, cover letters, and tracking, with your own AI key.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "src/icons/icon16.png",

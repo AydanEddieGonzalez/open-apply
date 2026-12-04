@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- OpenApply: a form checkbox left open at one corner, and the check leaving through it.
+  <!-- OpenApply: a check, with a paper plane taking off from it (filled in, then sent).
        Source for the PNG icons (tests/render_icons.py) and the inline marks in the UI. -->
   <rect width="32" height="32" rx="8" fill="#17804F"/>
-  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M15.5 10.5H10.5A3 3 0 0 0 7.5 13.5V21.5A3 3 0 0 0 10.5 24.5H18.5A3 3 0 0 0 21.5 21.5V16.5" stroke-width="2.3"/>
-    <path d="M11 17.4 14.3 20.7 25.6 7" stroke-width="3"/>
+  <path d="M5.8 18.2 10.2 22.6 17.4 15.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(12.6 1.6) scale(.58)" stroke-linejoin="round" stroke-width="2">
+    <path d="M25.5 7 6.5 14.6 13.6 17.6Z" fill="#fff" stroke="#fff"/>
+    <path d="M25.5 7 13.6 17.6 17.6 25.6Z" fill="#d4eee0" stroke="#d4eee0"/>
   </g>
 </svg>

@@ -1,5 +1,6 @@
 // One inbox check: Gmail feed -> local match -> full email for matches only -> AI -> tracker move.
-// Read-only toward Gmail. No email text is stored. The host permission is checked by background.js, not here.
+// Read-only toward Gmail. No email bodies are stored; a move keeps the sender, subject, and the AI's one-line reason,
+// which may quote the email (docs/privacy.html says so). The host permission is checked by background.js, not here.
 
 import { parseFeed, printViewToText, matchEntry, decideMove, aiMovePatch } from "./inbox.js";
 import { inboxReplyPrompt } from "./prompts.js";

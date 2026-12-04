@@ -1,0 +1,60 @@
+/* Shared by docs/index.html and docs/privacy.html (GitHub Pages). Matches the extension's look. */
+:root {
+  --bg: #f6f7f8;
+  --surface: #ffffff;
+  --ink: #16191f;
+  --ink-2: #3c424c;
+  --muted: #6b7280;
+  --line: #e4e7eb;
+  --brand: #17804f;
+  --brand-ink: #0f6a40;
+  --brand-soft: #e4f3eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121417;
+    --surface: #1b1e23;
+    --ink: #eef0f3;
+    --ink-2: #c9ced6;
+    --muted: #9aa1ac;
+    --line: #2c3037;
+    --brand: #3fae79;
+    --brand-ink: #6cc89b;
+    --brand-soft: #1d3329;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--brand-ink); }
+.wrap { max-width: 760px; margin: 0 auto; padding: 32px 16px 80px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.125rem; color: var(--ink); text-decoration: none; }
+.brand img { width: 32px; height: 32px; }
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 40px; }
+header.top nav { display: flex; gap: 18px; font-size: 0.9375rem; }
+h1 { font-size: 2.25rem; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 12px; }
+h2 { font-size: 1.25rem; margin: 36px 0 8px; }
+p, li { color: var(--ink-2); }
+ul { padding-left: 22px; }
+li { margin: 6px 0; }
+.lead { font-size: 1.125rem; color: var(--ink-2); margin: 0 0 24px; }
+.muted { color: var(--muted); font-size: 0.875rem; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 24px; margin: 20px 0; }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 12px;
+  background: var(--brand); color: #fff; font-weight: 600; text-decoration: none;
+}
+.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.row { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0; }
+.hero-logo { width: 72px; height: 72px; margin-bottom: 20px; }
+.features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0; list-style: none; }
+.features li { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0; }
+.features strong { display: block; color: var(--ink); }
+footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); }
+@media (max-width: 560px) {
+  h1 { font-size: 1.75rem; }
+  .features { grid-template-columns: 1fr; }
+}
