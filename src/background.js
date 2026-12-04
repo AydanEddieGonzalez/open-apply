@@ -26,6 +26,7 @@ import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
 import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt } from "./lib/prompts.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
+import { detectResumeFont } from "./lib/fonts.js";
 import { resumeHash } from "./lib/fit.js";
 import { cleanTailoredResume } from "./lib/resume.js";
 import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
@@ -236,11 +237,16 @@ const handlers = {
     return getJobArtifacts(url);
   },
   async saveArtifacts({ url, patch }) {
-    if (patch.tailoredText !== undefined) {
-      patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle() }));
-    }
-    if (patch.coverLetter !== undefined) {
-      patch.coverLetterPdf = bytesToBase64(letterToPdf(patch.coverLetter));
+    if (patch.tailoredText !== undefined || patch.coverLetter !== undefined) {
+      const profile = await getProfile();
+      const font = await resumeFont(profile);
+      if (patch.tailoredText !== undefined) {
+        patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle(profile), font }));
+        patch.tailoredFont = font;
+      }
+      if (patch.coverLetter !== undefined) {
+        patch.coverLetterPdf = bytesToBase64(letterToPdf(patch.coverLetter, { font }));
+      }
     }
     return saveJobArtifacts(url, patch);
   },
@@ -252,11 +258,13 @@ const handlers = {
     const { system, prompt } = tailorResumePrompt({ profile, job });
     const out = await complete({ settings, system, prompt, maxTokens: 4000 });
     const { text: tailoredText, notes } = cleanTailoredResume(out, profile.resumeText);
-    const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile) });
+    const font = await resumeFont(profile);
+    const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font });
     return saveJobArtifacts(url, {
       tailoredText,
       tailoredNotes: notes,
       tailoredPdf: bytesToBase64(pdf),
+      tailoredFont: font,
     });
   },
 
@@ -266,7 +274,8 @@ const handlers = {
     const art = await getJobArtifacts(url);
     const { system, prompt } = coverLetterPrompt({ profile, job, resumeText: art.tailoredText });
     const text = (await complete({ settings, system, prompt, maxTokens: 1500 })).trim();
-    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: bytesToBase64(letterToPdf(text)) });
+    const pdf = letterToPdf(text, { font: await resumeFont(profile) });
+    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: bytesToBase64(pdf) });
   },
 
   // AI fit score. Runs automatically when a job is opened, so: one call per job (cached until the
@@ -334,10 +343,19 @@ const handlers = {
   async getResumeFile({ url }) {
     const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
     const name = pdfFileName(profile.firstName, profile.lastName, "Resume");
-    if (art.tailoredPdf) return { name, base64: art.tailoredPdf, tailored: true };
+    if (art.tailoredPdf) {
+      // Made before the resume's font was known (or a different resume was uploaded since): redraw it.
+      const font = await resumeFont(profile);
+      if (art.tailoredText && (art.tailoredFont || "helvetica") !== font) {
+        const tailoredPdf = bytesToBase64(resumeToPdf(art.tailoredText, { title: await resumeTitle(profile), font }));
+        await saveJobArtifacts(url, { tailoredPdf, tailoredFont: font });
+        return { name, base64: tailoredPdf, tailored: true };
+      }
+      return { name, base64: art.tailoredPdf, tailored: true };
+    }
     if (profile.resumePdf?.base64) return { name: pdfFileName(profile.resumePdf.name), base64: profile.resumePdf.base64, tailored: false };
     if (profile.resumeText) {
-      return { name, base64: bytesToBase64(resumeToPdf(profile.resumeText)), tailored: false };
+      return { name, base64: bytesToBase64(resumeToPdf(profile.resumeText, { font: await resumeFont(profile) })), tailored: false };
     }
     return null;
   },
@@ -838,6 +856,16 @@ async function mergeJob(url, job) {
   }
   if (Object.keys(merged).length) await saveJobArtifacts(url, { job: merged });
   return merged;
+}
+
+// The font family of the user's uploaded resume, so the PDFs OpenApply makes match it.
+// Cached for the current default resume (detection inflates the PDF's object streams).
+let fontCache = { base64: null, family: "helvetica" };
+async function resumeFont(profile) {
+  const base64 = profile.resumePdf?.base64;
+  if (!base64) return "helvetica";
+  if (fontCache.base64 !== base64) fontCache = { base64, family: (await detectResumeFont(base64)).family };
+  return fontCache.family;
 }
 
 async function resumeTitle(profile) {

@@ -26,7 +26,8 @@ manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/
 src/background.js          service worker (ES module). Message router `handlers` + queue runner
 src/lib/llm.js             complete()/completeJSON() for anthropic | openai | gemini; parseJSONLoose()
 src/lib/prompts.js         tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt
-src/lib/pdf.js             dependency-free PDF writer (Helvetica, WinAnsi). resumeToPdf(), letterToPdf()
+src/lib/pdf.js             dependency-free PDF writer (Helvetica, Times, or Courier; WinAnsi). resumeToPdf(), letterToPdf() take { font }
+src/lib/fonts.js           detectResumeFont(): the uploaded resume's font (incl. compressed object streams) -> closest standard family
 src/lib/storage.js         settings, profile, per-job artifacts, tracker, queue; jobKey(url)
 src/content/core.js        global `OA` namespace: field collection, label detection, option matching,
                            React-safe value setters, combobox handling, file upload, rule-based profile mapping
@@ -58,6 +59,7 @@ tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scr
 tests/background.test.mjs  background.js against an in-memory chrome.* mock (queue, tracker, fit score, key test)
 tests/inbox.test.mjs        feed/print parsing, matching, move rules, undo
 tests/inbox-run.test.mjs    runInboxCheck against a fake fetch (matching, key missing, failures, processed ids)
+tests/fonts.test.mjs       resume font detection and per-font PDF output
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
 tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary

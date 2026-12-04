@@ -1,21 +1,61 @@
 // Dependency-free, one-page-oriented resume PDF writer.
 // Renders the structured plain-text resume format from prompts.js into a clean,
-// ATS-friendly PDF (real text, standard Helvetica, no images or tables).
+// ATS-friendly PDF (real text, no images or tables) in a standard PDF font: Helvetica, Times, or
+// Courier, picked to match the uploaded resume (see fonts.js).
 
-// Helvetica glyph widths (1/1000 em) for ASCII 32..126, from the standard AFM.
+// Glyph widths (1/1000 em) for WinAnsi codes 32..255, from the standard Adobe AFM files.
+// Helvetica.
 const HELV = [
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
-  556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
-  556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278,
+  584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944,
+  667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500,
+  278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 350, 556, 350, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
+  350, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 350, 500, 667, 278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556,
+  584, 333, 737, 333, 400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611, 667, 667, 667, 667, 667, 667, 1000, 722,
+  667, 667, 667, 667, 278, 278, 278, 278, 722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, 556, 556, 556, 556,
+  556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, 556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
 ];
-// Helvetica-Bold widths for ASCII 32..126.
+// Helvetica-Bold.
 const HELV_B = [
-  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
-  556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
-  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611,
-  611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333,
+  584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944,
+  667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556,
+  333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584, 350, 556, 350, 278, 556, 500, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
+  350, 278, 278, 500, 500, 350, 556, 1000, 333, 1000, 556, 333, 944, 350, 500, 667, 278, 333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556,
+  584, 333, 737, 333, 400, 584, 333, 333, 333, 611, 556, 278, 333, 333, 365, 556, 834, 834, 834, 611, 722, 722, 722, 722, 722, 722, 1000, 722,
+  667, 667, 667, 667, 278, 278, 278, 278, 722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, 556, 556, 556, 556,
+  556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278, 611, 611, 611, 611, 611, 611, 611, 584, 611, 611, 611, 611, 611, 556, 611, 556,
 ];
+// Times-Roman.
+const TIMES = [
+  250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278,
+  564, 564, 564, 444, 921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944,
+  722, 722, 611, 333, 278, 333, 469, 500, 333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389,
+  278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541, 350, 500, 350, 333, 500, 444, 1000, 500, 500, 333, 1000, 556, 333, 889, 350, 611, 350,
+  350, 333, 333, 444, 444, 350, 500, 1000, 333, 980, 389, 333, 722, 350, 444, 722, 250, 333, 500, 500, 500, 500, 200, 500, 333, 760, 276, 500,
+  564, 333, 760, 333, 400, 564, 300, 300, 333, 500, 453, 250, 333, 300, 310, 500, 750, 750, 750, 444, 722, 722, 722, 722, 722, 722, 889, 667,
+  611, 611, 611, 611, 333, 333, 333, 333, 722, 722, 722, 722, 722, 722, 722, 564, 722, 722, 722, 722, 722, 722, 556, 500, 444, 444, 444, 444,
+  444, 444, 667, 444, 444, 444, 444, 444, 278, 278, 278, 278, 500, 500, 500, 500, 500, 500, 500, 564, 500, 500, 500, 500, 500, 500, 500, 500,
+];
+// Times-Bold.
+const TIMES_B = [
+  250, 333, 555, 500, 500, 1000, 833, 278, 333, 333, 500, 570, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333,
+  570, 570, 570, 500, 930, 722, 667, 722, 722, 667, 611, 778, 778, 389, 500, 778, 667, 944, 722, 778, 611, 778, 722, 556, 667, 722, 722, 1000,
+  722, 722, 667, 333, 278, 333, 581, 500, 333, 500, 556, 444, 556, 444, 333, 500, 556, 278, 333, 556, 278, 833, 556, 500, 556, 556, 444, 389,
+  333, 556, 500, 722, 500, 500, 444, 394, 220, 394, 520, 350, 500, 350, 333, 500, 500, 1000, 500, 500, 333, 1000, 556, 333, 1000, 350, 667, 350,
+  350, 333, 333, 500, 500, 350, 500, 1000, 333, 1000, 389, 333, 722, 350, 444, 722, 250, 333, 500, 500, 500, 500, 220, 500, 333, 747, 300, 500,
+  570, 333, 747, 333, 400, 570, 300, 300, 333, 556, 540, 250, 333, 300, 330, 500, 750, 750, 750, 500, 722, 722, 722, 722, 722, 722, 1000, 722,
+  667, 667, 667, 667, 389, 389, 389, 389, 722, 722, 778, 778, 778, 778, 778, 570, 778, 722, 722, 722, 722, 722, 611, 556, 500, 500, 500, 500,
+  500, 500, 722, 444, 444, 444, 444, 444, 278, 278, 278, 278, 500, 556, 500, 500, 500, 500, 500, 570, 500, 556, 556, 556, 556, 500, 556, 500,
+];
+
+// The standard PDF families a resume can be drawn in. Courier is fixed width (600 for every glyph).
+const FONTS = {
+  helvetica: { regular: "Helvetica", bold: "Helvetica-Bold", widths: HELV, boldWidths: HELV_B },
+  times: { regular: "Times-Roman", bold: "Times-Bold", widths: TIMES, boldWidths: TIMES_B },
+  courier: { regular: "Courier", bold: "Courier-Bold", widths: null, boldWidths: null },
+};
+const fontOf = (font) => FONTS[font] || FONTS.helvetica;
 
 // Map common Unicode punctuation into WinAnsiEncoding bytes.
 const WIN_ANSI = {
@@ -81,31 +121,29 @@ function toWinAnsi(str) {
   return out;
 }
 
-function charWidth(c, bold) {
+function charWidth(c, bold, font) {
   const code = c.charCodeAt(0);
-  const table = bold ? HELV_B : HELV;
-  if (code >= 32 && code <= 126) return table[code - 32];
-  if (code === 0x95) return 350;
-  if (code === 0x96) return 556;
-  if (code === 0x97) return 1000;
   if (code >= 0xff61 && code <= 0xffdc) return 500; // half-width forms
   if (code > 0xff) return 1000; // CJK: full width
-  return 556;
+  const f = fontOf(font);
+  const table = bold ? f.boldWidths : f.widths;
+  if (!table) return 600; // Courier
+  return (code >= 32 && table[code - 32]) || table[0];
 }
 
-export function textWidth(s, size, bold = false) {
+export function textWidth(s, size, bold = false, font = "helvetica") {
   let w = 0;
-  for (const c of s) w += charWidth(c, bold);
+  for (const c of s) w += charWidth(c, bold, font);
   return (w / 1000) * size;
 }
 
 // Splits a word wider than the line (a long URL) into pieces that fit.
-function breakLongWord(word, size, maxWidth, bold) {
-  if (textWidth(word, size, bold) <= maxWidth) return [word];
+function breakLongWord(word, size, maxWidth, bold, font) {
+  if (textWidth(word, size, bold, font) <= maxWidth) return [word];
   const parts = [];
   let cur = "";
   for (const c of word) {
-    if (cur && textWidth(cur + c, size, bold) > maxWidth) {
+    if (cur && textWidth(cur + c, size, bold, font) > maxWidth) {
       parts.push(cur);
       cur = "";
     }
@@ -115,13 +153,13 @@ function breakLongWord(word, size, maxWidth, bold) {
   return parts;
 }
 
-function wrap(text, size, maxWidth, bold = false) {
-  const words = text.split(/\s+/).filter(Boolean).flatMap((w) => breakLongWord(w, size, maxWidth, bold));
+function wrap(text, size, maxWidth, bold = false, font = "helvetica") {
+  const words = text.split(/\s+/).filter(Boolean).flatMap((w) => breakLongWord(w, size, maxWidth, bold, font));
   const lines = [];
   let line = "";
   for (const word of words) {
     const candidate = line ? line + " " + word : word;
-    if (textWidth(candidate, size, bold) <= maxWidth || !line) line = candidate;
+    if (textWidth(candidate, size, bold, font) <= maxWidth || !line) line = candidate;
     else {
       lines.push(line);
       line = word;
@@ -130,6 +168,10 @@ function wrap(text, size, maxWidth, bold = false) {
   if (line) lines.push(line);
   return lines;
 }
+
+// layout() shadows textWidth and wrap with versions bound to its font.
+const textWidthIn = textWidth;
+const wrapIn = wrap;
 
 function esc(s) {
   return s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
@@ -166,22 +208,23 @@ export function parseResume(text) {
 /**
  * Render resume text to a PDF. Returns Uint8Array.
  * Auto-shrinks font size (down to 8.5pt) to try to fit on one page; overflows to more pages if needed.
+ * font: "helvetica" (default), "times", or "courier".
  */
-export function resumeToPdf(text, { title = "Resume" } = {}) {
+export function resumeToPdf(text, { title = "Resume", font = "helvetica" } = {}) {
   const blocks = parseResume(text);
   for (let base = 10.5; base >= 8.5; base -= 0.5) {
-    const pages = layout(blocks, base);
-    if (pages.length === 1 || base <= 8.5) return buildPdf(pages, title);
+    const pages = layout(blocks, base, font);
+    if (pages.length === 1 || base <= 8.5) return buildPdf(pages, title, font);
   }
 }
 
 /** Render a plain-text letter (cover letter) to PDF. */
-export function letterToPdf(text, { title = "Cover Letter" } = {}) {
+export function letterToPdf(text, { title = "Cover Letter", font = "helvetica" } = {}) {
   const blocks = text
     .split(/\n\s*\n/)
     .map((p) => ({ type: "para", text: p.replace(/\s*\n\s*/g, " ").trim() }))
     .filter((b) => b.text);
-  return buildPdf(layout(blocks, 11), title);
+  return buildPdf(layout(blocks, 11, font), title, font);
 }
 
 const PAGE_W = 612;
@@ -190,7 +233,9 @@ const MARGIN_X = 50;
 const MARGIN_TOP = 48;
 const MARGIN_BOTTOM = 48;
 
-function layout(blocks, base) {
+function layout(blocks, base, font) {
+  const textWidth = (s, size, bold = false) => textWidthIn(s, size, bold, font);
+  const wrap = (t, size, maxWidth, bold = false) => wrapIn(t, size, maxWidth, bold, font);
   const pages = [[]];
   let y = PAGE_H - MARGIN_TOP;
   const maxW = PAGE_W - MARGIN_X * 2;
@@ -273,7 +318,7 @@ function layout(blocks, base) {
   return pages;
 }
 
-function buildPdf(pages, title) {
+function buildPdf(pages, title, font) {
   const objs = [];
   const add = (s) => {
     objs.push(s);
@@ -281,8 +326,9 @@ function buildPdf(pages, title) {
   };
   const catalogId = add(null);
   const pagesId = add(null);
-  const fontR = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-  const fontB = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  const { regular, bold } = fontOf(font);
+  const fontR = add(`<< /Type /Font /Subtype /Type1 /BaseFont /${regular} /Encoding /WinAnsiEncoding >>`);
+  const fontB = add(`<< /Type /Font /Subtype /Type1 /BaseFont /${bold} /Encoding /WinAnsiEncoding >>`);
   const infoId = add(`<< /Title ${pdfTextString(title)} /Producer (OpenApply) >>`);
 
   // CJK text (a name in Chinese, Japanese, or Korean) uses PDF's standard CJK fonts, added only
@@ -312,7 +358,7 @@ function buildPdf(pages, title) {
     let stream = "";
     for (const op of ops) {
       if (op.kind === "text") {
-        // One text object; Helvetica and CJK runs follow each other (each Tj moves the pen along).
+        // One text object; Latin and CJK runs follow each other (each Tj moves the pen along).
         let shown = "";
         for (const run of runsOf(op.s)) {
           shown += run.charCodeAt(0) > 0xff

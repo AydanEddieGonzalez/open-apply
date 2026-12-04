@@ -387,3 +387,18 @@ test("inboxSeen stamps seenAt", async () => {
   const st = await send({ type: "inboxSeen" });
   assert.ok(st.seenAt > 0);
 });
+
+test("a resume tailored before the font was known is redrawn in the uploaded resume's font", async () => {
+  const georgia = Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Font /BaseFont /ABCDEF+Georgia >>\nendobj\n", "latin1").toString("base64");
+  const url = "https://boards.greenhouse.io/acme/jobs/1";
+  // Tailored by an older version: Helvetica, and no tailoredFont saved.
+  store.profile = { firstName: "Jane", lastName: "Doe" };
+  await send({ type: "saveArtifacts", url, patch: { tailoredText: "Jane Doe\n## Experience\n- Built things" } });
+  const key = Object.keys(store).find((k) => k.startsWith("job:"));
+  delete store[key].tailoredFont;
+  assert.match(Buffer.from(store[key].tailoredPdf, "base64").toString("latin1"), /\/BaseFont \/Helvetica/);
+  store.profile.resumePdf = { name: "Jane", base64: georgia };
+  const file = await send({ type: "getResumeFile", url });
+  assert.match(Buffer.from(file.base64, "base64").toString("latin1"), /\/BaseFont \/Times-Roman/);
+  assert.equal((await send({ type: "getArtifacts", url })).tailoredFont, "times");
+});
