@@ -91,6 +91,38 @@ test("package: the zip has every file the manifest needs and nothing outside src
 // ---------- Privacy policy and landing page (GitHub Pages, docs/) ----------
 const pageText = (html) => html.replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
+// The policy's sentence about company logos says the same default as the code. Looks at that sentence
+// only: "off by default" also appears in the Inbox check section.
+function logoClaimMatches(text, logosOn) {
+  const m = text.match(/Company logos\s+are\s+(on|off) by default/i);
+  return !!m && m[1].toLowerCase() === (logosOn ? "on" : "off");
+}
+
+test("privacy page: the logo check looks at the logo sentence, not any 'off by default'", () => {
+  const page = "Inbox check is off by default. Company logos are on by default and come from DuckDuckGo.";
+  assert.equal(logoClaimMatches(page, true), true);
+  assert.equal(logoClaimMatches(page, false), false); // the code says off, the page says on
+});
+
+test("privacy page: Inbox check discloses everything it reads, sends, and keeps", () => {
+  const text = pageText(fs.readFileSync("docs/privacy.html", "utf8"));
+  const inbox = text.split("Inbox check (Gmail)")[1].split("Job lists and other requests")[0];
+  assert.match(inbox, /quote/i, "the stored reason may quote the email (prompts.js asks for a quote)");
+  assert.match(inbox, /signed in/i, "it checks which Gmail accounts are signed in (findAccounts)");
+  assert.match(inbox, /matching jobs from your tracker/i, "the AI also gets the tracked jobs (inboxReplyPrompt)");
+});
+
+test("privacy page: job lists name every public source the code reads", () => {
+  const text = pageText(fs.readFileSync("docs/privacy.html", "utf8"));
+  const jobs = text.split("Job lists come from")[1].split("Company logos")[0];
+  for (const s of ["Greenhouse", "Lever", "Ashby", "Workday"]) assert.ok(jobs.includes(s), `mentions ${s}`);
+});
+
+test("listing: the privacy tab declares the optional self-ID answers (disability) as health information", () => {
+  const usage = listing().split("## Data usage")[1];
+  assert.match(usage, /Health information/);
+});
+
 test("privacy page: states what the code does", () => {
   const page = fs.readFileSync("docs/privacy.html", "utf8");
   const text = pageText(page);
@@ -99,7 +131,7 @@ test("privacy page: states what the code does", () => {
   for (const s of ["Anthropic", "OpenAI", "Google", "Inbox check", "Gmail", "DuckDuckGo", "Limited Use", "your own key", "no server"])
     assert.ok(text.toLowerCase().includes(s.toLowerCase()), `mentions ${s}`);
   const logosOn = /showLogos: true/.test(fs.readFileSync("src/lib/storage.js", "utf8"));
-  assert.ok(text.includes(logosOn ? "on by default" : "off by default"), "logo default matches the code");
+  assert.ok(logoClaimMatches(text, logosOn), "logo default matches the code");
   assert.match(page, /CONTACT_EMAIL|mailto:/); // placeholder until Aydan's address exists
   assert.doesNotMatch(text, /simplify/i);
   assert.doesNotMatch(page, /\u2014/); // no em dashes

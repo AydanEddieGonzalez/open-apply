@@ -44,16 +44,16 @@
     <h2>Inbox check (Gmail)</h2>
     <p>Inbox check is off by default. Turning it on asks Chrome for a separate permission to read Gmail. When it's on, once an hour OpenApply:</p>
     <ul>
-      <li>reads the list of unread emails in Gmail, through the Gmail login already in your browser (no password or Google sign-in is given to OpenApply),</li>
+      <li>reads the list of unread emails in Gmail, through the Gmail login already in your browser (no password or Google sign-in is given to OpenApply). To find the account you pick, it checks which Gmail accounts are signed in in this browser, and saves that account's address in your settings,</li>
       <li>matches them on your computer against the companies in your tracker,</li>
-      <li>for matched emails only, sends your AI provider the sender, subject, date, the short preview, and at most the newest 4,000 characters of the email, to decide whether the company replied about your application,</li>
+      <li>for matched emails only, sends your AI provider the sender, subject, date, the short preview, and at most the newest 4,000 characters of the email, along with the matching jobs from your tracker (title, company, stage, and when you applied), to decide whether the company replied about your application,</li>
       <li>if the answer is clear, moves that job forward in your tracker, or to Rejected. You can undo any move.</li>
     </ul>
-    <p>Emails that don't match a company in your tracker are never opened or sent anywhere: OpenApply only sees their sender, subject, and preview in the unread list, on your computer. OpenApply never sends, deletes, labels, or changes anything in Gmail. It doesn't store email bodies: it keeps the ids of emails it has already checked, and for each tracker move, the email's sender, subject, and a one-line reason, so you can see why the job moved.</p>
+    <p>Emails that don't match a company in your tracker are never opened or sent anywhere: OpenApply only sees their sender, subject, and preview in the unread list, on your computer. OpenApply never sends, deletes, labels, or changes anything in Gmail. It doesn't store email bodies: it keeps the ids of emails it has already checked, and for each tracker move, the email's sender, subject, and a one-line reason (which may quote a line from the email), so you can see why the job moved.</p>
 
     <h2>Job lists and other requests</h2>
     <ul>
-      <li><strong>Job lists</strong> come from public sources: community internship and new-grad lists hosted on GitHub, and the public job boards of companies you follow (Greenhouse, Lever, Ashby). These requests don't include any of your information.</li>
+      <li><strong>Job lists</strong> come from public sources: community internship and new-grad lists hosted on GitHub, the public job boards of companies you follow, and the public job pages behind those listings, to read a job's description (Greenhouse, Lever, Ashby, and Workday). These requests don't include any of your information.</li>
       <li><strong>Company logos</strong> are on by default and come from DuckDuckGo's icon service, which sees the website names of the companies whose jobs you browse. You can turn logos off in Settings, under Behavior; OpenApply then shows initials instead.</li>
       <li><strong>Job sites:</strong> OpenApply fills in application forms on the job sites you open. What you submit goes to that employer, as with any application you fill in yourself. OpenApply stops at the submit button unless you turn on auto-submit for Autopilot.</li>
     </ul>

@@ -127,6 +127,7 @@ Data handled:
 - Personal communications: only with Inbox check on, emails from companies in your tracker.
 - Website content: job postings and application forms on the job pages you open.
 - Authentication information: your own AI provider key, stored only in your browser and sent only to that provider.
+- Health information: only the optional voluntary self-identification answers (such as disability status) that some applications ask for. They default to "I do not want to answer", are stored in your browser, and go only to the application forms you fill in.
 
 Certifications (all true):
 - I do not sell or transfer user data to third parties, outside of the approved use cases.
