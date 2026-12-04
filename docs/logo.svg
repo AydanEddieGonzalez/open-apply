@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- OpenApply: a check, with a paper plane taking off from it (filled in, then sent).
+       Source for the PNG icons (tests/render_icons.py) and the inline marks in the UI. -->
+  <rect width="32" height="32" rx="8" fill="#17804F"/>
+  <path d="M5.8 18.2 10.2 22.6 17.4 15.4" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(12.6 1.6) scale(.58)" stroke-linejoin="round" stroke-width="2">
+    <path d="M25.5 7 6.5 14.6 13.6 17.6Z" fill="#fff" stroke="#fff"/>
+    <path d="M25.5 7 13.6 17.6 17.6 25.6Z" fill="#d4eee0" stroke="#d4eee0"/>
+  </g>
+</svg>

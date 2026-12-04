@@ -87,3 +87,32 @@ test("package: the zip has every file the manifest needs and nothing outside src
   assert.ok(names.includes("manifest.json") && names.includes("LICENSE"));
   assert.ok(names.every((n) => n === "manifest.json" || n === "LICENSE" || n.startsWith("src/")), "only manifest, LICENSE, src/");
 });
+
+// ---------- Privacy policy and landing page (GitHub Pages, docs/) ----------
+const pageText = (html) => html.replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+
+test("privacy page: states what the code does", () => {
+  const page = fs.readFileSync("docs/privacy.html", "utf8");
+  const text = pageText(page);
+  const cap = Number(fs.readFileSync("src/lib/inbox-run.js", "utf8").match(/TEXT_CAP = (\d+)/)[1]);
+  assert.ok(text.includes(cap.toLocaleString("en-US")), `mentions the ${cap} character limit`);
+  for (const s of ["Anthropic", "OpenAI", "Google", "Inbox check", "Gmail", "DuckDuckGo", "Limited Use", "your own key", "no server"])
+    assert.ok(text.toLowerCase().includes(s.toLowerCase()), `mentions ${s}`);
+  const logosOn = /showLogos: true/.test(fs.readFileSync("src/lib/storage.js", "utf8"));
+  assert.ok(text.includes(logosOn ? "on by default" : "off by default"), "logo default matches the code");
+  assert.match(page, /CONTACT_EMAIL|mailto:/); // placeholder until Aydan's address exists
+  assert.doesNotMatch(text, /simplify/i);
+  assert.doesNotMatch(page, /\u2014/); // no em dashes
+});
+
+test("pages: design docs are kept off the site, and the landing page links the policy", () => {
+  assert.match(fs.readFileSync("docs/_config.yml", "utf8"), /exclude:\s*\n\s*-\s*superpowers/);
+  const index = fs.readFileSync("docs/index.html", "utf8");
+  assert.match(index, /privacy\.html/);
+  assert.doesNotMatch(pageText(index), /simplify/i);
+  assert.doesNotMatch(index, /\u2014/);
+});
+
+test("pages: the site's logo is the extension's logo", () => {
+  assert.equal(fs.readFileSync("docs/logo.svg", "utf8"), fs.readFileSync("src/icons/logo.svg", "utf8"));
+});
