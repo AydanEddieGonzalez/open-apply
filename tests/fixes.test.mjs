@@ -401,7 +401,7 @@ test("Workday search-and-pick: no highlight marker means click the match, never 
   globalThis.KeyboardEvent ||= class { constructor(type, init) { Object.assign(this, { type }, init); } };
   const chip = (text) => ({ innerText: text });
   const chips = [];
-  const wrap = { querySelectorAll: () => chips };
+  const wrap = { querySelectorAll: () => chips, querySelector: () => null };
   globalThis.MouseEvent ||= class { constructor(type, init) { Object.assign(this, { type }, init); } };
   // A result is picked by a full press (OA.press); the click at its end is what adds the chip.
   const opt = (text) => ({
@@ -474,6 +474,7 @@ test("records saved before Greenhouse hosts were merged are still read", async (
   const data = { "job:job-boards.greenhouse.io/acme/jobs/9": { tailoredText: "old" } };
   globalThis.chrome.storage.local.get = async (k) => Object.fromEntries([k].flat().filter((x) => x in data).map((x) => [x, structuredClone(data[x])]));
   globalThis.chrome.storage.local.set = async (o) => Object.assign(data, structuredClone(o));
+  globalThis.chrome.storage.local.remove = async (k) => [k].flat().forEach((x) => delete data[x]);
   const url = "https://job-boards.greenhouse.io/acme/jobs/9";
   assert.equal((await storageLib.getJobArtifacts(url)).tailoredText, "old");
   await storageLib.saveJobArtifacts(url, { coverLetter: "hi" });
@@ -482,4 +483,172 @@ test("records saved before Greenhouse hosts were merged are still read", async (
     ["old", "hi"],
     "the next save carries the old record over to the new key"
   );
+  assert.equal(data["job:job-boards.greenhouse.io/acme/jobs/9"], undefined, "and removes the old one");
+});
+
+test("a job saved under both its old and new key is listed once", async () => {
+  const data = {
+    "job:job-boards.greenhouse.io/acme/jobs/9": { tailoredPdf: "old" },
+    "job:boards.greenhouse.io/acme/jobs/9": { tailoredPdf: "new" },
+    "job:wd5.myworkdayjobs.com/en-US/site/job/X_1": { coverLetterPdf: "only old" },
+    "job:jobs.lever.co/acme/1": { tailoredPdf: "lever" },
+    jobsCache: { big: true },
+  };
+  globalThis.chrome.storage.local.getKeys = async () => Object.keys(data);
+  globalThis.chrome.storage.local.get = async (k) => Object.fromEntries([k].flat().filter((x) => x in data).map((x) => [x, structuredClone(data[x])]));
+  globalThis.chrome.storage.local.remove = async (k) => [k].flat().forEach((x) => delete data[x]);
+  const all = await storageLib.getAllJobArtifacts();
+  assert.deepEqual(Object.keys(all).sort(), ["job:boards.greenhouse.io/acme/jobs/9", "job:jobs.lever.co/acme/1", "job:wd5.myworkdayjobs.com/site/job/X_1"]);
+  assert.equal(all["job:boards.greenhouse.io/acme/jobs/9"].tailoredPdf, "new", "the record getJobArtifacts reads");
+  assert.equal(all["job:wd5.myworkdayjobs.com/site/job/X_1"].coverLetterPdf, "only old", "an old record with no new copy still shows");
+  assert.equal(data["job:job-boards.greenhouse.io/acme/jobs/9"], undefined, "the leftover copy is removed");
+  assert.ok(data["job:wd5.myworkdayjobs.com/en-US/site/job/X_1"], "a record only under its old key is kept");
+  delete globalThis.chrome.storage.local.getKeys;
+});
+
+test("skill lists only take the same skill, never a longer one that starts the same", () => {
+  assert.ok(OA.sameSkill("Python", "python"));
+  assert.ok(OA.sameSkill("Go (Programming Language)", "Go"));
+  assert.ok(OA.sameSkill("Go", "Go (Programming Language)"));
+  assert.ok(OA.sameSkill("C++", "c++"));
+  assert.ok(!OA.sameSkill("React Native", "React"));
+  assert.ok(!OA.sameSkill("Java EE", "Java"));
+  assert.ok(!OA.sameSkill("JavaScript", "Java"));
+  assert.ok(!OA.sameSkill("Go Daddy", "Go"));
+  assert.ok(!OA.sameSkill("C", "C++"));
+  assert.ok(!OA.sameSkill("Go (Game)", "Go (Programming Language)"));
+});
+
+test("Workday: the careers banner on an application step is never the job title", () => {
+  const wd = adapterNamed("workday");
+  const el = (text) => ({ innerText: text });
+  const saved = globalThis.location;
+  globalThis.document = { querySelector: (s) => (s === "h1" ? el("T-MOBILE CAREERS") : null), querySelectorAll: () => [] };
+  globalThis.location = { host: "tmobile.wd1.myworkdayjobs.com", pathname: "/External/job/Bellevue/Engineer_R1/apply/applyManually" };
+  assert.equal(wd.getJob().title, "", "left for the background to fill from Workday's job endpoint");
+  globalThis.location = { host: "tmobile.wd1.myworkdayjobs.com", pathname: "/External/job/Bellevue/Engineer_R1" };
+  globalThis.document = { querySelector: (s) => (s.includes("jobPostingHeader") ? el("Software Engineer") : s === "h1" ? el("T-MOBILE CAREERS") : null), querySelectorAll: () => [] };
+  assert.equal(wd.getJob().title, "Software Engineer");
+  globalThis.location = saved;
+});
+
+test("Websites entries come from the profile's site and GitHub, with https:// added", () => {
+  assert.deepEqual(OA.profileWebsites({ website: "aydangonzalez.com", github: "https://github.com/a", linkedin: "https://linkedin.com/in/a" }), [{ url: "https://aydangonzalez.com" }, { url: "https://github.com/a" }]);
+  assert.deepEqual(OA.profileWebsites({ website: "https://a.dev", github: "https://a.dev" }), [{ url: "https://a.dev" }], "no duplicates");
+  assert.deepEqual(OA.profileWebsites({}), []);
+});
+
+test("Workday search-and-pick: a pick that only shows as the hidden 'N items selected' count still counts", async () => {
+  const wd = adapterNamed("workday");
+  let count = 0;
+  // Newer Workday (seen live on a How did you hear about us? box): no selectedItem chips, just the count.
+  const aria = { get innerText() { return `${count} items selected`; } };
+  const wrap = { querySelectorAll: () => [], querySelector: (s) => (s.includes("promptAriaInstruction") ? aria : null) };
+  const opt = (text) => ({
+    innerText: text,
+    id: "",
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
+    dispatchEvent: (e) => (e.type === "click" && count++, true),
+  });
+  const results = [opt("Python")];
+  const inp = { getAttribute: () => null, dispatchEvent: () => true };
+  const saved = { set: OA.setNativeValue, vis: OA.isVisible, sleep: OA.sleep };
+  Object.assign(OA, { setNativeValue: () => {}, isVisible: () => true, sleep: () => Promise.resolve() });
+  globalThis.document = { querySelector: () => null, querySelectorAll: () => results };
+  try {
+    assert.equal(wd.pickCount(wrap), 0);
+    assert.equal(await wd.addPromptValue(inp, wrap, "Python", { strict: true }), true);
+    assert.equal(wd.pickCount(wrap), 1);
+  } finally {
+    Object.assign(OA, { setNativeValue: saved.set, isVisible: saved.vis, sleep: saved.sleep });
+    globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+  }
+});
+
+// Live Workday skills results (captured from a real form): each result is a checkbox row,
+// div[role=option][data-automation-id=menuItem] with the highlight (data-automation-selected) on the
+// row, a promptLeafNode (data-automation-checked="Not Checked"), and the promptOption text inside.
+// Clicking a row toggles it, so a second press un-ticks the skill.
+function workdayRows(labels, { checked = [], enterPicks = true } = {}) {
+  const state = { checked: new Set(checked), highlight: 0, presses: 0 };
+  const rows = labels.map((text, i) => {
+    const leaf = { getAttribute: (a) => (a === "data-automation-checked" ? (state.checked.has(text) ? "Checked" : "Not Checked") : null), querySelector: () => null };
+    const row = {
+      id: "menuItem-" + i,
+      getAttribute: (a) =>
+        a === "data-automation-selected" || a === "aria-selected" ? String(state.highlight === i) : a === "aria-label" ? `${text} ${state.checked.has(text) ? "checked" : "not checked"}` : null,
+    };
+    return {
+      innerText: text,
+      id: "promptOption-" + i,
+      getAttribute: () => null,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
+      contains: () => false,
+      closest: (sel) => (sel.includes("promptLeafNode") ? leaf : sel.includes("menuItem") ? row : null),
+      dispatchEvent: (e) => {
+        if (e.type !== "click") return true;
+        state.presses++;
+        state.checked.has(text) ? state.checked.delete(text) : state.checked.add(text);
+        return true;
+      },
+    };
+  });
+  let enters = 0;
+  const inp = {
+    getAttribute: () => null,
+    dispatchEvent: (e) => {
+      if (e.key === "Enter" && ++enters === 2 && enterPicks) {
+        const t = labels[state.highlight];
+        state.checked.has(t) ? state.checked.delete(t) : state.checked.add(t);
+      }
+      return true;
+    },
+  };
+  return { rows, inp, state };
+}
+
+async function withWorkdayPage(rows, fn) {
+  const saved = { set: OA.setNativeValue, vis: OA.isVisible, sleep: OA.sleep };
+  Object.assign(OA, { setNativeValue: () => {}, isVisible: () => true, sleep: () => Promise.resolve() });
+  let shown = [];
+  globalThis.document = { querySelector: () => null, querySelectorAll: () => shown };
+  try {
+    await fn(() => (shown = rows));
+  } finally {
+    Object.assign(OA, { setNativeValue: saved.set, isVisible: saved.vis, sleep: saved.sleep });
+    globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+  }
+}
+
+test("Workday skills (live markup): a skill Enter already ticked is never pressed again", async () => {
+  const wd = adapterNamed("workday");
+  const { rows, inp, state } = workdayRows(["Python", "Python (Programming Language)", "Python IDLE"]);
+  const wrap = { querySelectorAll: () => [], querySelector: () => null };
+  await withWorkdayPage(rows, async (open) => {
+    open();
+    assert.equal(await wd.addPromptValue(inp, wrap, "Python", { strict: true }), true);
+  });
+  assert.deepEqual([...state.checked], ["Python"], "ticked, and not un-ticked by a fallback press");
+  assert.equal(state.presses, 0);
+});
+
+test("Workday skills (live markup): an already ticked skill is left alone; a site that ignores Enter gets one press", async () => {
+  const wd = adapterNamed("workday");
+  const wrap = { querySelectorAll: () => [], querySelector: () => null };
+  const a = workdayRows(["Python", "Python IDLE"], { checked: ["Python"] });
+  await withWorkdayPage(a.rows, async (open) => {
+    open();
+    assert.equal(await wd.addPromptValue(a.inp, wrap, "Python", { strict: true }), true);
+  });
+  assert.deepEqual([...a.state.checked], ["Python"], "still ticked");
+  assert.equal(a.state.presses, 0);
+
+  const b = workdayRows(["Python", "Python IDLE"], { enterPicks: false });
+  await withWorkdayPage(b.rows, async (open) => {
+    open();
+    assert.equal(await wd.addPromptValue(b.inp, wrap, "Python", { strict: true }), true);
+  });
+  assert.deepEqual([...b.state.checked], ["Python"]);
+  assert.equal(b.state.presses, 1);
 });

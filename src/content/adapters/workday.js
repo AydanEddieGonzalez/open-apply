@@ -17,8 +17,12 @@ OA.registerAdapter({
     return !!document.querySelector("[data-automation-id='signInContent'], [data-automation-id='createAccountLink'], input[type='password']");
   },
 
+  // On the application steps the only h1 is the careers site's banner ("T-MOBILE CAREERS") and there's
+  // no description: the title is left empty there, and the background fills title, company, and
+  // description from Workday's job endpoint (saveJob). The host's tenant id is only a fallback name.
   getJob() {
-    const title = OA.text(this.q("[data-automation-id='jobPostingHeader'], h2[data-automation-id*='title'], h1"));
+    const onForm = /\/apply/.test(location.pathname);
+    const title = OA.text(this.q("[data-automation-id='jobPostingHeader'], h2[data-automation-id*='title']")) || (onForm ? "" : OA.text(this.q("h1")));
     const company = location.host.split(".")[0].replace(/[-_]/g, " ");
     const description = OA.text(this.q("[data-automation-id='jobPostingDescription']")) || "";
     const location_ = OA.text(this.q("[data-automation-id='locations']"));
@@ -43,9 +47,16 @@ OA.registerAdapter({
     return document;
   },
 
+  // The progress bar's step, else the step's own heading. Not a heading in a pop-up or an error
+  // box: one appearing would look like a new step, and the side panel would drop its checklist.
   stepName() {
     const active = this.q("[data-automation-id='progressBarActiveStep']");
-    return OA.text(active) || OA.text(this.q("h2"));
+    if (OA.text(active)) return OA.text(active);
+    const root = this.formRoot();
+    const h2 = [...root.querySelectorAll("h2")].find(
+      (h) => OA.isVisible(h) && !h.closest("[role='dialog'], [role='alertdialog'], [role='alert'], [data-automation-id*='error' i], [data-automation-id*='popup' i]")
+    );
+    return OA.text(h2);
   },
 
   // Only Workday's own step marker counts: the h2 fallback in stepName() can be the job title
@@ -75,32 +86,54 @@ OA.registerAdapter({
   // as highlighted (aria-selected / aria-activedescendant); without that marker the arrows are blind
   // and Enter could add a different result, so the result is clicked instead.
   async addPromptValue(inp, wrap, value, { strict = false } = {}) {
-    const selected = () => [...(wrap?.querySelectorAll("[data-automation-id='selectedItem']") || [])];
-    const same = (a, b) => {
-      a = OA.norm(a);
-      b = OA.norm(b);
-      return !!a && !!b && (a === b || a.startsWith(b + " ") || b.startsWith(a + " "));
-    };
-    const already = (v) => selected().some((el) => same(OA.text(el), v));
+    // strict: the same skill, never a different one that starts the same ("React" is not
+    // "React Native", "Java" is not "Java EE"). Adding those would claim a skill the user doesn't have.
+    const same = strict
+      ? (a, b) => OA.sameSkill(a, b) || OA.sameSkill(b, a)
+      : (a, b) => {
+          a = OA.norm(a);
+          b = OA.norm(b);
+          return !!a && !!b && (a === b || a.startsWith(b + " ") || b.startsWith(a + " "));
+        };
+    const already = (v) => this.picks(wrap, inp).some((t) => same(t, v));
     if (already(value)) return true;
-    const before = selected().length;
+    const before = this.pickCount(wrap, inp);
     const key = (k) => OA.key(inp, k);
-    const options = () => [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
+    const options = () => this.resultOptions(inp);
     const pick = (opts) => {
+      if (strict) return opts.findIndex((o) => OA.sameSkill(OA.text(o), value));
       const i = OA.matchOption(opts.map(OA.text), value);
-      return i >= 0 ? i : !strict && opts.length === 1 ? 0 : -1;
+      return i >= 0 ? i : opts.length === 1 ? 0 : -1;
     };
 
+    // The last search's results stay up until the new ones arrive: don't match against those.
+    const stale = options().map(OA.text).join("|");
     OA.setNativeValue(inp, String(value), { commit: false });
     key("Enter"); // 1st Enter: search
     let label = "";
+    const t0 = Date.now();
+    // A new result list with no match that stays put a moment is the answer: no need to wait out
+    // the whole timeout (a long skills list waited 3 seconds for every skill the site lacks).
+    let noMatch = { list: "", since: 0 };
+    let settled = false;
     const found = await OA.waitFor(() => {
       const opts = options();
+      const list = opts.map(OA.text).join("|");
+      // (Unless the list stays the same a while: a search can come back with the same results.)
+      if (stale && list === stale && Date.now() - t0 < 1000) return false;
       const i = pick(opts);
-      if (i >= 0) label = OA.text(opts[i]);
-      return i >= 0;
-    }, { timeout: 3000 });
-    if (!found) {
+      if (i >= 0) {
+        label = OA.text(opts[i]);
+        return true;
+      }
+      // The last skill's results (often left open after a pick) never count as "no match" for this
+      // one: a slow search would end the wait before its own results arrived.
+      if (!opts.length || list === stale) return false;
+      if (noMatch.list !== list) noMatch = { list, since: Date.now() };
+      else if (Date.now() - noMatch.since > 800) settled = true; // (a slow search's placeholder row gets time to clear)
+      return settled;
+    }, { timeout: 3000, interval: 100 });
+    if (!found || settled) {
       // No match: clear what was typed so the next value starts fresh.
       OA.setNativeValue(inp, "", { commit: false });
       key("Escape");
@@ -109,9 +142,19 @@ OA.registerAdapter({
     // The result is looked up again by its text every time: Workday can redraw the list while the
     // highlight moves, and an element read before the redraw is no longer on the page.
     const target = () => options().find((o) => OA.text(o) === label) || null;
+    // Live Workday results are checkbox rows: picking one ticks it, and pressing it again UNticks it.
+    // So a result already ticked counts as picked and is never pressed.
+    if (target() && this.isChecked(target())) return true;
+    // Workday marks the highlighted result on its row (li menuItem data-automation-selected="true"),
+    // others on the option itself (aria-selected) or the input (aria-activedescendant).
     const highlighted = () => {
       const id = inp.getAttribute("aria-activedescendant");
-      return options().find((o) => (id && o.id === id) || o.getAttribute("aria-selected") === "true") || null;
+      return (
+        options().find((o) => {
+          const row = o.closest?.("[data-automation-id='menuItem'], [role='option']");
+          return (id && (o.id === id || row?.id === id)) || o.getAttribute("aria-selected") === "true" || row?.getAttribute("aria-selected") === "true" || row?.getAttribute("data-automation-selected") === "true";
+        }) || null
+      );
     };
     let onTarget = false;
     for (let guard = 0; guard < 30; guard++) {
@@ -127,14 +170,23 @@ OA.registerAdapter({
       key(!hl || opts.indexOf(hl) < opts.indexOf(t) ? "ArrowDown" : "ArrowUp");
       await OA.sleep(60);
     }
-    // Added means a new chip for this result, not just any new chip.
-    const addedIt = () => selected().length > before && selected().some((el) => same(OA.text(el), label) || same(OA.text(el), value));
+    // Added means a new pick for this result, not just any new pick. Where the field doesn't show its
+    // picks as text (only the hidden "N items selected" count), a higher count after choosing this
+    // result is the sign.
+    const addedIt = () => {
+      const t = target();
+      if (t && this.isChecked(t)) return true; // the row's own checkbox: the surest sign
+      if (this.pickCount(wrap, inp) <= before) return false;
+      const texts = this.picks(wrap, inp);
+      return !texts.length || texts.some((t) => same(t, label) || same(t, value));
+    };
     let added = false;
     if (onTarget) {
       key("Enter"); // 2nd Enter: pick it
       added = await OA.waitFor(addedIt, { timeout: 1500 });
     }
-    if (!added && target()) {
+    // Only press a result that isn't ticked yet: the Enter may have picked it already.
+    if (!added && target() && !this.isChecked(target())) {
       // A full press (pointer and mouse down, up, click): result lists often pick on mousedown, so
       // the input doesn't lose focus first. A bare click() was all this sent before.
       OA.press(target());
@@ -144,9 +196,61 @@ OA.registerAdapter({
     return !!added || already(value);
   },
 
-  // What the user picked in a search-and-pick field (the chips), not what's typed in its search box.
-  promptAnswer(wrap) {
-    return [...(wrap?.querySelectorAll("[data-automation-id='selectedItem']") || [])].map(OA.text).filter(Boolean).join(", ");
+  // The search results of this prompt only. Workday draws every answer already picked anywhere on
+  // the page as a pill that is itself role=option with a promptOption inside ("United States of
+  // America (+1)" from the phone code), so a plain search for options found those first: a search
+  // with no results "picked" the phone code's pill, and a skill could match an earlier skill's pill.
+  // Results open in the popup tied to the widget (data-associated-widget = its multiselect id).
+  resultOptions(inp) {
+    const id = inp?.getAttribute?.("data-uxi-multiselect-id");
+    const all = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(
+      (o) => !o.closest?.("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']") && OA.isVisible(o)
+    );
+    // Tied to this widget: a popup marked with its id, or result rows (promptLeafNode) carrying it.
+    const own = id ? all.filter((o) => o.closest?.(`[data-associated-widget="${CSS.escape(id)}"], [data-uxi-multiselect-id="${CSS.escape(id)}"]`)) : [];
+    const found = own.length ? own : all;
+    // A result is listed twice (the role=option row and the promptOption text inside it). Keep the
+    // innermost: that's where a real click lands, and handlers on either one still hear it.
+    return found.filter((o) => !found.some((x) => x !== o && o.contains?.(x)));
+  },
+
+  // A result row that's ticked (live Workday: promptLeafNode data-automation-checked="Checked", a
+  // checkbox inside, and the row's aria-label "Python checked" vs "Python not checked").
+  isChecked(o) {
+    const leaf = o.closest?.("[data-automation-id='promptLeafNode']");
+    const row = o.closest?.("[data-automation-id='menuItem'], [role='option']");
+    if (/^checked$/i.test(leaf?.getAttribute("data-automation-checked") || "")) return true;
+    if ((leaf || row)?.querySelector?.("input[type='checkbox']")?.checked) return true;
+    const aria = row?.getAttribute("aria-label") || "";
+    return /\bchecked$/i.test(aria) && !/\bnot checked$/i.test(aria);
+  },
+
+  // This prompt's picked pills: inside its question, or in the selectedItemList Workday ties to the
+  // widget by id (which can sit outside the question's wrapper).
+  chips(wrap, inp) {
+    const id = inp?.getAttribute?.("data-uxi-multiselect-id");
+    const linked = id ? [...document.querySelectorAll(`[data-automation-id='selectedItemList'][data-uxi-multiselect-id="${CSS.escape(id)}"] [data-automation-id='selectedItem']`)] : [];
+    return [...new Set([...(wrap?.querySelectorAll("[data-automation-id='selectedItem']") || []), ...linked])];
+  },
+
+  // What's picked in a search-and-pick field, as text: the pills, or the selection label next to the
+  // search box. Never what's typed in the box.
+  picks(wrap, inp) {
+    const chips = this.chips(wrap, inp).map(OA.text).filter(Boolean);
+    if (chips.length) return chips;
+    const label = OA.text(wrap?.querySelector("[data-automation-id='promptSelectionLabel']"));
+    return label ? [label] : [];
+  },
+  // How many are picked. Workday announces it in a hidden line ("0 items selected") even where the
+  // picks aren't drawn as chips.
+  pickCount(wrap, inp) {
+    const chips = this.chips(wrap, inp).length;
+    const m = OA.text(wrap?.querySelector("[data-automation-id='promptAriaInstruction']")).match(/(\d+)\s+items?\s+selected/i);
+    return Math.max(chips, m ? Number(m[1]) : 0, chips ? 0 : this.picks(wrap, inp).length);
+  },
+
+  promptAnswer(wrap, inp) {
+    return this.picks(wrap, inp).join(", ");
   },
 
   // Workday dropdowns are buttons that open a listbox.
@@ -195,11 +299,12 @@ OA.registerAdapter({
     // Multi-select prompt inputs (e.g. "How did you hear about us?")
     root.querySelectorAll("[data-automation-id='multiselectInputContainer'] input, input[data-automation-id='searchBox']").forEach((inp) => {
       if (!OA.isVisible(inp)) return;
-      const wrap = inp.closest("[data-automation-id^='formField']");
+      // The question's wrapper (its label); the widget's own box when a tenant has no formField wrapper.
+      const wrap = inp.closest("[data-automation-id^='formField']") || inp.closest("[data-automation-id='multiSelectContainer']");
       const label = OA.text(wrap?.querySelector("label, legend")) || inp.getAttribute("aria-label") || "";
       if (!inp.dataset.oaId) inp.dataset.oaId = "wm" + Math.random().toString(36).slice(2, 8);
       inp.dataset.oaClaimed = "1";
-      fields.push({
+      const field = {
         id: inp.dataset.oaId,
         kind: "combobox",
         label,
@@ -211,12 +316,25 @@ OA.registerAdapter({
         apply: async (value) => {
           const values = Array.isArray(value) ? value : [value];
           let added = 0;
-          for (const v of values.slice(0, 25)) if (await this.addPromptValue(inp, wrap, v, { strict: values.length > 1 })) added++;
+          const missed = [];
+          const list = values.slice(0, 25);
+          const name = label.replace(/^\s*type to add\s*/i, "").replace(/\s*\*\s*$/, "") || "Skills";
+          for (const [n, v] of list.entries()) {
+            // A long list takes a while (each one is searched): the side panel shows how far along it is.
+            if (list.length > 3) OA.progress?.(`Adding ${name.toLowerCase()}: ${n + 1} of ${list.length}…`);
+            if (await this.addPromptValue(inp, wrap, v, { strict: values.length > 1 })) added++;
+            else missed.push(v);
+          }
+          // A list says how it went in the side panel: which skills this site's catalog didn't have.
+          if (values.length > 1) {
+            field.report = `${name}: added ${added} of ${list.length}` + (missed.length ? `. Not found here: ${missed.slice(0, 6).join(", ")}${missed.length > 6 ? "…" : ""}` : "");
+          }
           return added > 0;
         },
-        hasValue: () => !!wrap?.querySelector("[data-automation-id='selectedItem']"),
-        answerText: () => this.promptAnswer(wrap),
-      });
+        hasValue: () => this.pickCount(wrap, inp) > 0,
+        answerText: () => this.promptAnswer(wrap, inp),
+      };
+      fields.push(field);
     });
     return fields;
   },
@@ -264,6 +382,18 @@ OA.registerAdapter({
         { value: "startYear", path: "[data-automation-id='formField-firstYearAttended'] input[data-automation-id='dateSectionYear-input'], [id$='--firstYearAttended-dateSectionYear-input']", method: "date" },
         { value: "endYear", path: "[data-automation-id='formField-lastYearAttended'] input[data-automation-id='dateSectionYear-input'], [id$='--lastYearAttended-dateSectionYear-input']", method: "date" },
       ],
+    },
+    {
+      // "Websites": empty until its Add button makes a "Websites 1" entry with a URL box.
+      key: "websites",
+      label: "Websites",
+      items: (p) => OA.profileWebsites(p),
+      heading: /^websites$/i,
+      container: "[data-automation-id='websiteSection'], [data-automation-id='websitesSection']",
+      anchor: "input[data-automation-id='website'], input[id$='--url'], input[type='url'], input[type='text']",
+      add: /^add( another)?$/i,
+      settle: 600,
+      fields: [{ value: "url", path: "input[data-automation-id='website'], input[id$='--url'], input[type='url'], input[type='text']", label: /\burl\b|website/i }],
     },
   ],
 

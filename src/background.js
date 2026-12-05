@@ -24,14 +24,14 @@ import {
   updateGuide,
   getAllJobArtifacts,
 } from "./lib/storage.js";
-import { relevance, matchesPrefs } from "./lib/jobs.js";
+import { relevance, matchesPrefs, fetchWorkdayPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
 import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt } from "./lib/prompts.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { detectResumeFont } from "./lib/fonts.js";
-import { resumeHash } from "./lib/fit.js";
-import { cleanTailoredResume } from "./lib/resume.js";
+import { resumeHash, resumeBodyHash } from "./lib/fit.js";
+import { cleanTailoredResume, resumeHead, withResumeHead } from "./lib/resume.js";
 import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
 import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
@@ -169,18 +169,44 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // where OpenApply's content script doesn't run (and the form's sessionStorage isn't readable). A
 // tab with a recent submit that lands on such a page counts as submitted. Supported sites confirm
 // themselves (their content script checks the page), so only other sites are read from the URL.
-const THANKS_URL_RE = /thank|confirm|success|submitted|application[-_]?(received|complete)/i;
+// The note lasts 3 minutes (the same page's own confirmation poll), and ends early once the tab goes
+// to another site without a thank-you page: the submit didn't go through (a validation error), and a
+// later visit to some "/customer-success" page must not count as applied.
+const PENDING_TTL = 3 * 60 * 1000;
 async function watchSubmitRedirect(tabId, url) {
-  if (!/^https?:/.test(url) || isSupportedHost(url)) return;
+  if (!/^https?:/.test(url)) return;
   const pending = (await getSessionMap("pendingSubmits"))[tabId];
-  if (!pending || Date.now() - pending.t > 10 * 60 * 1000) return;
-  let path = "";
+  if (!pending) return;
+  const drop = () => updateSessionMap("pendingSubmits", (m) => delete m[tabId]);
+  if (Date.now() - pending.t > PENDING_TTL) return drop();
+  if (isSupportedHost(url)) return;
+  if (isThanksUrl(url)) return handlers.submitted({ url: pending.url, job: pending.job }, { tab: { id: tabId } });
+  let host = "";
   try {
-    const u = new URL(url);
-    path = u.pathname + u.search;
+    host = new URL(url).host.replace(/^www\./, "");
   } catch {}
-  if (!THANKS_URL_RE.test(path)) return;
-  await handlers.submitted({ url: pending.url, job: pending.job }, { tab: { id: tabId } });
+  // Same site (the company's careers page with the form embedded): its thank-you page may follow.
+  if (pending.host && host !== pending.host) await drop();
+}
+
+// A thank-you page's address: a path part that says so ("/thank-you", "/application-received",
+// "/confirmation") or a query flag ("?submitted=true"). A word inside a longer name doesn't count:
+// "/customer-success" and "/confirm-email-settings" aren't confirmations.
+const THANKS_PART_RE = /^(thanks?([-_]?you)?([-_][a-z0-9-_]*)?|confirmation|confirmed|success|submitted|complete|(application|apply|submission)[-_]?(received|complete|completed|submitted|success|successful|sent|thanks|confirmation))(\.[a-z]+)?$/i;
+const THANKS_QUERY_RE = /^(thanks?|thank[-_]?you|submitted|success|applied|confirmation|application[-_]?(submitted|received|success))$/i;
+export function isThanksUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.pathname.split("/").some((part) => THANKS_PART_RE.test(decodeURIComponent(part)))) return true;
+  for (const [k, v] of u.searchParams) {
+    if (THANKS_QUERY_RE.test(k) && !/^(0|false|no)$/i.test(v)) return true;
+    if (/^(status|result|state|step)$/i.test(k) && THANKS_QUERY_RE.test(v)) return true;
+  }
+  return /^#\/?(thank[-_]?you|thanks|submitted|confirmation)\b/i.test(u.hash);
 }
 
 // ---------------- Dashboard "Apply" tabs ----------------
@@ -251,6 +277,7 @@ const handlers = {
     for (const [k, v] of Object.entries(job || {})) {
       if (v && (!merged[k] || (k === "description" && v.length > (merged[k] || "").length))) merged[k] = v;
     }
+    Object.assign(merged, await workdayPosting(url, merged));
     await saveJobArtifacts(url, { job: merged });
     return merged;
   },
@@ -260,9 +287,24 @@ const handlers = {
   // tailoredStale: the tailored resume was made from an older version of the profile's resume (a
   // skill or job added since). Autofill makes a new one, unless the user edited it by hand
   // (tailoredEdited): then the side panel says it's out of date and leaves the choice to them.
+  // Only the sections count (tailoredBody). New contact lines (a new phone number) are put into the
+  // tailored resume here, with a new PDF, and no AI call.
   async getArtifacts({ url }) {
-    const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
-    const tailoredStale = !!(art.tailoredText && art.tailoredFrom && art.tailoredFrom !== resumeHash(profile));
+    let [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
+    if (!art.tailoredText) return art;
+    const body = resumeBodyHash(profile);
+    // Made before tailoredBody was kept: if the whole resume still matches, so do its sections.
+    if (!art.tailoredBody && art.tailoredFrom && art.tailoredFrom === resumeHash(profile)) art = await saveJobArtifacts(url, { tailoredBody: body });
+    const tailoredStale = art.tailoredBody ? art.tailoredBody !== body : !!(art.tailoredFrom && art.tailoredFrom !== resumeHash(profile));
+    const head = resumeHead(profile.resumeText);
+    if (!tailoredStale && !art.tailoredEdited && head && resumeHead(art.tailoredText) !== head) {
+      const tailoredText = withResumeHead(art.tailoredText, head);
+      if (tailoredText !== art.tailoredText) {
+        const font = await resumeFont(profile);
+        const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font });
+        art = await saveJobArtifacts(url, { tailoredText, tailoredPdf: bytesToBase64(pdf), tailoredFont: font, tailoredFrom: resumeHash(profile) });
+      }
+    }
     return tailoredStale ? { ...art, tailoredStale } : art;
   },
   async saveArtifacts({ url, patch }) {
@@ -273,6 +315,7 @@ const handlers = {
         patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle(profile), font }));
         patch.tailoredFont = font;
         patch.tailoredFrom = resumeHash(profile); // edited against the resume as it is now
+        patch.tailoredBody = resumeBodyHash(profile);
         patch.tailoredEdited = true; // the user's own words: never replaced by an automatic re-tailor
       }
       if (patch.coverLetter !== undefined) {
@@ -297,6 +340,7 @@ const handlers = {
       tailoredPdf: bytesToBase64(pdf),
       tailoredFont: font,
       tailoredFrom: resumeHash(profile),
+      tailoredBody: resumeBodyHash(profile),
       tailoredEdited: false,
     });
   },
@@ -499,7 +543,11 @@ const handlers = {
   // domain, where the form's page can't see its own note, still counts (see watchSubmitRedirect).
   async submitPending({ url, job }, sender) {
     if (sender.tab?.id == null) return { ok: false };
-    await updateSessionMap("pendingSubmits", (m) => (m[sender.tab.id] = { url, job, t: Date.now() }));
+    let host = "";
+    try {
+      host = new URL(sender.tab.url || "").host.replace(/^www\./, "");
+    } catch {}
+    await updateSessionMap("pendingSubmits", (m) => (m[sender.tab.id] = { url, job, host, t: Date.now() }));
     return { ok: true };
   },
   async submitted({ url, job }, sender) {
@@ -717,7 +765,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // (cleared by the next AI request that works). Reads first, so most messages never take the lock.
 const AI_HANDLERS = new Set(["tailor", "coverLetter", "matchScore", "answerQuestions", "parseResume", "testKey"]);
 const FEATURE_OF = { tailor: "tailor", coverLetter: "coverLetter", queueStart: "autopilot" };
-const KEY_REFUSED_RE = /HTTP 40[13]|invalid.{0,20}(api.?)?key|incorrect api key|api key not valid|authenticat|permission_denied/i;
+const KEY_REFUSED_RE = /HTTP 40[13]\b|invalid.{0,20}(api.?)?key|incorrect api key|api key not valid|authenticat|permission_denied/i;
 // Features used before OpenApply kept track (on update): a tailored resume, a cover letter, or a
 // queued job anywhere means it's been tried, so the reminders don't suggest it.
 export async function backfillGuideUsage() {
@@ -939,12 +987,62 @@ async function nextMatch(currentUrl, tracker) {
   return best && { url: best.url, title: best.title || "", company: best.company || "" };
 }
 
+// Workday's own job endpoint is the source of truth for its postings: the application steps have no
+// description, their h1 is the careers site's banner, and the host is only a tenant id ("tmobile").
+// Its fields replace what the page gave, which also repairs records saved with the banner as title.
+// Fetched once per job (fromApi), and at most once per worker run when it fails.
+const workdayTried = new Set();
+async function workdayPosting(url, saved = {}) {
+  if (saved.fromApi || !/\.myworkday(jobs|site)\.com\//.test(url)) return {};
+  const key = jobKey(url);
+  if (workdayTried.has(key)) return {};
+  workdayTried.add(key);
+  try {
+    const p = await fetchWorkdayPosting(url);
+    if (!p?.title) return {};
+    const out = { fromApi: true, title: p.title };
+    if (p.company) out.company = p.company;
+    if (p.location) out.location = p.location;
+    if (p.description) out.description = p.description;
+    await repairSavedJob(url, out).catch(() => {});
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+// The tracker row and Autopilot item keep their own copy of the title and company. Ones saved with
+// the careers banner ("T-MOBILE CAREERS") get the real ones. Only existing entries: nothing is added.
+async function repairSavedJob(url, { title, company }) {
+  const key = jobKey(url);
+  const patch = (e) => {
+    const p = {};
+    if (title && e.title !== title) p.title = title;
+    if (company && e.company !== company) p.company = company;
+    return Object.keys(p).length ? p : null;
+  };
+  const tracker = await applyTrackerChange(url, patch);
+  let queueChanged = false;
+  await updateQueue((q) => {
+    for (const item of q.items || []) {
+      const p = jobKey(item.url) === key && patch(item);
+      if (p) {
+        Object.assign(item, p);
+        queueChanged = true;
+      }
+    }
+  });
+  if (tracker) broadcast({ type: "trackerChanged" });
+  if (queueChanged) broadcast({ type: "queueChanged" });
+}
+
 async function mergeJob(url, job) {
   const saved = (await getJobArtifacts(url)).job || {};
   const merged = { ...saved };
   for (const [k, v] of Object.entries(job || {})) {
     if (v && (!merged[k] || (k === "description" && v.length > (merged[k] || "").length))) merged[k] = v;
   }
+  Object.assign(merged, await workdayPosting(url, merged));
   if (Object.keys(merged).length) await saveJobArtifacts(url, { job: merged });
   return merged;
 }

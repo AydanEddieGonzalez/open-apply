@@ -5,6 +5,9 @@ import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle } from "../u
 import { store } from "../app.js";
 import { jobKey, saveSettings } from "../../lib/storage.js";
 
+// What's typed in the job-links box, kept across re-renders (a queue update redraws the page).
+let draft = "";
+
 const LABELS = { pending: "Queued", running: "Filling", review: "Waiting for you", applied: "Applied", skipped: "Skipped", error: "Needs attention" };
 
 export async function render(ctx) {
@@ -16,13 +19,20 @@ export async function render(ctx) {
   const startable = (counts.pending || 0) + (counts.error || 0) + (counts.running || 0);
   const savedJobs = store.tracker.filter((a) => a.status === "Saved" && !q.items.some((i) => jobKey(i.url) === jobKey(a.url)));
 
-  const input = h("textarea", { rows: 4, placeholder: "Paste job links, one per line", "aria-label": "Job links" });
+  const input = h("textarea", { id: "queue-links", rows: 4, placeholder: "Paste job links, one per line", "aria-label": "Job links", value: draft, oninput: () => (draft = input.value) });
   const addLinks = async () => {
     const urls = input.value.split(/\s+/).map((x) => x.trim()).filter((x) => /^https?:\/\//.test(x));
     if (!urls.length) return toast("Paste at least one job link.", "err");
     const before = q.items.length;
-    const added = (await send("queueSet", { urls })).items.length - before;
-    if (!added) return toast("Those links are already queued or aren't valid job links.", "err");
+    // Cleared before the queue changes: that change redraws the page from the draft.
+    const typed = draft;
+    draft = "";
+    const added = (await send("queueSet", { urls }).catch((e) => ((draft = typed), Promise.reject(e)))).items.length - before;
+    if (!added) {
+      draft = typed;
+      return toast("Those links are already queued or aren't valid job links.", "err");
+    }
+    input.value = "";
     toast(`Added ${added} job${added === 1 ? "" : "s"}.`);
   };
 

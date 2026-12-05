@@ -426,12 +426,22 @@ WD_EXP_ENTRY = ('<div class="wd-entry"><h4>Work Experience</h4>'
 WD_EXP = ("""<!doctype html><html><head><title>Workday</title></head><body>
 <div data-automation-id="applyFlowPage">
 <div data-automation-id="progressBarActiveStep">My Experience</div>
+<!-- Another field's picked answer, drawn the way live Workday draws pills: role=option with a promptOption
+     inside. It must never be taken for a search result ("Go" would loosely match it before "Go (Programming Language)"). -->
+<ul role="listbox" data-automation-id="selectedItemList" data-uxi-multiselect-id="other"><li role="presentation"><div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">Go Daddy</p></div></li></ul>
 <div data-automation-id="formField-skills"><label>Type to Add Skills</label>
   <div data-automation-id="multiselectInputContainer"><input id="skillin" placeholder="Search"></div>
   <div id="skillsel"><div data-automation-id="selectedItem">Python</div></div></div>
 <div id="skillopts"></div>
 <div data-automation-id="workExperienceSection"><h3>Work Experience</h3><div class="entries">""" + WD_EXP_ENTRY + """</div>
 <button type="button" id="add">Add Another</button></div>
+<!-- Like Workday: the uploaded resume is listed by name and the <input> is emptied. -->
+<div data-automation-id="formField-resume"><label>Upload a file (5MB max) *</label>
+  <div class="drop"><input type="file" id="wdresume" required></div>
+  <div data-automation-id="file-upload-item">Aydan_Gonzalez_Resume.pdf 6.83 KB Successfully Uploaded!</div></div>
+<!-- Websites starts empty: its Add button makes a "Websites 1" entry with a URL box. -->
+<div data-automation-id="websiteSection"><h3>Websites</h3><div class="sites"></div>
+<button type="button" id="addsite">Add</button></div>
 </div>
 <script>
 const ENTRY = """ + json.dumps(WD_EXP_ENTRY) + """;
@@ -458,7 +468,7 @@ document.querySelectorAll(".date").forEach(wireDate);
 // Skills prompt: Enter searches a catalog; clicking a result adds it as a selected item.
 // Like Workday: the 1st Enter searches and highlights the first result, arrows move the highlight,
 // the 2nd Enter adds the highlighted result. Clicking a result does nothing here (the strict case).
-const CATALOG = ["Python", "JavaScript", "Java", "PyTorch", "SQL", "Rust", "Google Cloud Platform", "Go (Programming Language)"];
+const CATALOG = ["Python", "JavaScript", "Java", "PyTorch", "SQL", "Rust", "Google Cloud Platform", "Go (Programming Language)", "React Native"];
 const skillIn = document.getElementById("skillin");
 const box = document.getElementById("skillopts");
 let active = -1;
@@ -487,6 +497,12 @@ skillIn.addEventListener("keydown", (e) => {
   active = shown().length ? 0 : -1;
   paint();
 });
+document.getElementById("addsite").onclick = () => setTimeout(() => {
+  const sites = document.querySelector(".sites");
+  const n = sites.children.length + 1;
+  sites.insertAdjacentHTML("beforeend", '<div class="site"><h4>Websites ' + n + '</h4><label for="url-' + n + '">URL *</label><input type="text" id="url-' + n + '" required></div>');
+  document.getElementById("addsite").textContent = "Add Another";
+}, 150);
 document.getElementById("add").onclick = () => setTimeout(() => {
   const list = document.querySelector(".entries");
   list.insertAdjacentHTML("beforeend", ENTRY);
@@ -1337,6 +1353,9 @@ def main():
         panel.close(); info.close()
 
         # Workday My Experience: MM / YYYY dates entered once, not scrambled.
+        # "React" on the profile: the catalog only has "React Native", a different skill, so nothing is added for it.
+        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get("profile");
+            await chrome.storage.local.set({ profile: { ...profile, skills: [...(profile.skills || []), { label: "Frameworks", items: ["React"] }] } }); }""")
         exp, res = fill("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Exp_R4/apply")
         check(res and res.get("ok"), "workday my-experience fill returned ok")
         dates = exp.evaluate("""() => [...document.querySelectorAll('.wd-entry')].map((e) => ['startDate', 'endDate'].map((f) => {
@@ -1347,7 +1366,13 @@ def main():
         check(exp.evaluate("() => !document.querySelector('[aria-invalid=true]')"), "no date marked invalid")
         check(exp.eval_on_selector_all("[data-automation-id=jobTitle]", "els => els.map(e => e.value)") == ["ML Intern", "Tutor"], "both jobs added to their own entries")
         picked = exp.eval_on_selector_all("#skillsel [data-automation-id=selectedItem]", "els => els.map(e => e.textContent)")
-        check(picked == ["Python", "Java", "Rust", "Go (Programming Language)"], f"workday skills added from the profile, matches only, even with a chip already there ({picked})")
+        check(picked == ["Python", "Java", "Rust", "Go (Programming Language)"], f"workday skills added from the profile, matches only (React never as React Native), even with a chip already there ({picked})")
+        sites = exp.eval_on_selector_all(".sites input", "els => els.map(e => e.value)")
+        check(sites == ["https://github.com/AydanEddieGonzalez"], f"workday Websites: Add clicked and the profile's site filled ({sites})")
+        check(exp.eval_on_selector("#wdresume", "e => e.files.length === 0 && !e.closest('.oa-missing')"), "an uploaded resume Workday lists by name isn't re-uploaded or marked missing")
+        check(not any("Upload a file" in m for m in (res.get("summary") or {}).get("missing", [])), f"resume not listed as needing you ({(res.get('summary') or {}).get('missing')})")
+        notes = (res.get("summary") or {}).get("notes", [])
+        check(any(n.startswith("Skills: added") for n in notes), f"skills report for the side panel ({notes})")
         exp.close()
 
         # Workday queue run on a step whose Next never advances.

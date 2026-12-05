@@ -33,6 +33,7 @@ globalThis.chrome = {
     local: {
       get: async (k) => (k == null ? structuredClone(store) : typeof k === "string" ? (k in store ? { [k]: structuredClone(store[k]) } : {}) : Object.fromEntries(k.filter((x) => x in store).map((x) => [x, structuredClone(store[x])]))),
       set: async (o) => Object.assign(store, structuredClone(o)),
+      remove: async (k) => [k].flat().forEach((x) => delete store[x]),
     },
     session: {
       get: async (k) => (k in session ? { [k]: structuredClone(session[k]) } : {}),
@@ -69,7 +70,7 @@ globalThis.chrome = {
   },
 };
 
-await import("../src/background.js");
+const bg = await import("../src/background.js");
 const bootUpdated = [...updatedListeners]; // background.js's own tab listeners (beforeEach clears the set)
 
 // Sends a message through the real router; `sender` defaults to an extension page.
@@ -476,4 +477,92 @@ test("a tailored resume made from an older profile is flagged stale", async () =
   const art = await send({ type: "getArtifacts", url });
   assert.equal(art.tailoredStale, true, "a skill was added since");
   assert.equal(art.tailoredEdited, true, "hand edits are flagged, so autofill never re-tailors over them");
+});
+
+test("thank-you addresses: whole path parts and query flags only", () => {
+  for (const u of [
+    "https://acme.com/careers/thank-you",
+    "https://acme.com/thanks",
+    "https://acme.com/careers/application-received",
+    "https://acme.com/jobs/confirmation",
+    "https://acme.com/apply?submitted=true",
+    "https://acme.com/apply?status=success",
+    "https://acme.com/careers/thank-you-for-applying.html",
+  ]) assert.ok(bg.isThanksUrl(u), u);
+  for (const u of [
+    "https://acme.com/customer-success",
+    "https://acme.com/confirm-email-settings",
+    "https://acme.com/careers?search=swe",
+    "https://acme.com/thanksgiving-sale",
+    "https://acme.com/apply?submitted=false",
+    "https://acme.com/blog/success-stories",
+  ]) assert.ok(!bg.isThanksUrl(u), u);
+});
+
+test("a submit that didn't go through is forgotten once the tab goes to another site", async () => {
+  const fire = async (tabId, url) => {
+    for (const f of bootUpdated) await f(tabId, { url }, { id: tabId, url });
+  };
+  const url = "https://boards.greenhouse.io/embed/job_app?for=acme&token=5";
+  const sender = { tab: { id: 6, url: "https://www.acme.com/careers/swe" } };
+  await send({ type: "submitPending", url, job: { title: "SWE", company: "Acme" } }, sender);
+  await fire(6, "https://acme.com/careers/swe?step=2");
+  assert.ok(session.pendingSubmits?.[6], "same site: its thank-you page may still follow");
+  await fire(6, "https://news.example.com/today");
+  assert.equal(session.pendingSubmits?.[6], undefined, "another site without a confirmation ends it");
+  await fire(6, "https://other.com/thank-you");
+  assert.equal((await send({ type: "getTracker" })).length, 0, "a later thank-you page doesn't count");
+
+  await send({ type: "submitPending", url, job: { title: "SWE" } }, sender);
+  session.pendingSubmits[6].t -= 4 * 60 * 1000;
+  await fire(6, "https://acme.com/thank-you");
+  assert.equal((await send({ type: "getTracker" })).length, 0, "too long after the click");
+});
+
+test("Workday jobs take their title, company, and description from Workday's job endpoint", async () => {
+  const calls = [];
+  globalThis.fetch = async (u) => {
+    calls.push(String(u));
+    return {
+      ok: true,
+      json: async () => ({
+        jobPostingInfo: { title: "Software Engineer", location: "Bellevue, WA", jobDescription: "<p>Build things.</p><ul><li>Go</li></ul>" },
+        hiringOrganization: { name: "T-Mobile USA, Inc." },
+      }),
+    };
+  };
+  const url = "https://tmobile.wd1.myworkdayjobs.com/en-US/External/job/Bellevue/Software-Engineer_R1/apply/applyManually";
+  const posting = "https://tmobile.wd1.myworkdayjobs.com/External/job/Bellevue/Software-Engineer_R1";
+  // As saved from an application step before this fix: the careers banner as the title, everywhere.
+  store.tracker = [{ url: posting, title: "T-MOBILE CAREERS", company: "tmobile", status: "Applied", history: [] }, { url: "https://jobs.lever.co/x/1", title: "Other", status: "Saved" }];
+  store.queue = { items: [{ url, title: "T-MOBILE CAREERS", company: "tmobile", status: "applied" }], running: false, currentIndex: -1, tabId: null };
+  await send({ type: "saveJob", url, job: { title: "T-MOBILE CAREERS", company: "tmobile" } });
+  const [row, other] = await send({ type: "getTracker" });
+  assert.deepEqual([row.title, row.company, row.status], ["Software Engineer", "T-Mobile", "Applied"], "the tracker row is repaired, stage untouched");
+  assert.equal(other.title, "Other");
+  assert.equal(store.queue.items[0].title, "Software Engineer", "and the Autopilot item");
+  assert.equal((await send({ type: "getTracker" })).length, 2, "no row added");
+  const job = await send({ type: "getJob", url });
+  assert.equal(job.title, "Software Engineer");
+  assert.equal(job.company, "T-Mobile");
+  assert.match(job.description, /Build things\.\n+- Go/);
+  assert.equal(calls[0], "https://tmobile.wd1.myworkdayjobs.com/wday/cxs/tmobile/External/job/Bellevue/Software-Engineer_R1", "the apply steps are stripped");
+  await send({ type: "saveJob", url, job: { title: "T-MOBILE CAREERS" } });
+  assert.equal((await send({ type: "getJob", url })).title, "Software Engineer", "a later page's banner doesn't replace it");
+  assert.equal(calls.length, 1, "fetched once per job");
+});
+
+test("a new phone number updates the tailored resume without re-tailoring it", async () => {
+  const url = "https://jobs.lever.co/acme/2";
+  store.profile = { resumeText: "Aydan\na@b.co | 555-0100\n## Skills\nPython" };
+  const { resumeBodyHash } = await import("../src/lib/fit.js");
+  // As tailor() saves it.
+  store["job:jobs.lever.co/acme/2"] = { tailoredText: "Aydan\na@b.co | 555-0100\n## Skills\nPython", tailoredFrom: "x", tailoredBody: resumeBodyHash(store.profile), tailoredEdited: false };
+  store.profile = { resumeText: "Aydan\na@b.co | 555-0199\n## Skills\nPython" };
+  const art = await send({ type: "getArtifacts", url });
+  assert.equal(art.tailoredStale, undefined, "only the contact line changed");
+  assert.match(art.tailoredText, /555-0199/);
+  assert.ok(art.tailoredPdf, "with a new PDF");
+  store.profile = { resumeText: "Aydan\na@b.co | 555-0199\n## Skills\nPython, Rust" };
+  assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "a new skill still re-tailors");
 });

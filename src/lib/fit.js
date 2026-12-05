@@ -72,10 +72,21 @@ export function quickFit(job, text, profile) {
   };
 }
 
-// Short stable hash of the resume, so a saved AI score is redone after the resume changes.
-export function resumeHash(profile) {
-  const s = profile.resumeText || "";
+function hashText(s) {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
+}
+
+// Short stable hash of the resume, so a saved AI score is redone after the resume changes.
+export function resumeHash(profile) {
+  return hashText(profile.resumeText || "");
+}
+
+// The same, without the name and contact lines at the top: a new phone number doesn't need a new
+// tailored resume (the contact lines are swapped in without the AI), a new skill or job does.
+export function resumeBodyHash(profile) {
+  const s = profile.resumeText || "";
+  const i = s.search(/^## /m);
+  return hashText(i >= 0 ? s.slice(i) : s);
 }

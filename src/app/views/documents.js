@@ -108,7 +108,8 @@ function paper(text, kind) {
 }
 
 export async function render(ctx, params) {
-  if (params[0] === "cover") state.kind = "cover";
+  // The address says which list shows (#documents/cover), so a later visit to #documents is resumes.
+  state.kind = params[0] === "cover" ? "cover" : "resume";
   const uploads = uploadsOf(state.kind);
   const jobs = await tailoredJobs();
   const isResume = state.kind === "resume";
@@ -166,8 +167,7 @@ export async function render(ctx, params) {
     h("div", { class: "docs-top" },
       h("label", { class: "search grow" }, icon("jobs", "sm"), search),
       segmented(["Resumes", "Cover letters"], kindIndex, (i) => {
-        state.kind = i === 0 ? "resume" : "cover";
-        ctx.refresh();
+        ctx.go(i === 0 ? "#documents" : "#documents/cover");
       }, { from: segFrom }),
       h("button", { class: "btn", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) }, icon("plus", "sm"), "Add")
     ),

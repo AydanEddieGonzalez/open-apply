@@ -177,6 +177,12 @@ function renderChecklist(s) {
     }
     body.append(ul);
   }
+  // How list fields went (Workday skills: added 5 of 8, and which ones the site didn't have).
+  if (s.notes?.length) {
+    const ul = Object.assign(document.createElement("ul"), { className: "check-list" });
+    for (const t of s.notes) ul.appendChild(Object.assign(document.createElement("li"), { className: "note", textContent: t }));
+    body.append(ul);
+  }
 }
 
 async function revealOnPage(item) {
@@ -769,6 +775,9 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === "trackerChanged" && $("tab-tracker").classList.contains("active")) renderTracker();
   // A fill this panel didn't start finished on its page (Apply from the dashboard, the shortcut).
   if (msg.type === "fillDone" && msg.tabId === current.tabId && !filling) refresh();
+  // The page moved to another step without loading (Workday's Save and Continue). A fill this panel
+  // started draws its own result, so only redraw when it isn't running one.
+  if (msg.type === "oa:stepChanged" && sender.tab?.id === current.tabId && !filling) refresh();
 });
 if (!ownTabId) chrome.tabs.onActivated.addListener(() => refresh());
 chrome.tabs.onUpdated.addListener((tabId, info) => {

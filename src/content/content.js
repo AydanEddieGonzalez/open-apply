@@ -48,7 +48,11 @@
       // Again when the profile's resume changed since (a skill or job added): the old PDF lacks it.
       // Never over a tailored resume the user edited by hand.
       const stale = artifacts.tailoredStale && !artifacts.tailoredEdited;
-      if (settings.autoTailor && (!artifacts.tailoredPdf || stale) && profile.resumeText) {
+      const wantTailor = settings.autoTailor && (!artifacts.tailoredPdf || stale) && profile.resumeText;
+      // Without the posting's description the AI has nothing to tailor to: use the base resume.
+      if (wantTailor && !job?.description?.trim()) {
+        progress("Couldn't read this job's description, so your base resume is used. Tailor it from the side panel once the posting loads.");
+      } else if (wantTailor) {
         progress("Tailoring your resume to this job…");
         try {
           artifacts = await OA.send("tailor", { url, job });
@@ -58,7 +62,8 @@
       }
 
       let fields = collect();
-      const summary = { filled: 0, ai: 0, missing: [], files: [] };
+      // notes: how a list field went (Workday skills: added 5 of 8, which weren't found), for the panel.
+      const summary = { filled: 0, ai: 0, missing: [], files: [], notes: [] };
       // How each field was filled, for the side panel's field checklist.
       const how = new Map();
       const markAs = (f, kind) => {
@@ -147,6 +152,7 @@
         } else if (!prefilled) {
           pending.push(f);
         }
+        if (f.report) summary.notes.push(f.report);
       }
 
       // 4b. The user's own saved answers (Career hub -> Common questions) before the AI. Text goes in as
@@ -276,8 +282,15 @@
       }
       return summary;
     } catch (e) {
-      progress("OpenApply hit a problem: " + e.message, "err");
-      if (auto) OA.send("autoRunError", { error: e.message }).catch(() => {});
+      // A later step's fill runs inside this one (the return fillPage above), so the same error
+      // reaches here twice: report it once.
+      if (!e.oaReported) {
+        progress("OpenApply hit a problem: " + e.message, "err");
+        if (auto) {
+          OA.send("autoRunError", { error: e.message }).catch(() => {});
+          e.oaReported = true;
+        }
+      }
       throw e;
     } finally {
       running = false;
@@ -361,6 +374,7 @@
       chrome.runtime.sendMessage({ type: "oa:progress", text, kind }).catch(() => {});
     } catch {}
   }
+  OA.progress = progress; // adapters' slow widgets (Workday's skills list) say how far along they are
 
   // ---------------- Learning answers (Common questions) ----------------
 
@@ -761,8 +775,25 @@
       // of a supported site, not just one that loads as the form: Ashby's Application tab and
       // Workday's steps arrive without a page load. (Submit is looked up at click time.)
       if (supported) watchForSubmit(lastJob);
+      // Workday's "Save and Continue" and Ashby's Application tab change the page without loading a
+      // new one, so the side panel never heard about it and kept the last step's checklist.
+      if (supported) {
+        // A new step must hold for two checks: a heading that flickers while the page redraws isn't one.
+        let sig = stepSignature();
+        let seen = sig;
+        setInterval(() => {
+          const now = stepSignature();
+          const held = now === seen;
+          seen = now;
+          if (now === sig || !held) return;
+          sig = now;
+          try {
+            chrome.runtime.sendMessage({ type: "oa:stepChanged" }).catch(() => {});
+          } catch {}
+        }, 1000);
+      }
       const { autoRun: shouldRun } = await OA.send("contentReady", { url: location.href });
-      if (shouldRun && (isTop || adapter.isApplicationPage())) autoRun(shouldRun === "apply" ? "apply" : "queue").catch((e) => OA.send("autoRunError", { error: e.message }).catch(() => {}));
+      if (shouldRun && (isTop || adapter.isApplicationPage())) autoRun(shouldRun === "apply" ? "apply" : "queue").catch((e) => !e.oaReported && OA.send("autoRunError", { error: e.message }).catch(() => {}));
     } catch {}
   })();
 })();

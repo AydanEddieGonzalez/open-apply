@@ -91,6 +91,19 @@ export function syncDerived(profile, prev = null) {
   return p;
 }
 
+// The name and contact lines above the first section.
+export function resumeHead(text = "") {
+  const i = text.search(/^## /m);
+  return (i >= 0 ? text.slice(0, i) : "").trim();
+}
+
+// A resume with its name and contact lines replaced by head's. Unchanged when it has no sections.
+export function withResumeHead(text = "", head = "") {
+  const i = text.search(/^## /m);
+  if (i < 0 || !head.trim()) return text;
+  return head.trim() + "\n" + text.slice(i);
+}
+
 // Checks the AI's tailored resume before it can be uploaded anywhere. Strips code fences and chat
 // preambles ("Here's your tailored resume:"), splits off the notes, and throws when the result is
 // empty or clearly incomplete, so autofill falls back to the base resume instead.
@@ -132,11 +145,32 @@ export function mergeParsedResume(profile, parsed) {
   p.projects = arr(parsed.projects).map((e) => ({
     name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
   }));
-  p.skills = arr(parsed.skills)
-    .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
-    .filter((g) => g.items.length);
+  p.skills = keepOwnSkills(
+    arr(parsed.skills)
+      .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
+      .filter((g) => g.items.length),
+    profile.skills
+  );
   p.other = arr(parsed.other)
     .map((s) => ({ heading: s.heading || "", items: bullets(s.items) }))
     .filter((s) => s.heading && s.items.length);
   return syncDerived(p);
+}
+
+// Skills already in the profile that the newly read resume doesn't list (ones the user added by
+// hand) are kept: in the group with the same label, or in their own group.
+function keepOwnSkills(parsed, existing) {
+  const key = (s) => String(s || "").trim().toLowerCase();
+  const have = new Set(parsed.flatMap((g) => g.items.map(key)));
+  const out = parsed.map((g) => ({ ...g, items: [...g.items] }));
+  for (const g of Array.isArray(existing) ? existing : []) {
+    const group = typeof g === "string" ? { label: "", items: [g] } : g;
+    const extra = (group.items || []).filter((s) => key(s) && !have.has(key(s)));
+    if (!extra.length) continue;
+    extra.forEach((s) => have.add(key(s)));
+    const same = out.find((x) => key(x.label) === key(group.label));
+    if (same) same.items.push(...extra);
+    else out.push({ label: group.label || "", items: extra });
+  }
+  return out;
 }

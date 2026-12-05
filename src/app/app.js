@@ -182,13 +182,30 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (keys.some((k) => ["profile", "activity", "tracker"].includes(k))) renderNav(VIEWS[view] ? view : "home");
   document.dispatchEvent(new CustomEvent("oa:store", { detail: keys }));
   // Views that mirror background state re-render themselves when it changes elsewhere.
-  // Hold off only while the user is typing in a field (a re-render would eat the text). A focused
-  // button, like the queue's remove ×, must not block it: that left removed jobs on screen.
-  if ((keys.includes("queue") && view === "autopilot") || (keys.includes("tracker") && view === "tracker")) {
-    const typing = document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]");
-    if (!typing) route();
-  }
+  // A focused button, like the queue's remove ×, must not hold it up: that left removed jobs on screen.
+  if ((keys.includes("queue") && view === "autopilot") || (keys.includes("tracker") && view === "tracker")) refreshAroundTyping();
 });
+
+// Re-renders the view without eating what the user is typing. A field with an id whose view keeps
+// its draft (Autopilot's job links) re-renders right away and gets its focus and cursor back, so
+// queue updates show while the user types. Any other field skips the re-render (a redraw would eat
+// the text). Holding it until focus leaves isn't safe: the tracker drawer's notes save as you type,
+// and a late redraw replaced the card the drawer hands focus back to.
+function refreshAroundTyping() {
+  const el = document.activeElement;
+  const typing = el?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]");
+  if (!typing) return route();
+  if (!el.id) return;
+  const { id, selectionStart, selectionEnd } = el;
+  return route().then(() => {
+    const again = document.getElementById(id);
+    if (!again || again === el) return;
+    again.focus();
+    try {
+      again.setSelectionRange(selectionStart, selectionEnd);
+    } catch {}
+  });
+}
 
 window.addEventListener("hashchange", route);
 loadAll().then(async () => {

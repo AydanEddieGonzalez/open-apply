@@ -359,6 +359,8 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
 .check-list li.missing::before { background: var(--need-soft); box-shadow: inset 0 0 0 2px var(--need); }
 .check-list li.empty::before { background: none; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .check-list li.missing { color: var(--need-ink); font-weight: 550; }
+.check-list li.note { color: var(--muted); }
+.check-list li.note::before { background: none; box-shadow: none; }
 .check-list .tag { margin-left: auto; font-size: 0.6875rem; color: var(--muted); }
 
 /* The main action stays in reach at the bottom of the panel. */

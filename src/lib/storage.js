@@ -197,26 +197,44 @@ export async function getJobArtifacts(url) {
   return readArtifacts(url);
 }
 
+// A record found under the old key moves to the new one, and the old key is removed (otherwise
+// lists of every record, like Documents' "Tailored for jobs", show the job twice).
 export function saveJobArtifacts(url, patch) {
   const key = "job:" + jobKey(url);
+  const old = "job:" + legacyJobKey(url);
   return withLock(key, async () => {
     const current = await readArtifacts(url);
     const next = { ...current, ...patch, updatedAt: Date.now() };
     await chrome.storage.local.set({ [key]: next });
+    if (old !== key) await chrome.storage.local.remove(old);
     return next;
   });
 }
 
 // Every per-job record, as { "job:<key>": artifacts }. Reads only those keys: a plain get(null)
 // would also load the multi-megabyte jobs cache. getKeys() needs Chrome 130; older versions read everything.
+// A job saved under both its old and new key (moved before old keys were removed) is listed once,
+// under the new key, which is the record getJobArtifacts reads. The leftover old copy is removed.
 export async function getAllJobArtifacts() {
   const area = chrome.storage.local;
+  let records;
   if (typeof area.getKeys !== "function") {
     const all = await area.get(null);
-    return Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("job:")));
+    records = Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("job:")));
+  } else {
+    const keys = (await area.getKeys()).filter((k) => k.startsWith("job:"));
+    records = keys.length ? await area.get(keys) : {};
   }
-  const keys = (await area.getKeys()).filter((k) => k.startsWith("job:"));
-  return keys.length ? area.get(keys) : {};
+  const out = {};
+  const leftovers = [];
+  for (const [k, v] of Object.entries(records)) {
+    const key = "job:" + jobKey("https://" + k.slice(4));
+    if (key === k) out[k] = v;
+    else if (key in records) leftovers.push(k);
+    else out[key] = out[key] || v;
+  }
+  if (leftovers.length) await area.remove(leftovers).catch(() => {});
+  return out;
 }
 
 // ---- Tracker ----

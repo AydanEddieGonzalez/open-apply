@@ -145,3 +145,17 @@ test("section values: dates, current roles, and degree names", async () => {
   assert.ok(edu.degree.includes("Bachelor's Degree"));
   assert.equal(edu.endYear, "2030");
 });
+
+test("re-importing a resume keeps skills added by hand", () => {
+  const before = { skills: [{ label: "Languages", items: ["Python", "Rust"] }, { label: "Tools", items: ["Figma"] }] };
+  const p = mergeParsedResume(before, { skills: [{ label: "Languages", items: ["python", "Go"] }] });
+  assert.deepEqual(p.skills, [{ label: "Languages", items: ["python", "Go", "Rust"] }, { label: "Tools", items: ["Figma"] }]);
+});
+
+test("Workday's legal entity name is cleaned up, and only used when it's the site's own company", () => {
+  assert.equal(jobs.workdayCompany("T-Mobile USA, Inc.", "tmobile"), "T-Mobile");
+  assert.equal(jobs.workdayCompany("NVIDIA Corporation", "nvidia"), "NVIDIA");
+  assert.equal(jobs.workdayCompany("Capital One, N.A.", "capitalone"), "Capital One");
+  assert.equal(jobs.workdayCompany("IL00 Mellanox Technologies, Ltd.", "nvidia"), "", "a subsidiary: the page's name stays");
+  assert.equal(jobs.workdayCompany("", "acme"), "");
+});

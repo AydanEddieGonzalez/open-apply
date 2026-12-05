@@ -5,6 +5,7 @@
 // Section config:
 // {
 //   key: "experience" | "education",          profile array to read
+//   items: (profile) => [...],                 entries built from other profile fields instead (websites)
 //   label: "Work experience",                 shown in the side panel's checklist
 //   heading: /work experience|employment/i,   finds the section by its heading when `container` misses
 //   container: "css, css",                    section root (optional)
@@ -73,8 +74,15 @@
     if (key === "experience") {
       return { ...base, title: e.title, company: e.company, location: e.location, description: (e.bullets || []).map((b) => "• " + b).join("\n") };
     }
+    if (key === "websites") return { url: e.url };
     return { ...base, school: e.school, degree: degreeCandidates(e.degree), major: e.major, gpa: e.gpa };
   };
+
+  // Websites a form's repeatable "Websites" section gets: the profile's site and GitHub (LinkedIn has
+  // its own field on these forms, and they ask for no social media here). Sites validate the URL,
+  // so a bare "example.com" gets its https://.
+  const withScheme = (u) => (u && !/^[a-z]+:\/\//i.test(u) ? "https://" + u : u);
+  OA.profileWebsites = (p) => [...new Set([p.website, p.github].map((u) => withScheme((u || "").trim())).filter(Boolean))].map((url) => ({ url }));
 
   // ---------- Finding things ----------
   function query(root, path, i) {
@@ -200,7 +208,10 @@
     OA.setNativeValue(input, String(value), { commit: false });
     OA.key(input, "Enter");
     const opt = await OA.waitFor(() => {
-      const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
+      // Results only, never a pill already picked elsewhere on the page (see workday.js resultOptions).
+      const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(
+        (o) => OA.isVisible(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']")
+      );
       const idx = OA.matchOption(opts.map(OA.text), value);
       return idx >= 0 ? opts[idx] : null;
     }, { timeout: 3000 });
@@ -282,7 +293,7 @@
   // half-fill entries in their own order; an entry that already names a company / school gets the
   // profile item it names, so its empty fields aren't filled from a different job. Empty entries
   // take the remaining items in order. A pre-filled entry matching nothing is left alone.
-  const IDENTITY = { experience: ["company", "title"], education: ["school"] };
+  const IDENTITY = { experience: ["company", "title"], education: ["school"], websites: ["url"] };
   function entryIdentity(cfg, group, i) {
     const vals = [];
     for (const f of cfg.fields) {
@@ -328,7 +339,7 @@
     const out = [];
     const root = adapter.formRoot();
     for (const cfg of [...(adapter.sections || []), ...GENERIC]) {
-      const list = (profile[cfg.key] || []).filter((e) => Object.values(e).some((v) => (Array.isArray(v) ? v.length : v)));
+      const list = (cfg.items ? cfg.items(profile) : profile[cfg.key] || []).filter((e) => Object.values(e).some((v) => (Array.isArray(v) ? v.length : v)));
       if (!list.length || out.some((o) => o.key === cfg.key)) continue;
       const container = findContainer(cfg, root);
       if (!container) continue;

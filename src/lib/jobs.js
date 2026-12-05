@@ -261,6 +261,66 @@ export async function fetchJobDetails(job) {
   return out;
 }
 
+// Posting HTML as plain text, without a DOM (the service worker has none).
+export function htmlToText(html) {
+  return decodeEntities(
+    String(html || "")
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<(br|\/p|\/div|\/li|\/h\d|\/ul|\/ol)\b[^>]*>/gi, "\n")
+      .replace(/<li\b[^>]*>/gi, "\n- ")
+      .replace(/<[^>]+>/g, " ")
+  )
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/[ \t\f\v ]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Workday's hiringOrganization is the legal entity: "T-Mobile USA, Inc.", or a subsidiary with an
+// internal code ("IL00 Mellanox Technologies, Ltd." on NVIDIA's site). Cleaned up, and only used when
+// it's the site's own company (it matches the tenant id); otherwise "" (the page's name stays).
+export function workdayCompany(legal, tenant = "") {
+  const name = String(legal || "")
+    .replace(/^[A-Z]{1,4}\d{1,4}\s+/, "")
+    .replace(/[,\s]+(inc|llc|l\.?l\.?c|ltd|limited|corp|corporation|co|plc|gmbh|s\.?a|n\.?a|usa|us|holdings?|group)\.?(?=[,\s]|$)/gi, "")
+    .replace(/[,\s]+$/, "")
+    .trim();
+  const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const t = squash(tenant);
+  const n = squash(name);
+  return n && t && (n.includes(t) || t.includes(n)) ? name : "";
+}
+
+// A Workday posting's title, company, location, and description from the site's public job
+// endpoint, for any page of the posting (the apply steps too). The application steps don't show the
+// description, and their only h1 is the careers site's banner. null when the URL isn't a posting.
+export async function fetchWorkdayPosting(url, fetchJSON = getJSON) {
+  let clean = url;
+  try {
+    const u = new URL(url);
+    u.pathname = u.pathname.replace(/\/(apply|application)(\/.*)?$/, "");
+    u.search = "";
+    u.hash = "";
+    clean = u.href;
+  } catch {
+    return null;
+  }
+  const ats = atsFromUrl(clean);
+  if (ats?.kind !== "workday" || !ats.path) return null;
+  // Capped: the page's content script waits on this (saveJob) before it watches for a submit.
+  const d = await fetchJSON(`https://${ats.host}/wday/cxs/${ats.tenant}/${ats.site}/job/${ats.path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+  const i = d?.jobPostingInfo || {};
+  const company = workdayCompany(d?.hiringOrganization?.name, ats.tenant);
+  return {
+    title: String(i.title || "").trim(),
+    company,
+    location: String(i.location || "").trim(),
+    description: htmlToText(i.jobDescription).slice(0, 20000),
+  };
+}
+
 function money(n, cur = "USD") {
   if (n == null || isNaN(n)) return "";
   try {

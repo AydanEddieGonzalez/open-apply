@@ -174,8 +174,10 @@ export function toast(text, kind = "", ms) {
   toastTimer = setTimeout(() => el.classList.remove("show"), ms || (kind === "err" ? 6000 : 2800));
 }
 
+// The button's own nodes are put back afterwards (not a copy of its HTML), so an icon or a child
+// with its own handler keeps working.
 export async function busy(btn, label, fn) {
-  const old = btn.innerHTML;
+  const old = [...btn.childNodes];
   btn.disabled = true;
   btn.textContent = label;
   try {
@@ -184,7 +186,7 @@ export async function busy(btn, label, fn) {
     toast(e.message, "err");
   } finally {
     btn.disabled = false;
-    btn.innerHTML = old;
+    btn.replaceChildren(...old);
   }
 }
 

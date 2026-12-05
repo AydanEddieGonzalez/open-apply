@@ -314,6 +314,17 @@
     return bestScore >= 0.5 ? best : -1;
   };
 
+  // The same skill, for lists where a near match would claim a skill the user doesn't have: equal,
+  // or one is the other plus a bracketed qualifier ("Go" and "Go (Programming Language)"). Never a
+  // longer name that starts the same ("React Native" for "React", "Java EE" for "Java").
+  OA.sameSkill = (a, b) => {
+    const base = (s) => OA.norm(String(s || "").replace(/\s*[([][^()[\]]*[)\]]\s*$/, ""));
+    const na = OA.norm(a);
+    const nb = OA.norm(b);
+    if (!na || !nb) return false;
+    return na === nb || base(a) === nb || na === base(b);
+  };
+
   // ---------------- Setting values (React/Vue-safe) ----------------
 
   // Calls fn and reports whether the element received `type` meanwhile.
@@ -498,7 +509,8 @@
       // A react-select's options are only ever in its own menu: none open means none.
       if (isMenuCombo(input)) return [];
     }
-    return [...document.querySelectorAll(OPTION_SEL)].filter(onScreen);
+    // Not a picked answer's pill (Workday draws those as role=option too).
+    return [...document.querySelectorAll(OPTION_SEL)].filter((o) => onScreen(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']"));
   }
 
   OA.uploadFile = async (input, file) => {
@@ -591,6 +603,37 @@
   };
   OA.comboHasValue = (el) => !!OA.comboText(el);
 
+  // An upload box that already shows a file. Workday (and other React uploaders) take the file and
+  // empty the <input>, listing it next to the box instead ("Resume.pdf · Successfully Uploaded!"),
+  // so input.files alone read as "required and empty" and a refill uploaded it again.
+  // Looks a few levels up, stopping before a wrapper that holds another upload box, another question
+  // (a second label), or a form section. A file name needs a character right before the dot, so
+  // "Accepted: .pdf, .docx" doesn't count. Neither does a sample or template link next to the box
+  // ("Download sample_resume.pdf"). Other links do: some sites show the uploaded file as one.
+  const FILE_SHOWN_RE = /[\w)-]\.(pdf|docx?|rtf|odt|txt|pages)\b|successfully uploaded/i;
+  const SAMPLE_LINK_RE = /sample|template|example/i;
+  const isSampleLink = (a) => a.matches("a[href]") && SAMPLE_LINK_RE.test(`${a.textContent} ${a.getAttribute("href")}`);
+  const textWithoutLinks = (node) => {
+    let out = "";
+    const walk = (n) => {
+      if (n.nodeType === 3) out += n.nodeValue + " ";
+      else if (n.nodeType === 1 && !n.matches("script, style") && !isSampleLink(n)) n.childNodes.forEach(walk);
+    };
+    walk(node);
+    return out.replace(/\s+/g, " ");
+  };
+  OA.fileShown = (input) => {
+    let node = input.parentElement;
+    for (let i = 0; i < 3 && node && node !== document.body; i++, node = node.parentElement) {
+      if ([...node.querySelectorAll("input[type='file']")].some((x) => x !== input)) break;
+      if (node.querySelectorAll("input:not([type='file']), textarea, select").length > 3) break;
+      if (node.querySelectorAll("label, legend").length > 1) break;
+      const text = textWithoutLinks(node);
+      if (text.length < 600 && FILE_SHOWN_RE.test(text)) return true;
+    }
+    return false;
+  };
+
   // The site itself flags the value as wrong (e.g. Workday's "Invalid Date").
   OA.isInvalid = (field) => [field.el, ...(field.els || [])].some((e) => e?.getAttribute?.("aria-invalid") === "true");
   // Needs the user: required and empty, or filled but rejected by the site.
@@ -604,7 +647,7 @@
       case "checkbox":
         return field.els.some((e) => e.checked);
       case "file":
-        return el.files?.length > 0;
+        return el.files?.length > 0 || OA.fileShown(el);
       case "select":
       {
         if (el.selectedIndex < 0 || !el.value) return false;
