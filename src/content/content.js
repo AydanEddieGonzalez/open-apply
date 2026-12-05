@@ -45,7 +45,10 @@
 
       // 1. Tailor resume first if enabled and not done for this job yet.
       let artifacts = await OA.send("getArtifacts", { url });
-      if (settings.autoTailor && !artifacts.tailoredPdf && profile.resumeText) {
+      // Again when the profile's resume changed since (a skill or job added): the old PDF lacks it.
+      // Never over a tailored resume the user edited by hand.
+      const stale = artifacts.tailoredStale && !artifacts.tailoredEdited;
+      if (settings.autoTailor && (!artifacts.tailoredPdf || stale) && profile.resumeText) {
         progress("Tailoring your resume to this job…");
         try {
           artifacts = await OA.send("tailor", { url, job });
@@ -110,7 +113,10 @@
       const pending = [];
       for (const f of fields) {
         if (f.kind === "file") continue;
-        if (OA.hasValue(f)) continue;
+        // A list field (Workday's skills) the site's resume parser started is still topped up from
+        // the profile: one chip there must not leave out every other skill.
+        const prefilled = OA.hasValue(f);
+        if (prefilled && !f.multi) continue;
         // Fields inside a filled section entry belong to that entry, not to the flat profile rules or the AI.
         if (f.el.closest("[data-oa-section]")) continue;
         // Consent / legal attestations are never auto-checked unless the user opts in.
@@ -134,10 +140,11 @@
         }
         const v = OA.ruleValue(f, profile);
         if (v === OA.SKIP) continue; // e.g. Address Line 2: optional, and must not get Line 1
+        if (prefilled && !Array.isArray(v)) continue; // a one-answer prompt that's already answered
         if (v !== undefined && (await OA.applyValue(f, v))) {
           markAs(f, "filled");
           summary.filled++;
-        } else {
+        } else if (!prefilled) {
           pending.push(f);
         }
       }
@@ -214,11 +221,15 @@
         }
       }
 
-      // 6. Highlight anything required that's still empty.
+      // 6. Highlight anything required that's still empty. Only these hold up an Autopilot run: a
+      // failed AI call or cover letter is listed for the user (summary.missing) but isn't a field,
+      // and a required field it left empty is counted here anyway.
+      let fieldsMissing = 0;
       for (const f of collect()) {
         if (OA.needsUser(f)) {
           markAs(f, "missing");
           summary.missing.push(f.label?.slice(0, 80) || f.name || "Unlabeled field");
+          fieldsMissing++;
         }
       }
 
@@ -229,27 +240,33 @@
       summary.fields = fieldChecklist(how, summary.sections);
       // Kept for the side panel: switching tabs or reopening it shows this step's result again.
       lastFill = { summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.(), at: stepSignature() };
-      await OA.send("filled", { url, job, summary }).catch(() => {});
+      // Auto-advance / auto-submit only in queue runs, and only if no required field is empty.
+      const ready = auto && !fieldsMissing;
+      const next = ready && adapter.multiStep && !adapter.isReviewStep() ? adapter.nextButton() : null;
+      // continuing: the run moves on to the next step by itself, so the queue keeps the job running
+      // (a page load between steps then picks it up again) instead of waiting for the user.
+      await OA.send("filled", { url, job, summary, continuing: !!next }).catch(() => {});
       watchForSubmit(job);
 
-      // Auto-advance / auto-submit only in queue runs, and only if nothing required is missing.
-      if (auto && !summary.missing.length) {
-        if (adapter.multiStep && !adapter.isReviewStep()) {
-          const next = adapter.nextButton();
-          if (next) {
-            if (++autoSteps > MAX_AUTO_STEPS) throw new Error(`Stopped after ${MAX_AUTO_STEPS} steps. Check the form and continue yourself.`);
-            const before = stepSignature();
-            await OA.sleep(800);
-            next.click();
-            running = false;
-            await OA.sleep(3000);
-            // Still on the same step: the site rejected something (validation error). Don't click again.
-            if (stepSignature() === before) {
-              throw new Error("The site didn't move to the next step. Check the page for errors, fix them, then continue.");
-            }
-            return fillPage({ auto: true });
+      if (ready) {
+        if (next) {
+          if (++autoSteps > MAX_AUTO_STEPS) throw new Error(`Stopped after ${MAX_AUTO_STEPS} steps. Check the form and continue yourself.`);
+          const before = stepSignature();
+          await OA.sleep(800);
+          rememberAnswers();
+          next.click();
+          running = false;
+          // Workday saves the step before showing the next one, which can take a while.
+          const moved = await OA.waitFor(() => stepSignature() !== before, { timeout: 15000, interval: 300 });
+          // Still on the same step: the site rejected something (validation error). Don't click again.
+          if (!moved) {
+            throw new Error("The site didn't move to the next step. Check the page for errors, fix them, then continue.");
           }
-        } else if (settings.autoSubmit) {
+          await OA.sleep(1200); // let the new step render
+          await OA.waitFor(() => collect().length >= 1, { timeout: 8000 });
+          return fillPage({ auto: true });
+        }
+        if ((!adapter.multiStep || adapter.isReviewStep()) && settings.autoSubmit) {
           const btn = adapter.submitButton();
           if (btn) {
             await OA.sleep(1500);
@@ -458,11 +475,23 @@
   function watchForSubmit(job) {
     if (watching) return;
     watching = true;
-    const onSubmitIntent = () => {
+    // Only the application form's own submit counts. This listens on every page of the site, so a
+    // board's search box or Workday's sign-in form would otherwise count as applying, and the
+    // page after it (Workday's candidate home lists "Application Submitted" jobs) as confirmation.
+    const onSubmitIntent = (e) => {
+      if (!adapter.isApplicationPage() || adapter.needsSignIn?.()) return;
+      if (e?.type === "submit") {
+        const root = adapter.formRoot();
+        if (root !== document && !root.contains(e.target)) return;
+      }
       rememberAnswers(); // before the page navigates away
+      const pending = { url: location.href, job: lastJob || job, t: Date.now() };
       try {
-        sessionStorage.setItem("oaPendingSubmit", JSON.stringify({ url: location.href, job, t: Date.now() }));
+        sessionStorage.setItem("oaPendingSubmit", JSON.stringify(pending));
       } catch {}
+      // Also kept by the background, per tab: a site that confirms on another domain (an embedded
+      // form whose company sends you to its own "thanks" page) can't read this page's sessionStorage.
+      OA.send("submitPending", { url: pending.url, job: pending.job }).catch(() => {});
       pollConfirmation();
     };
     document.addEventListener(
@@ -487,6 +516,11 @@
       pending = JSON.parse(sessionStorage.getItem("oaPendingSubmit") || "null");
     } catch {}
     if (!pending || Date.now() - pending.t > 10 * 60 * 1000) return;
+    // The page reads the whole text for a thank-you now, so the form itself must be gone too: a job
+    // description that happens to say "application received" isn't a confirmation.
+    // (Supported sites only: on any other site the "submit button" can be a search or newsletter box.)
+    const btn = supported && adapter.submitButton?.();
+    if (btn && OA.isVisible(btn) && !adapter.confirmationUrl?.()) return;
     if (adapter.isConfirmation()) {
       reported = true;
       sessionStorage.removeItem("oaPendingSubmit");
@@ -498,7 +532,9 @@
   }
 
   // Sites that confirm without loading a new page (the form swaps to "Thanks for applying") are
-  // checked every moment for a while after Submit; a real page load is checked when it boots.
+  // checked every second for a while after Submit; a real page load is checked when it boots.
+  // Long enough for a slow save or a captcha the user has to solve first.
+  const POLL_MS = 3 * 60 * 1000;
   let polling = false;
   function pollConfirmation() {
     if (polling || reported) return;
@@ -506,7 +542,7 @@
     const start = Date.now();
     const tick = async () => {
       await checkConfirmation();
-      if (!reported && Date.now() - start < 15000) setTimeout(tick, 700);
+      if (!reported && Date.now() - start < POLL_MS) setTimeout(tick, 1000);
       else polling = false;
     };
     setTimeout(tick, 1500);
@@ -531,12 +567,14 @@
   // The site wants an account first. Waits (up to 10 minutes) for the user to sign in and reach the
   // form. The side panel is usually closed during Autopilot, so the queue shows a note too.
   // Returns false if they didn't, and the queue job is marked as an error.
+  // OpenApply never creates accounts or handles passwords. A verification email's link opens in a
+  // new tab; once signed in there, reloading this tab picks the job up (it's still running).
   async function waitForSignIn() {
-    progress("Sign in or create an account on this site. OpenApply continues once you're on the application form.");
-    OA.send("queueNote", { note: "Waiting for you to sign in or create an account on this site." }).catch(() => {});
-    const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 10 * 60 * 1000, interval: 1500 });
+    progress("Sign in or create an account on this site. OpenApply continues once you're on the application form. If the site emails you a verification link, open it, then come back and reload this tab.");
+    OA.send("queueNote", { note: "Waiting for you to sign in or create an account. Verified in another tab? Reload this one." }).catch(() => {});
+    const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 30 * 60 * 1000, interval: 1500 });
     if (!ok) {
-      OA.send("autoRunError", { error: "Waited 10 minutes for you to sign in. Sign in, then start Autopilot again." }).catch(() => {});
+      OA.send("autoRunError", { error: "Waited 30 minutes for you to sign in. Sign in, then start Autopilot again." }).catch(() => {});
       return false;
     }
     OA.send("queueNote", { note: "" }).catch(() => {});
@@ -608,6 +646,7 @@
   // A company careers page that embeds a supported ATS form in an iframe: the iframe answers, so the
   // generic top frame must not also fill (two fills, two tailoring calls) or claim the page.
   const ATS_FRAME_RE = /^https:\/\/([a-z0-9-]+\.)*(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|myworkdaysite\.com)\//i;
+  const SIGN_IN_FIRST = "Sign in or create your account on this site first, then press Autofill again.";
   const hasAtsFrame = () => [...document.querySelectorAll("iframe[src]")].some((f) => ATS_FRAME_RE.test(f.src));
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -645,6 +684,16 @@
     // and fill it. Single-page forms scroll to the submit button (the user always submits).
     if (msg.type === "oa:continue") {
       (async () => {
+        if (adapter.needsSignIn?.()) return sendResponse({ ok: false, error: SIGN_IN_FIRST });
+        // An Autopilot job that stopped for the user: once they've fixed things, Continue resumes the
+        // run, which steps on and (only with auto-submit on, and nothing required empty) submits.
+        if (await OA.send("queueRun").catch(() => false)) {
+          const summary = await fillPage({ auto: true });
+          // Not submitted by the run (auto-submit off, or something required is empty): the user
+          // submits, so bring the button into view like the manual path does.
+          if (!adapter.multiStep || adapter.isReviewStep()) adapter.submitButton()?.scrollIntoView({ behavior: "smooth", block: "center" });
+          return sendResponse({ ok: true, summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.() });
+        }
         if (!adapter.multiStep || adapter.isReviewStep()) {
           const btn = adapter.submitButton();
           btn?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -666,6 +715,9 @@
     }
     if (msg.type === "oa:fill") {
       (async () => {
+        // Workday's sign-in / create-account page sits under /apply too. Filling it would put profile
+        // answers into the account form and send its password boxes to the AI as questions.
+        if (adapter.needsSignIn?.()) return sendResponse({ ok: false, error: SIGN_IN_FIRST });
         if (!adapter.isApplicationPage()) {
           const r = await reachForm();
           if (r === "navigating") return sendResponse({ ok: true, navigating: true });
@@ -705,8 +757,10 @@
     checkConfirmation();
     try {
       if (supported) await currentJob();
-      // Learn the user's answers on submit / next step even if they never press Autofill.
-      if (supported && adapter.isApplicationPage()) watchForSubmit(lastJob);
+      // Learn the user's answers and notice a submit even if they never press Autofill. Every page
+      // of a supported site, not just one that loads as the form: Ashby's Application tab and
+      // Workday's steps arrive without a page load. (Submit is looked up at click time.)
+      if (supported) watchForSubmit(lastJob);
       const { autoRun: shouldRun } = await OA.send("contentReady", { url: location.href });
       if (shouldRun && (isTop || adapter.isApplicationPage())) autoRun(shouldRun === "apply" ? "apply" : "queue").catch((e) => OA.send("autoRunError", { error: e.message }).catch(() => {}));
     } catch {}

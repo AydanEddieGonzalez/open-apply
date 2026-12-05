@@ -93,6 +93,6 @@ OA.registerAdapter({
   },
 
   isConfirmation() {
-    return /thank you for applying|application (was )?(successfully )?submitted|we.ve received your application/i.test(document.body.innerText.slice(0, 4000));
+    return OA.saysThanks();
   },
 });

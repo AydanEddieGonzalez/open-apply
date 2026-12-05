@@ -736,7 +736,7 @@ function dataCard(ctx) {
       toast("Import failed: " + e.message, "err");
     }
   };
-  return h("div", { class: "card" },
+  return h("div", { class: "card data-card" },
     h("h2", {}, "Data"),
     h("p", { class: "muted" }, "Everything stays in this browser. Exports include your profile, tracker, and documents, never your API keys."),
     h("div", { class: "row" },

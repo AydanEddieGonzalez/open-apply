@@ -429,6 +429,9 @@ textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .switch input:checked + .sw { background: var(--brand); }
 .switch input:checked + .sw::after { transform: translateX(22px); }
 .switch input:focus-visible + .sw { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Settings -> Data: a few small sections, each a heading, a line, then its buttons. */
+.data-card > h3 { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }
+.data-card > h3 + p { margin-top: 4px; }
 .setting-row { display: flex; align-items: center; gap: 16px; padding: 16px 0; border-top: 1px solid var(--line); }
 .setting-row:first-of-type { border-top: 0; }
 .setting-row.warn strong { color: var(--need-ink); }
@@ -868,7 +871,10 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
 .board-card.dragging { opacity: 0.4; }
 .board-card.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
 .board-card-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.board-card-title { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.board-card-title { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.board-card-text > .muted.small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-open { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.drawer-head h2 { overflow-wrap: anywhere; }
 .board-card-note { display: flex; gap: 5px; align-items: center; margin-top: 4px; font-size: 0.75rem; color: var(--ink-2); }
 .board-card-note .ic { flex: none; }
 .board-archived { margin-top: 12px; }

@@ -428,7 +428,7 @@ WD_EXP = ("""<!doctype html><html><head><title>Workday</title></head><body>
 <div data-automation-id="progressBarActiveStep">My Experience</div>
 <div data-automation-id="formField-skills"><label>Type to Add Skills</label>
   <div data-automation-id="multiselectInputContainer"><input id="skillin" placeholder="Search"></div>
-  <div id="skillsel"></div></div>
+  <div id="skillsel"><div data-automation-id="selectedItem">Python</div></div></div>
 <div id="skillopts"></div>
 <div data-automation-id="workExperienceSection"><h3>Work Experience</h3><div class="entries">""" + WD_EXP_ENTRY + """</div>
 <button type="button" id="add">Add Another</button></div>
@@ -668,7 +668,7 @@ def main():
         size_before = page.eval_on_selector("#resume", "e => e.files[0]?.size || 0")
         att = sw.evaluate("""async () => {
             const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
-            const key = "job:job-boards.greenhouse.io/acme/jobs/1";
+            const key = "job:boards.greenhouse.io/acme/jobs/1"; // job-boards. and boards. share one key
             const art = (await chrome.storage.local.get(key))[key] || {};
             await chrome.storage.local.set({[key]: {...art, tailoredPdf: btoa("%PDF-1.4 retailored " + "x".repeat(50))}});
             const cover = await chrome.tabs.sendMessage(tab.id, {type: "oa:attach", what: "cover"});
@@ -679,6 +679,19 @@ def main():
               f"re-tailored resume replaces the attached one ({att['resume']}, {size_before} -> {size_after})")
         check(att["cover"].get("ok") and not att["cover"].get("attached"), f"no cover letter here: nothing attached ({att['cover']})")
         page.screenshot(path="/tmp/oa-greenhouse.png", full_page=True)
+
+        # A search box elsewhere on the page isn't the application: submitting it arms nothing.
+        page.evaluate("""() => {
+            const f = document.createElement('form');
+            f.id = 'site-search';
+            f.innerHTML = '<input name=q>';
+            f.onsubmit = (e) => e.preventDefault();
+            document.body.append(f);
+            f.requestSubmit();
+        }""")
+        page.wait_for_timeout(300)
+        check(page.evaluate("() => sessionStorage.getItem('oaPendingSubmit')") is None, "a search form's submit isn't an application submit")
+        page.evaluate("() => document.getElementById('site-search').remove()")
 
         # user reviews + submits
         page.check("#consent")
@@ -1334,7 +1347,7 @@ def main():
         check(exp.evaluate("() => !document.querySelector('[aria-invalid=true]')"), "no date marked invalid")
         check(exp.eval_on_selector_all("[data-automation-id=jobTitle]", "els => els.map(e => e.value)") == ["ML Intern", "Tutor"], "both jobs added to their own entries")
         picked = exp.eval_on_selector_all("#skillsel [data-automation-id=selectedItem]", "els => els.map(e => e.textContent)")
-        check(picked == ["Python", "Java", "Rust", "Go (Programming Language)"], f"workday skills added from the profile, matches only ({picked})")
+        check(picked == ["Python", "Java", "Rust", "Go (Programming Language)"], f"workday skills added from the profile, matches only, even with a chip already there ({picked})")
         exp.close()
 
         # Workday queue run on a step whose Next never advances.
@@ -1351,7 +1364,11 @@ def main():
         check(wd is not None, "queue opened the Workday step")
         if wd:
             wd.wait_for_function("() => document.querySelector('#fn').value !== ''", timeout=20000)
-            ext.wait_for_timeout(14000)
+            # The run waits up to 15s for Workday to save and show the next step before giving up.
+            for _ in range(120):
+                q = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+                if q["items"][0]["status"] == "error": break
+                ext.wait_for_timeout(250)
             clicks = wd.eval_on_selector("[data-automation-id=bottom-navigation-next-button]", "b => +(b.dataset.clicks || 0)")
             check(clicks == 1, f"#10 stuck Next clicked once, not in a loop ({clicks} clicks)")
             check(wd.eval_on_selector("#lb", "e => e.style.display") == "none", "#19 dropdown closed after reading its options")
@@ -1390,7 +1407,7 @@ def main():
             check(False, "#14 queue opened the Workday SPA posting")
 
         # Side panel on a supported page whose content script is gone (extension reloaded): it re-injects.
-        sw.evaluate("() => chrome.storage.local.set({'job:job-boards.greenhouse.io/acme/jobs/5': {tailoredText: 'Aydan Gonzalez\\n## Skills\\nGo'}})")
+        sw.evaluate("() => chrome.storage.local.set({'job:boards.greenhouse.io/acme/jobs/5': {tailoredText: 'Aydan Gonzalez\\n## Skills\\nGo'}})")
         orphan = ctx.new_page()
         orphan.goto("https://job-boards.greenhouse.io/acme/jobs/5")
         orphan.wait_for_timeout(1000)

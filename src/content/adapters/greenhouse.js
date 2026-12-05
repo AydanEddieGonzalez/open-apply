@@ -94,7 +94,11 @@ OA.registerAdapter({
     );
   },
 
+  confirmationUrl() {
+    return /confirmation/.test(location.pathname);
+  },
+
   isConfirmation() {
-    return /confirmation/.test(location.pathname) || /thank you for applying|application (has been )?(submitted|received)/i.test(document.body.innerText.slice(0, 5000));
+    return this.confirmationUrl() || OA.saysThanks();
   },
 });

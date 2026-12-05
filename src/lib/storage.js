@@ -152,33 +152,55 @@ export function updateProfile(fn) {
 // Query params that identify the job itself (everything else, like utm_*, is dropped).
 const JOB_PARAMS = ["gh_jid", "jobid", "job_id", "jid", "jk", "posting_id", "req", "reqid", "requisitionid"];
 
+// One job can be reached at several addresses: Greenhouse serves the same board from boards. and
+// job-boards. (and redirects between them), and Workday adds a locale ("/en-US/") to some links but
+// not others. Each such pair gets one key, so the tracker row saved from one address is the row a
+// submit on the other moves.
 export function jobKey(url) {
+  return keyOf(url, true);
+}
+
+// The key before hosts and locales were merged. Records saved under it are still read.
+function legacyJobKey(url) {
+  return keyOf(url, false);
+}
+
+function keyOf(url, merge) {
   try {
     const u = new URL(url);
     const params = new Map([...u.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
+    const host = merge ? u.host.replace(/^job-boards\.((eu\.)?greenhouse\.io)$/, "boards.$1") : u.host;
     // Greenhouse embeds (/embed/job_app?for=acme&token=123) are the same job as /acme/jobs/123.
     if (/(^|\.)greenhouse\.io$/.test(u.host) && params.get("token") && params.get("for")) {
-      return `${u.host}/${params.get("for")}/jobs/${params.get("token")}`;
+      return `${host}/${params.get("for")}/jobs/${params.get("token")}`;
     }
+    let pathname = u.pathname;
+    if (merge && /\.myworkday(jobs|site)\.com$/.test(u.host)) pathname = pathname.replace(/^\/[a-z]{2}-[A-Z]{2}(?=\/)/, "");
     // Strip hash and trailing "/apply" or "/application" so job page and form share a key.
-    const path = u.pathname.replace(/\/(apply|application)(\/.*)?$/, "").replace(/\/$/, "");
+    const path = pathname.replace(/\/(apply|application)(\/.*)?$/, "").replace(/\/$/, "");
     const ids = JOB_PARAMS.filter((k) => params.get(k)).map((k) => `${k}=${params.get(k)}`);
-    return u.host + path + (ids.length ? "?" + ids.join("&") : "");
+    return host + path + (ids.length ? "?" + ids.join("&") : "");
   } catch {
     return url;
   }
 }
 
-export async function getJobArtifacts(url) {
+// The record under the current key, or the one saved under the old key before hosts were merged.
+async function readArtifacts(url) {
   const key = "job:" + jobKey(url);
-  const res = await chrome.storage.local.get(key);
-  return res[key] || {};
+  const old = "job:" + legacyJobKey(url);
+  const res = await chrome.storage.local.get(old === key ? key : [key, old]);
+  return res[key] || res[old] || {};
+}
+
+export async function getJobArtifacts(url) {
+  return readArtifacts(url);
 }
 
 export function saveJobArtifacts(url, patch) {
   const key = "job:" + jobKey(url);
   return withLock(key, async () => {
-    const current = (await chrome.storage.local.get(key))[key] || {};
+    const current = await readArtifacts(url);
     const next = { ...current, ...patch, updatedAt: Date.now() };
     await chrome.storage.local.set({ [key]: next });
     return next;

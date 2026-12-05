@@ -402,7 +402,15 @@ test("Workday search-and-pick: no highlight marker means click the match, never 
   const chip = (text) => ({ innerText: text });
   const chips = [];
   const wrap = { querySelectorAll: () => chips };
-  const opt = (text) => ({ innerText: text, id: "", getAttribute: () => null, click: () => chips.push(chip(text)) });
+  globalThis.MouseEvent ||= class { constructor(type, init) { Object.assign(this, { type }, init); } };
+  // A result is picked by a full press (OA.press); the click at its end is what adds the chip.
+  const opt = (text) => ({
+    innerText: text,
+    id: "",
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
+    dispatchEvent: (e) => (e.type === "click" && chips.push(chip(text)), true),
+  });
   let results = ["Java", "JavaScript", "Google Cloud Platform"].map(opt);
   const keys = [];
   // The site never marks the highlighted result. Its list also redraws (new elements) on each key,
@@ -444,4 +452,34 @@ test("Chinese, Japanese, and Korean names print as themselves, not ?", () => {
   assert.match(mixed, /UniGB-UCS2-H/, "Chinese characters get the Chinese font even in a Korean resume");
   assert.match(pdf("山田 はなこ\nme@x.co"), /UniJIS-UCS2-H/);
   assert.ok(!/Type0/.test(pdf("José Núñez\nme@x.co")), "no CJK font when there's no CJK text");
+});
+
+test("thank-you pages are recognized in the wording sites actually use", () => {
+  for (const t of ["Thanks for applying!", "Your application has been submitted.", "Application received", "We've received your application", "We have successfully received your application", "Your application was successfully submitted"]) {
+    assert.ok(OA.THANKS_RE.test(t), t);
+  }
+  for (const t of ["Thank you for your interest in Acme", "Submit application", "Application questions"]) assert.ok(!OA.THANKS_RE.test(t), t);
+});
+
+test("scripted keys carry the legacy keyCode widgets check", () => {
+  const seen = [];
+  const el = { dispatchEvent: (e) => (seen.push([e.key, e.keyCode, e.which, e.code]), true) };
+  OA.key(el, "Enter");
+  OA.key(el, "ArrowDown");
+  OA.key(el, "7");
+  assert.deepEqual(seen, [["Enter", 13, 13, "Enter"], ["ArrowDown", 40, 40, "ArrowDown"], ["7", 55, 55, "Digit7"]]);
+});
+
+test("records saved before Greenhouse hosts were merged are still read", async () => {
+  const data = { "job:job-boards.greenhouse.io/acme/jobs/9": { tailoredText: "old" } };
+  globalThis.chrome.storage.local.get = async (k) => Object.fromEntries([k].flat().filter((x) => x in data).map((x) => [x, structuredClone(data[x])]));
+  globalThis.chrome.storage.local.set = async (o) => Object.assign(data, structuredClone(o));
+  const url = "https://job-boards.greenhouse.io/acme/jobs/9";
+  assert.equal((await storageLib.getJobArtifacts(url)).tailoredText, "old");
+  await storageLib.saveJobArtifacts(url, { coverLetter: "hi" });
+  assert.deepEqual(
+    [data["job:boards.greenhouse.io/acme/jobs/9"].tailoredText, data["job:boards.greenhouse.io/acme/jobs/9"].coverLetter],
+    ["old", "hi"],
+    "the next save carries the old record over to the new key"
+  );
 });
