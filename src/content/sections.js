@@ -198,14 +198,14 @@
   async function pickFromPrompt(input, value) {
     input.scrollIntoView({ block: "center" });
     OA.setNativeValue(input, String(value), { commit: false });
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    OA.key(input, "Enter");
     const opt = await OA.waitFor(() => {
       const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
       const idx = OA.matchOption(opts.map(OA.text), value);
       return idx >= 0 ? opts[idx] : null;
     }, { timeout: 3000 });
     if (opt) {
-      opt.click();
+      OA.press(opt);
       await OA.sleep(250);
       return true;
     }
@@ -228,8 +228,8 @@
     OA.enter(el);
     el.click();
     for (const ch of digits) {
-      el.dispatchEvent(new KeyboardEvent("keydown", { key: ch, code: "Digit" + ch, bubbles: true, cancelable: true }));
-      el.dispatchEvent(new KeyboardEvent("keyup", { key: ch, code: "Digit" + ch, bubbles: true }));
+      OA.key(el, ch);
+      OA.key(el, ch, "keyup");
     }
     await OA.sleep(60);
     // Only if the keys did nothing at all (a plain text box): set the text instead.

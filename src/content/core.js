@@ -412,6 +412,15 @@
     el.dispatchEvent(new MouseEvent("click", { ...at, buttons: 0 }));
   };
 
+  // A key press with the legacy keyCode / which set too: widgets that check e.keyCode === 13 ignore a
+  // KeyboardEvent built with only `key`, so Enter never searched and arrows never moved.
+  const KEY_CODES = { Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40, Tab: 9, Backspace: 8 };
+  OA.key = (el, key, type = "keydown") => {
+    const keyCode = KEY_CODES[key] ?? (/^\d$/.test(key) ? 48 + Number(key) : key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+    const code = /^\d$/.test(key) ? "Digit" + key : key;
+    return el.dispatchEvent(new KeyboardEvent(type, { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true }));
+  };
+
   // Opens a dropdown's menu and returns its options (empty if none showed up in time).
   async function openMenu(input, timeout = 1500) {
     input.scrollIntoView({ block: "center" });
@@ -750,6 +759,14 @@
     target.classList.remove("oa-filled", "oa-ai", "oa-missing");
     if (status) target.classList.add("oa-" + status);
   };
+
+  // ---------------- Confirmation ----------------
+
+  // What sites say once an application went through. Read from the whole page: a thank-you modal or
+  // toast is often added at the end of <body>, past the first few thousand characters.
+  OA.THANKS_RE = /thank(s| you) for (applying|your application|submitting)|application (has been |was )?(successfully )?(submitted|received|sent)|(we('|’)ve|we have) (successfully )?received your application|successfully (submitted|applied)|your application is (in|complete)/i;
+  OA.pageText = () => (document.body?.innerText || "").slice(0, 60000);
+  OA.saysThanks = (re = OA.THANKS_RE) => re.test(OA.pageText());
 
   OA.registerAdapter = (a) => OA.adapters.push(a);
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");

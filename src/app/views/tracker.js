@@ -12,6 +12,17 @@ import { segmented } from "./job-detail.js";
 const VIEWS = ["Board", "List", "Flow"];
 const state = { view: "Board", tab: "All", q: "", open: null, showArchived: false, flowTable: false, segFrom: null };
 
+// A job without a scraped title shows its site ("jobs.lever.co"), never the whole link: a long URL
+// has no spaces to wrap at and stretched cards to many lines.
+function titleOf(a) {
+  if (a.title) return a.title;
+  try {
+    return new URL(a.url).host.replace(/^www\./, "");
+  } catch {
+    return "Untitled job";
+  }
+}
+
 // Moves a job to another stage, then redraws.
 async function setStatus(url, status, ctx) {
   await send("track", { app: { url, status } });
@@ -206,7 +217,7 @@ function boardCard(a, ctx) {
   },
     companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }),
     h("div", { class: "board-card-text" },
-      h("div", { class: "board-card-title" }, a.title || a.url),
+      h("div", { class: "board-card-title", title: a.title || a.url }, titleOf(a)),
       h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")),
       when ? h("div", { class: "muted small" }, `${a.status === "Saved" ? "Saved" : "Updated"} ${timeAgo(when)}`) : null,
       a.notes ? h("div", { class: "board-card-note" }, icon("pencil", "sm"), a.notes.split("\n")[0].slice(0, 60)) : null,
@@ -260,7 +271,7 @@ function listView(list, ctx) {
               STAGES.map((s) => h("option", { value: s }, s)));
             const row = h("tr", { class: "row-link" + (state.open === a.url ? " selected" : "") },
               h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }),
-                h("div", {}, h("button", { class: "link strong row-open", "data-url": a.url, onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, a.title || a.url), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")), aiFlag(a, ctx)))),
+                h("div", {}, h("button", { class: "link strong row-open", "data-url": a.url, onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, titleOf(a)), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")), aiFlag(a, ctx)))),
               h("td", {}, sel),
               h("td", { class: "muted nowrap" }, fmtDate(a.appliedAt || a.updatedAt || a.createdAt)),
               h("td", { class: "num" }, h("button", { class: "icon-btn", title: "Remove", "aria-label": `Remove ${a.title || "job"}`, onclick: (e) => (e.stopPropagation(), remove(a, ctx)) }, icon("trash")))
@@ -521,7 +532,7 @@ function drawer(a, ctx, { animate }) {
   const el = h("aside", { class: "drawer" + (animate ? " entering" : ""), role: "dialog", "aria-label": `${a.title || "Job"} details` },
     h("div", { class: "drawer-head" },
       companyLogo(a.company || a.title, "lg", { url: a.url, logo: !!a.company }),
-      h("div", { class: "grow" }, h("h2", {}, a.title || "Untitled job"), h("div", { class: "muted" }, [a.company, a.location].filter(Boolean).join(" · "))),
+      h("div", { class: "grow" }, h("h2", {}, titleOf(a)), h("div", { class: "muted" }, [a.company, a.location].filter(Boolean).join(" · "))),
       close
     ),
     h("div", { class: "drawer-actions" },

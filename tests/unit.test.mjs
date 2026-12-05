@@ -67,3 +67,13 @@ test("parseJSONLoose handles fences and chatter", () => {
   assert.deepEqual(parseJSONLoose('```json\n{"a":1}\n```'), { a: 1 });
   assert.deepEqual(parseJSONLoose('Sure! Here you go: {"answers": []} hope that helps'), { answers: [] });
 });
+
+test("jobKey: one job across Greenhouse hosts and Workday locale links", () => {
+  assert.equal(jobKey("https://job-boards.greenhouse.io/acme/jobs/123"), jobKey("https://boards.greenhouse.io/acme/jobs/123"));
+  assert.equal(jobKey("https://job-boards.eu.greenhouse.io/acme/jobs/1"), jobKey("https://boards.eu.greenhouse.io/acme/jobs/1"));
+  assert.equal(
+    jobKey("https://acme.wd5.myworkdayjobs.com/en-US/External/job/NYC/SWE_R1"),
+    jobKey("https://acme.wd5.myworkdayjobs.com/External/job/NYC/SWE_R1/apply/applyManually")
+  );
+  assert.notEqual(jobKey("https://acme.com/en-US/jobs/1"), jobKey("https://acme.com/jobs/1"), "other sites keep their paths");
+});

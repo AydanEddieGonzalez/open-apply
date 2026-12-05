@@ -147,6 +147,7 @@ chrome.tabs.onCreated?.addListener((tab) => panelFor(tab.id));
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status === "complete" && tab?.url) jobBadge(tabId, tab.url); // navigation can reset the badge
   if (!info.url) return;
+  await watchSubmitRedirect(tabId, info.url).catch(() => {});
   const supported = isSupportedHost(info.url);
   const was = !!(await getSessionMap("jobTabs"))[tabId];
   if (was !== supported) await setJobTab(tabId, supported);
@@ -161,13 +162,32 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   setJobTab(tabId, false);
   dropApplyTab(tabId);
+  updateSessionMap("pendingSubmits", (m) => delete m[tabId]);
 });
+
+// After Submit, some companies send you from the embedded form to a "thanks" page on their own site,
+// where OpenApply's content script doesn't run (and the form's sessionStorage isn't readable). A
+// tab with a recent submit that lands on such a page counts as submitted. Supported sites confirm
+// themselves (their content script checks the page), so only other sites are read from the URL.
+const THANKS_URL_RE = /thank|confirm|success|submitted|application[-_]?(received|complete)/i;
+async function watchSubmitRedirect(tabId, url) {
+  if (!/^https?:/.test(url) || isSupportedHost(url)) return;
+  const pending = (await getSessionMap("pendingSubmits"))[tabId];
+  if (!pending || Date.now() - pending.t > 10 * 60 * 1000) return;
+  let path = "";
+  try {
+    const u = new URL(url);
+    path = u.pathname + u.search;
+  } catch {}
+  if (!THANKS_URL_RE.test(path)) return;
+  await handlers.submitted({ url: pending.url, job: pending.job }, { tab: { id: tabId } });
+}
 
 // ---------------- Dashboard "Apply" tabs ----------------
 // A tab the dashboard opened with Apply: its pages autofill on load (the posting page goes to the
 // form, the form fills), like a one-job Autopilot run that never submits. Kept in session storage
-// (the worker can restart mid-run) until the fill finishes or 10 minutes pass.
-const APPLY_TTL = 10 * 60 * 1000;
+// (the worker can restart mid-run) until the fill finishes or 30 minutes pass.
+const APPLY_TTL = 30 * 60 * 1000; // as long as the sign-in wait (content.js waitForSignIn)
 const markApplyTab = (tabId) => updateSessionMap("applyTabs", (m) => (m[tabId] = Date.now() + APPLY_TTL));
 const dropApplyTab = (tabId) => updateSessionMap("applyTabs", (m) => delete m[tabId]);
 async function isApplyTab(tabId) {
@@ -237,8 +257,13 @@ const handlers = {
   async getJob({ url }) {
     return (await getJobArtifacts(url)).job || null;
   },
+  // tailoredStale: the tailored resume was made from an older version of the profile's resume (a
+  // skill or job added since). Autofill makes a new one, unless the user edited it by hand
+  // (tailoredEdited): then the side panel says it's out of date and leaves the choice to them.
   async getArtifacts({ url }) {
-    return getJobArtifacts(url);
+    const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
+    const tailoredStale = !!(art.tailoredText && art.tailoredFrom && art.tailoredFrom !== resumeHash(profile));
+    return tailoredStale ? { ...art, tailoredStale } : art;
   },
   async saveArtifacts({ url, patch }) {
     if (patch.tailoredText !== undefined || patch.coverLetter !== undefined) {
@@ -247,6 +272,8 @@ const handlers = {
       if (patch.tailoredText !== undefined) {
         patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle(profile), font }));
         patch.tailoredFont = font;
+        patch.tailoredFrom = resumeHash(profile); // edited against the resume as it is now
+        patch.tailoredEdited = true; // the user's own words: never replaced by an automatic re-tailor
       }
       if (patch.coverLetter !== undefined) {
         patch.coverLetterPdf = bytesToBase64(letterToPdf(patch.coverLetter, { font }));
@@ -269,6 +296,8 @@ const handlers = {
       tailoredNotes: notes,
       tailoredPdf: bytesToBase64(pdf),
       tailoredFont: font,
+      tailoredFrom: resumeHash(profile),
+      tailoredEdited: false,
     });
   },
 
@@ -459,7 +488,22 @@ const handlers = {
   async trackedJob({ url }) {
     return (await getTracker()).find((a) => jobKey(a.url) === jobKey(url)) || null;
   },
+  // This tab is the current Autopilot job, still being worked on (running, or stopped for the user).
+  // The side panel's Continue then resumes the run instead of filling one step by hand.
+  async queueRun(_msg, sender) {
+    const q = await getQueue();
+    const item = isQueueTab(q, sender) && q.items[q.currentIndex];
+    return !!item && (item.status === "running" || item.status === "review");
+  },
+  // The user (or Autopilot) clicked Submit in this tab. Kept per tab so a confirmation on another
+  // domain, where the form's page can't see its own note, still counts (see watchSubmitRedirect).
+  async submitPending({ url, job }, sender) {
+    if (sender.tab?.id == null) return { ok: false };
+    await updateSessionMap("pendingSubmits", (m) => (m[sender.tab.id] = { url, job, t: Date.now() }));
+    return { ok: true };
+  },
   async submitted({ url, job }, sender) {
+    if (sender.tab?.id != null) await updateSessionMap("pendingSubmits", (m) => delete m[sender.tab.id]);
     await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() }, { userMove: true });
     const queue = await updateQueue((q) => {
       const item = isQueueTab(q, sender) && q.items[q.currentIndex];
@@ -503,7 +547,9 @@ const handlers = {
     await chrome.tabs.update(sender.tab.id, { url });
     return { ok: true };
   },
-  async filled({ url, job, summary }, sender) {
+  // continuing: an Autopilot run that is moving on to the next step by itself. The job stays
+  // "running", so a page load between steps still picks it up; otherwise it waits for the user.
+  async filled({ url, job, summary, continuing = false }, sender) {
     const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
     // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
     const status = existing?.status || "Saved";
@@ -511,7 +557,7 @@ const handlers = {
     const queue = await updateQueue((q) => {
       const item = isQueueTab(q, sender) && q.items[q.currentIndex];
       if (item) {
-        item.status = "review";
+        item.status = continuing ? "running" : "review";
         item.summary = summary;
         item.title = job?.title || item.title;
         item.company = job?.company || item.company;
@@ -519,7 +565,7 @@ const handlers = {
       }
     });
     if (isQueueTab(queue, sender)) clearQueueBadge(sender.tab.id);
-    if (sender.tab) await dropApplyTab(sender.tab.id);
+    if (sender.tab && !continuing) await dropApplyTab(sender.tab.id);
     broadcast({ type: "queueChanged" });
     broadcast({ type: "trackerChanged" });
     // The side panel redraws with this result (fills it didn't start: Apply, the shortcut, Autopilot).

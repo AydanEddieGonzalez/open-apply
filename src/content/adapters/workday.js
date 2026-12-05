@@ -58,7 +58,7 @@ OA.registerAdapter({
   // blindly would re-open a list that Escape already closed).
   async closeListbox(btn) {
     const isOpen = () => [...document.querySelectorAll("[role='listbox']")].some(OA.isVisible);
-    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    OA.key(document.activeElement || document.body, "Escape");
     await OA.sleep(150);
     if (isOpen()) {
       btn.click();
@@ -84,7 +84,7 @@ OA.registerAdapter({
     const already = (v) => selected().some((el) => same(OA.text(el), v));
     if (already(value)) return true;
     const before = selected().length;
-    const key = (k) => inp.dispatchEvent(new KeyboardEvent("keydown", { key: k, code: k, bubbles: true, cancelable: true }));
+    const key = (k) => OA.key(inp, k);
     const options = () => [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(OA.isVisible);
     const pick = (opts) => {
       const i = OA.matchOption(opts.map(OA.text), value);
@@ -135,7 +135,9 @@ OA.registerAdapter({
       added = await OA.waitFor(addedIt, { timeout: 1500 });
     }
     if (!added && target()) {
-      target().click();
+      // A full press (pointer and mouse down, up, click): result lists often pick on mousedown, so
+      // the input doesn't lose focus first. A bare click() was all this sent before.
+      OA.press(target());
       added = await OA.waitFor(addedIt, { timeout: 1500 });
     }
     await OA.sleep(150);
@@ -203,6 +205,7 @@ OA.registerAdapter({
         label,
         required: /\*/.test(label),
         el: inp,
+        multi: true, // topped up from the profile even when some chips are already there
         // One value ("How did you hear about us?") or a list (Workday's "Type to Add Skills"):
         // each is typed, searched with Enter, and its matching result picked.
         apply: async (value) => {
@@ -274,6 +277,6 @@ OA.registerAdapter({
   },
 
   isConfirmation() {
-    return /application submitted|successfully submitted|thank you for applying/i.test(document.body.innerText.slice(0, 4000));
+    return OA.saysThanks();
   },
 });

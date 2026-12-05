@@ -45,7 +45,11 @@ OA.registerAdapter({
     return document.querySelector("#btn-submit, [data-qa='btn-submit'], button[type='submit']");
   },
 
+  confirmationUrl() {
+    return /\/thanks/.test(location.pathname);
+  },
+
   isConfirmation() {
-    return /\/thanks/.test(location.pathname) || /application submitted|thanks for applying/i.test(document.body.innerText.slice(0, 3000));
+    return this.confirmationUrl() || OA.saysThanks();
   },
 });

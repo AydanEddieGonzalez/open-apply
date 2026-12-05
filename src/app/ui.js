@@ -299,8 +299,14 @@ export function chipsInput(values, onChange, placeholder = "Type and press Enter
       input.focus();
     }
   });
+  // Leaving the box keeps what was typed (clicking Save without pressing Enter), but doesn't pull
+  // focus back into it the way an Enter press does.
   input.addEventListener("blur", () => {
-    if (input.value.trim()) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    if (!input.value.trim()) return;
+    for (const v of input.value.split(",").map((s) => s.trim()).filter(Boolean)) if (!list.includes(v)) list.push(v);
+    input.value = "";
+    onChange(list);
+    render();
   });
   render();
   return wrap;

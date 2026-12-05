@@ -274,7 +274,8 @@ textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3p
 .list .avatar { width: 30px; height: 30px; font-size: 0.6875rem; border-radius: 8px; }
 .list .body { flex: 1; min-width: 0; }
 .list .top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
-.list a { color: var(--ink); text-decoration: none; font-weight: 600; overflow-wrap: anywhere; }
+.list a { color: var(--ink); text-decoration: none; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; }
+.list .top select { flex: none; }
 .list a:hover { text-decoration: underline; }
 .list .meta { color: var(--muted); font-size: 0.75rem; margin-top: 2px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .list .meta.need { color: var(--need-ink); }

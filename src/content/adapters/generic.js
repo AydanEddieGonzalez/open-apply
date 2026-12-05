@@ -47,6 +47,6 @@ OA.registerAdapter({
   },
 
   isConfirmation() {
-    return /thank you for (applying|your application)|application (has been )?(submitted|received)/i.test(document.body.innerText.slice(0, 4000));
+    return OA.saysThanks();
   },
 });

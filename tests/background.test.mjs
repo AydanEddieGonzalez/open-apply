@@ -432,3 +432,48 @@ test("features used before the walkthrough existed count as tried", async () => 
   await backfillGuideUsage();
   assert.deepEqual(store.guide.used, { coverLetter: false, tailor: true, autopilot: true });
 });
+
+// ---------- Autopilot runs and submit tracking (bug-hunt round 2) ----------
+test("a run moving on to the next step stays running, so a page load between steps resumes it", async () => {
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const sender = { tab: { id: q.tabId } };
+  const url = "https://a.myworkdayjobs.com/job/1/apply";
+  await send({ type: "filled", url, job: {}, summary: { missing: [] }, continuing: true }, sender);
+  assert.equal((await send({ type: "getQueue" })).items[0].status, "running");
+  assert.equal((await send({ type: "contentReady", url }, sender)).autoRun, true, "the next page still auto-runs");
+  assert.equal(await send({ type: "queueRun" }, sender), true);
+  await send({ type: "filled", url, job: {}, summary: { missing: ["Phone"] } }, sender);
+  assert.equal((await send({ type: "getQueue" })).items[0].status, "review", "a stop waits for the user");
+  assert.equal(await send({ type: "queueRun" }, sender), true, "Continue in the panel resumes the run");
+  assert.equal(await send({ type: "queueRun" }, { tab: { id: 999 } }), false, "other tabs aren't the run");
+});
+
+test("a submit confirmed on the company's own site still lands in the tracker", async () => {
+  const fire = async (tabId, url) => {
+    for (const f of bootUpdated) await f(tabId, { url }, { id: tabId, url });
+  };
+  const url = "https://boards.greenhouse.io/embed/job_app?for=acme&token=5";
+  await send({ type: "submitPending", url, job: { title: "SWE", company: "Acme" } }, { tab: { id: 4 } });
+  await fire(4, "https://acme.com/careers?search=swe");
+  assert.equal((await send({ type: "getTracker" })).length, 0, "an ordinary page isn't a confirmation");
+  await fire(4, "https://acme.com/careers/thank-you");
+  const [app] = await send({ type: "getTracker" });
+  assert.equal(app?.status, "Applied");
+  assert.equal(app.title, "SWE");
+  assert.equal(session.pendingSubmits?.[4], undefined, "counted once");
+
+  await fire(5, "https://acme.com/thank-you");
+  assert.equal((await send({ type: "getTracker" })).length, 1, "no submit in that tab: nothing recorded");
+});
+
+test("a tailored resume made from an older profile is flagged stale", async () => {
+  const url = "https://jobs.lever.co/acme/1";
+  store.profile = { resumeText: "Aydan\n## Skills\nPython" };
+  await send({ type: "saveArtifacts", url, patch: { tailoredText: "Aydan\n## Skills\nPython" } });
+  assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, undefined);
+  store.profile = { resumeText: "Aydan\n## Skills\nPython, Rust" };
+  const art = await send({ type: "getArtifacts", url });
+  assert.equal(art.tailoredStale, true, "a skill was added since");
+  assert.equal(art.tailoredEdited, true, "hand edits are flagged, so autofill never re-tailors over them");
+});

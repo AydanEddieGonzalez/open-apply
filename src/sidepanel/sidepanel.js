@@ -336,7 +336,8 @@ async function loadArtifacts() {
   if (art.tailoredText) {
     $("tailored").hidden = false;
     $("tailored-text").value = art.tailoredText;
-    $("tailored-notes").textContent = art.tailoredNotes || "";
+    const outdated = art.tailoredStale ? "Made from an older version of your resume. Tailor again to include your latest profile." : "";
+    $("tailored-notes").textContent = [outdated, art.tailoredNotes].filter(Boolean).join("\n\n");
   } else $("tailored").hidden = true;
   if (art.coverLetter) {
     $("cover").hidden = false;
@@ -646,6 +647,13 @@ $("queue-clear").onclick = async () => {
 
 // ---------- Tracker ----------
 const STATUSES = STAGES;
+const hostOf = (url) => {
+  try {
+    return new URL(url).host.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+};
 
 async function renderTracker() {
   const list = await send("getTracker");
@@ -662,7 +670,8 @@ async function renderTracker() {
     const a = document.createElement("a");
     a.href = app.url;
     a.target = "_blank";
-    a.textContent = app.title || app.url;
+    a.textContent = app.title || hostOf(app.url); // a bare link has no spaces to wrap at
+    a.title = app.title || app.url;
     const sel = document.createElement("select");
     for (const s of STATUSES) sel.add(new Option(s, s));
     if (!STATUSES.includes(app.status)) sel.add(new Option(app.status, app.status));
