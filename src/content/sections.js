@@ -173,8 +173,7 @@
       } else if (method === "prompt") {
         if (await pickFromPrompt(el, v)) return true;
       } else if (method === "date") {
-        await typeDigits(el, String(v));
-        return true;
+        return typeDate([[el, String(v)]]);
       } else {
         OA.setNativeValue(el, String(v));
         return true;
@@ -234,19 +233,44 @@
   }
   const sameNumber = (a, b) => /\d/.test(a || "") && Number(String(a).replace(/\D/g, "")) === Number(b);
 
-  async function typeDigits(el, digits) {
-    if (sameNumber(shownDigits(el), digits)) return; // already right
-    OA.enter(el);
-    el.click();
-    for (const ch of digits) {
-      OA.key(el, ch);
-      OA.key(el, ch, "keyup");
+  // One date's parts (month, then year) are entered together, the way a person types "092025":
+  // - No click. Workday's date box moves focus between its parts on a click (a script's click has no
+  //   real position), and keys go to the focused part: the month's "09" landed in the year ("2009").
+  // - Each part is focused right before its keys, and the date is left only once both are in.
+  //   Leaving after the month made Workday check half a date ("Invalid Date: 09/").
+  // - What's already in a part (the site's resume parser) is cleared first, or the digits pile up.
+  // Returns whether the box now shows the date, so a date that didn't take is never marked filled.
+  async function typeDate(parts) {
+    parts = parts.filter(([el, d]) => el && d);
+    if (!parts.length) return false;
+    const ok = () => parts.every(([el, d]) => sameNumber(shownDigits(el), d));
+    if (ok()) return true;
+    const press = (el, k) => {
+      if (document.activeElement !== el) OA.enter(el);
+      OA.key(el, k);
+      OA.key(el, k, "keyup");
+    };
+    for (let attempt = 0; attempt < 2 && !ok(); attempt++) {
+      for (const [el, d] of parts) {
+        if (sameNumber(shownDigits(el), d)) continue;
+        OA.enter(el);
+        for (let i = 0; i < 4 && /\d/.test(shownDigits(el)); i++) {
+          press(el, "Backspace");
+          await OA.sleep(30);
+        }
+        for (const ch of d) {
+          press(el, ch);
+          await OA.sleep(30);
+        }
+        await OA.sleep(60);
+        // The keys did nothing at all (a plain text box, not a date widget): set the text instead.
+        if (!/\d/.test(shownDigits(el))) OA.setNativeValue(el, d, { commit: false });
+      }
     }
-    await OA.sleep(60);
-    // Only if the keys did nothing at all (a plain text box): set the text instead.
-    if (!sameNumber(shownDigits(el), digits)) OA.setNativeValue(el, digits, { commit: false });
-    OA.leave(el);
-    await OA.sleep(80);
+    const last = document.activeElement;
+    if (parts.some(([el]) => el === last)) OA.leave(last);
+    await OA.sleep(120);
+    return ok();
   }
 
   function hasValue(el) {
@@ -275,7 +299,26 @@
       if (f.skipIfCurrent && values.current) continue;
       const el = query(group, f.path, i) || (f.label && byLabel(group, f.label));
       if (!el || el.dataset.oaSectionDone) continue;
-      if (f.method !== "check" && hasValue(el)) continue;
+      // A month part goes in together with its year (startMonthNum + startYear): see typeDate.
+      const yearOf = f.method === "date" && /MonthNum$/.test(f.value) && cfg.fields.find((y) => y.method === "date" && y.value === f.value.replace(/MonthNum$/, "Year"));
+      if (yearOf) {
+        const yearEl = values[yearOf.value] && query(group, yearOf.path, i);
+        try {
+          const parts = [[el, String(v)], [yearEl, String(values[yearOf.value] || "")]].filter(([p]) => p);
+          // Not marked when it didn't take: the site flags it, and the next Autofill tries again.
+          if (await typeDate(parts)) {
+            for (const [p] of parts) {
+              p.dataset.oaSectionDone = "1";
+              OA.mark(p, "filled");
+            }
+            filled++;
+          }
+        } catch {}
+        continue;
+      }
+      // A year part whose month is filled with it (above).
+      if (f.method === "date" && /Year$/.test(f.value) && values[f.value.replace(/Year$/, "MonthNum")] && cfg.fields.some((m) => m.value === f.value.replace(/Year$/, "MonthNum"))) continue;
+      if (f.method !== "check" && f.method !== "date" && hasValue(el)) continue;
       try {
         if (await apply(el, f.method, v)) {
           el.dataset.oaSectionDone = "1";

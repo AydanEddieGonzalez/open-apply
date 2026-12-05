@@ -459,11 +459,24 @@ function wireDate(wrap) {
     wrap.querySelector(".err").textContent = bad ? "Error: Invalid Date: " + st.m + "/" + st.y : "";
   };
   const type = (seg, ch) => { st[seg] += ch; render(); if (seg === "m" && st.m.length === 2) y.focus(); };
+  // Like the live widget: keys go to the part that has focus (whatever element they were sent to),
+  // a click without a real position puts focus in the year, and Backspace clears a digit.
+  const focused = () => (document.activeElement === m ? "m" : document.activeElement === y ? "y" : null);
   for (const [el, seg] of [[m, "m"], [y, "y"]]) {
-    el.addEventListener("keydown", (e) => { if (/^[0-9]$/.test(e.key)) { e.preventDefault(); type(seg, e.key); } });
+    el.addEventListener("keydown", (e) => {
+      const at = focused();
+      if (!at) return;
+      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); type(at, e.key); }
+      else if (e.key === "Backspace") { e.preventDefault(); st[at] = st[at].slice(0, -1); render(); }
+    });
     el.addEventListener("input", (e) => { for (const ch of e.data || "") if (/[0-9]/.test(ch)) type(seg, ch); el.value = ""; });
+    el.addEventListener("click", (e) => { if (!e.clientX && !e.clientY) y.focus(); });
   }
+  // A date the site's resume parser already put in (and got wrong).
+  if (wrap.dataset.prefill) { [st.m, st.y] = wrap.dataset.prefill.split("/"); render(); }
 }
+// The first job's start date comes pre-filled by "the parser" with a wrong date.
+document.querySelector(".date").dataset.prefill = "05/2020";
 document.querySelectorAll(".date").forEach(wireDate);
 // Skills prompt: Enter searches a catalog; clicking a result adds it as a selected item.
 // Like Workday: the 1st Enter searches and highlights the first result, arrows move the highlight,
