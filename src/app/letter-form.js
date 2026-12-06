@@ -75,6 +75,9 @@ const STEPS = ["Template", "Look and tone", "What to say"];
 // saved: settings.letter. onWrite(options) runs on Write; the pop-up closes once it resolves, and
 // shows the error and stays open if it throws.
 export function openLetterDialog({ profile = {}, saved = {}, onWrite }) {
+  // One at a time: a second click while it's open (or while it's writing) brings back the same one.
+  const openOne = document.querySelector(".lf-dialog");
+  if (openOne) return openOne;
   const n = ++uid;
   const state = { ...letterOptions(saved), focus: [], mention: "" };
   const values = {

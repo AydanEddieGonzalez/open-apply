@@ -530,18 +530,33 @@ $("btn-tailor").onclick = () =>
   });
 
 // Cover letter opens the pop-up (template, look and tone, what to say); Write sends the options.
+// Once the letter is saved the pop-up closes; showing it and adding it to the form come after, so a
+// problem there never invites a second (paid) write.
+let coverOpening = false;
 $("btn-cover").onclick = async () => {
-  const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
-  openLetterDialog({
-    profile,
-    saved: settings.letter,
-    onWrite: async (options) => {
-      await send("coverLetter", { url: current.url, job: job(), options });
-      await loadArtifacts();
-      $("cover").open = true;
-      setStatus(await attachToForm("cover"), "ok");
-    },
-  });
+  if (coverOpening) return; // a double click while the profile loads
+  coverOpening = true;
+  try {
+    const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
+    openLetterDialog({
+      profile,
+      saved: settings.letter,
+      onWrite: async (options) => {
+        await send("coverLetter", { url: current.url, job: job(), options });
+        setTimeout(async () => {
+          try {
+            await loadArtifacts();
+            $("cover").open = true;
+            setStatus(await attachToForm("cover"), "ok");
+          } catch (err) {
+            setStatus(`Cover letter saved, but ${err?.message || err}`, "err");
+          }
+        });
+      },
+    });
+  } finally {
+    coverOpening = false;
+  }
 };
 
 $("btn-track").onclick = () =>

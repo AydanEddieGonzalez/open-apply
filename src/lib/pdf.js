@@ -273,7 +273,9 @@ function layoutLetter(header, parts, font, t, skills = []) {
       y = top;
     }
   };
-  const width = (s, sz, bold = false) => textWidthIn(toWinAnsi(s), sz, bold, font);
+  // Text is converted to WinAnsi once, in lines(); width() and text() take converted text (a second
+  // toWinAnsi would turn curly quotes and dashes into "?").
+  const width = (s, sz, bold = false) => textWidthIn(s, sz, bold, font);
   const text = (s, sz, { x = left, gray, spacing, bold = false } = {}) => page().push({ kind: "text", x, y: y - sz, size: sz, bold, s, gray, spacing });
   const lines = (s, sz, w = maxW, bold = false) => wrapIn(toWinAnsi(s), sz, w, bold, font);
   const rule = (x1 = left, x2 = right, gray = 0.78) => page().push({ kind: "line", x1, x2, y, gray });
@@ -356,14 +358,15 @@ function layoutLetter(header, parts, font, t, skills = []) {
   // "Lead-in: text" with the lead-in in bold, on the paragraph's first line.
   function leadBlock(row) {
     const [, lead, rest] = row.match(LEAD_RE);
-    const prefix = lead + ": ";
+    const prefix = toWinAnsi(lead + ": ");
     const pw = width(prefix, size, true);
-    const words = toWinAnsi(rest).split(/\s+/).filter(Boolean);
+    // Words are kept as written; each is converted only to be measured and drawn.
+    const words = rest.split(/\s+/).filter(Boolean);
     let first = "";
-    while (words.length && width(first ? first + " " + words[0] : words[0], size) <= maxW - pw) first = first ? first + " " + words.shift() : words.shift();
+    while (words.length && width(toWinAnsi(first ? first + " " + words[0] : words[0]), size) <= maxW - pw) first = first ? first + " " + words.shift() : words.shift();
     ensure(lh);
     text(prefix, size, { bold: true });
-    if (first) text(first, size, { x: left + pw });
+    if (first) text(toWinAnsi(first), size, { x: left + pw });
     y -= lh;
     if (words.length) para(words.join(" "));
   }

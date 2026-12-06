@@ -309,7 +309,7 @@ function sidebar(job, text) {
   coverBtn.onclick = () =>
     openLetterDialog({
       profile: store.profile,
-      saved: store.settings.letter,
+      saved: store.settings?.letter,
       onWrite: async (options) => {
         const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
         showCover(coverBox, art, job);

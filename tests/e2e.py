@@ -1616,7 +1616,8 @@ def main():
         panel.set_viewport_size({"width": 400, "height": 1000})
         panel.screenshot(path=os.path.join(tempfile.gettempdir(), "oa-sidepanel-apply.png"))
         # The cover letter pop-up fits the narrow panel.
-        panel.click("#btn-cover"); panel.wait_for_selector(".lf-dialog[open] .lf-card")
+        panel.dblclick("#btn-cover"); panel.wait_for_selector(".lf-dialog[open] .lf-card"); panel.wait_for_timeout(200)
+        check(panel.locator(".lf-dialog").count() == 1, f"a double click opens one pop-up ({panel.locator('.lf-dialog').count()})")
         box = panel.eval_on_selector(".lf-dialog", "e => { const r = e.getBoundingClientRect(); return [r.left, r.right, e.scrollWidth <= e.clientWidth + 1]; }")
         check(box[0] >= 0 and box[1] <= 400 and box[2], f"cover letter pop-up fits the side panel ({box})")
         panel.wait_for_timeout(300); panel.screenshot(path=os.path.join(tempfile.gettempdir(), "oa-sidepanel-cover1.png"))

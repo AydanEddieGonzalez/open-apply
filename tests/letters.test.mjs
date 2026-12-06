@@ -154,6 +154,16 @@ test("looks: Times for Classic and Story, the sidebar column, table rules, bold 
   assert.match(lead, /\/F2 [\d.]+ Tf \(The challenge: \) Tj/, "the lead-in is bold");
 });
 
+test("lead-ins and centered headers keep curly quotes and dashes (no double conversion)", () => {
+  const long = "we’re scaling ranking to new markets and it’s the kind of problem I’ve worked on — twice. ".repeat(3);
+  const s = Buffer.from(letterToPdf(`Zoë O’Neil\nzoe@example.com\n\nDecember 6, 2026\n\nDear Acme Hiring Team,\n\nThe team’s goal: ${long}`, { template: "problem" })).toString("latin1");
+  assert.ok(!s.includes("?"), "nothing became a question mark");
+  assert.match(s, /\(The team\x92s goal: \) Tj/, "the lead-in is converted once and drawn in bold");
+  assert.ok((s.match(/it\x92s/g) || []).length === 3, "curly apostrophes after the first line survive");
+  const c = Buffer.from(letterToPdf("Zoë O’Neil\nzoe@example.com\n\nDecember 6, 2026\n\nHi.", { template: "classic" })).toString("latin1");
+  assert.match(c, /\(Zo\xeb O\x92Neil\) Tj/);
+});
+
 test("an edited letter with only the name and the date keeps its header", () => {
   const s = Buffer.from(letterToPdf("Ann Lee\n\nDecember 6, 2026\n\nDear Acme Hiring Team,\n\nHi.", { template: "bullets" })).toString("latin1");
   assert.match(s, /\/F2 20\.00 Tf \(Ann Lee\) Tj/, "drawn as the header, not as a paragraph");
