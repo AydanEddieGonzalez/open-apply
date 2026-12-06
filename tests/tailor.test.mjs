@@ -128,7 +128,7 @@ test("prompts: truth rule and the shapes the code reads", () => {
   const b = prompts.tailorBulletsPrompt({ profile, job: JOB, entries: [{ id: "exp:0", heading: "Eng | Co", bullets: ["a"] }] });
   assert.match(b.system, /Never invent employers/);
   assert.match(b.prompt, /"entries"/);
-  assert.match(b.prompt, /exp:0/);
+  assert.match(b.stable, /exp:0/, "the entries are in the candidate block");
   const c = prompts.tailorFromCvPrompt({ profile, job: JOB, entries: [{ id: "exp:0", heading: "Eng", bullets: ["a"] }], skills: ["Python"] });
   assert.match(c.system, /Never invent employers/);
   assert.match(c.prompt, /"ranked"/);

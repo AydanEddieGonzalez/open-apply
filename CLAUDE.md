@@ -24,7 +24,7 @@ It autofills job applications from a saved profile. It also tailors the resume p
 ```
 manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/Ashby/Workday hosts
 src/background.js          service worker (ES module). Message router `handlers` + queue runner
-src/lib/llm.js             complete()/completeJSON() for anthropic | openai | gemini; parseJSONLoose()
+src/lib/llm.js             complete()/completeJSON() for anthropic | openai | gemini; parseJSONLoose(). Takes `effort` (low/medium per call; fast calls use the lowest) and `stable` (the candidate block prompts put first: cached on Anthropic, a reused prefix on OpenAI/Gemini). completeJSON retries once on bad JSON (never a search)
 src/lib/models.js          the model dropdowns' lists per provider (MODELS), retired IDs -> replacements (RETIRED, applied by getSettings)
 src/lib/prompts.js         tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt
 src/lib/pdf.js             dependency-free PDF writer (Helvetica, Times, or Courier; WinAnsi). resumeToPdf(), letterToPdf() take { font }
@@ -74,6 +74,7 @@ tests/guide.test.mjs       tour steps, reminders (follow-ups, streak, features, 
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
 tests/models.test.mjs      model lists, retired-model migration, GPT-6 / Gemini 4 request settings
+tests/tokens.test.mjs      effort per provider, the cached candidate block, JSON retry, compact questions, posting boilerplate
 tests/letters.test.mjs     cover letter templates: options, prompts, assembly, header detection, every template's PDF
 tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server

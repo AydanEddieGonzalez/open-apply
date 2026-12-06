@@ -262,7 +262,7 @@ const handlers = {
   },
   async testKey() {
     const settings = await getSettings();
-    const text = (await complete({ settings, system: "Reply with exactly: ok", prompt: "ping", maxTokens: 50 })).trim();
+    const text = (await complete({ settings, system: "Reply with exactly: ok", prompt: "ping", maxTokens: 200, effort: "low" })).trim();
     // An empty answer isn't a working setup: autofill and tailoring would come back empty too.
     if (!text) throw new Error(`Your key connected, but ${settings.models?.[settings.provider]} returned an empty answer. Check the model name in Settings.`);
     return { ok: true, reply: text.slice(0, 50) };
@@ -272,7 +272,7 @@ const handlers = {
   async parseResume({ base64, name }) {
     const settings = await getSettings();
     const { system, prompt } = parseResumePrompt();
-    return completeJSON({ settings, system, prompt, maxTokens: 8000, files: [{ base64, mime: "application/pdf", name }] });
+    return completeJSON({ settings, system, prompt, maxTokens: 8000, files: [{ base64, mime: "application/pdf", name }], effort: "low" });
   },
 
   // Job info is saved on the job page so the apply page (often a different URL) can reuse it.
@@ -354,19 +354,18 @@ const handlers = {
     if (mode === "cv") {
       const entries = cvEntries(profile.cv);
       const skills = (profile.cv.skills || []).flatMap((g) => (typeof g === "string" ? [g] : g.items || []));
-      const out = await completeJSON({ settings, ...tailorFromCvPrompt({ profile, job, entries, skills }), maxTokens: 8000 });
+      const out = await completeJSON({ settings, ...tailorFromCvPrompt({ profile, job, entries, skills }), maxTokens: 8000, effort: "medium" });
       const built = cvResume({ profile, cv: profile.cv, ranked: out?.ranked, skills: out?.skills, font });
       if (!built.used.length) throw new Error("The AI's ranking of your CV came back empty, so your base resume is used instead.");
       tailoredText = built.text;
       notes = noteLines(out?.notes);
       extra.tailoredCvHash = cvHash(profile);
     } else if (hasStructuredResume(profile)) {
-      const out = await completeJSON({ settings, ...tailorBulletsPrompt({ profile, job, entries: tailorEntries(profile) }), maxTokens: 6000 });
+      const out = await completeJSON({ settings, ...tailorBulletsPrompt({ profile, job, entries: tailorEntries(profile) }), maxTokens: 6000, effort: "medium" });
       tailoredText = lockedResume(profile, out?.entries, { font }).text;
       notes = noteLines(out?.notes);
     } else {
-      const { system, prompt } = tailorResumePrompt({ profile, job });
-      const out = await complete({ settings, system, prompt, maxTokens: 4000 });
+      const out = await complete({ settings, ...tailorResumePrompt({ profile, job }), maxTokens: 6000, effort: "medium" });
       ({ text: tailoredText, notes } = cleanTailoredResume(out, profile.resumeText));
     }
     const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font });
@@ -394,7 +393,7 @@ const handlers = {
     const art = await getJobArtifacts(url);
     const contacts = (await trackedApp(url))?.contacts || [];
     const foundVia = job.source === "followed" ? "the careers page of a company I follow" : job.source ? "a community job list" : "";
-    const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia, options: opts }), maxTokens: 2000 });
+    const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia, options: opts }), maxTokens: 4000, effort: "medium" });
     if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
     const { text } = assembleLetter({ profile, job, contacts, out, options: opts });
     if (options) await updateSettings((s) => ({ ...s, letter: savedLetterOptions(opts) }));
@@ -411,8 +410,7 @@ const handlers = {
       const hash = resumeHash(profile);
       if (!force && art.match?.score != null && art.match.resumeHash === hash) return art.match;
       job = await mergeJob(url, job);
-      const { system, prompt } = matchScorePrompt({ profile, job });
-      const raw = await completeJSON({ settings, system, prompt, maxTokens: 400, fast: true });
+      const raw = await completeJSON({ settings, ...matchScorePrompt({ profile, job }), maxTokens: 800, fast: true });
       // Models sometimes return a single string instead of a list; never slice a string into characters.
       const list = (x) => (Array.isArray(x) ? x : x ? [x] : []).map(String).filter((s) => s.trim()).slice(0, 3);
       const match = {
@@ -440,8 +438,7 @@ const handlers = {
     if (!questions?.length) return { answers: [] };
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
-    const { system, prompt } = answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText });
-    const res = await completeJSON({ settings, system, prompt, maxTokens: 4000 });
+    const res = await completeJSON({ settings, ...answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText }), maxTokens: 4000, effort: "low" });
     return { answers: Array.isArray(res.answers) ? res.answers : [] };
   },
 
@@ -554,8 +551,7 @@ const handlers = {
     const saved = (await getJobArtifacts(url)).job || {};
     const full = { ...app, ...saved, ...(job || {}) };
     const school = profile.school || profile.education?.[0]?.school || "";
-    const { system, prompt } = findPeoplePrompt({ job: full, school, want: 5 });
-    const found = await completeJSON({ settings, system, prompt, maxTokens: 3000, webSearch: true });
+    const found = await completeJSON({ settings, ...findPeoplePrompt({ job: full, school, want: 5 }), maxTokens: 3000, webSearch: true, maxSearches: 3, effort: "low" });
     return saveFoundPeople(url, found, { school });
   },
   // "Add someone you know": one named person, looked up the same way. Without web search (or when
@@ -567,10 +563,10 @@ const handlers = {
     if (!name) throw new Error("Add the person's name.");
     const settings = await getSettings();
     const saved = (await getJobArtifacts(url)).job || {};
-    const { system, prompt } = lookupPersonPrompt({ job: { ...app, ...saved }, name, profileUrl });
+    const ask = lookupPersonPrompt({ job: { ...app, ...saved }, name, profileUrl });
     let found = null;
     try {
-      found = await completeJSON({ settings, system, prompt, maxTokens: 1500, webSearch: true, maxSearches: 3 });
+      found = await completeJSON({ settings, ...ask, maxTokens: 1500, webSearch: true, maxSearches: 3, effort: "low" });
     } catch (e) {
       if (!profileUrl) throw e;
     }
@@ -595,8 +591,7 @@ const handlers = {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
     if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
     const saved = (await getJobArtifacts(url)).job || {};
-    const { system, prompt } = outreachEmailPrompt({ job: { ...app, ...saved }, profile, contact, followUp });
-    const out = await completeJSON({ settings, system, prompt, maxTokens: 1200 });
+    const out = await completeJSON({ settings, ...outreachEmailPrompt({ job: { ...app, ...saved }, profile, contact, followUp }), maxTokens: 2000, effort: "low" });
     const text = { subject: String(out?.subject || "").trim(), body: String(out?.body || "").trim() };
     if (!text.body) throw new Error("The AI didn't write an email. Try Rewrite.");
     return updateContact(url, contactId, (c) => ({ ...c, draft: followUp ? { ...(c.draft || {}), followUp: text } : { ...(c.draft || {}), ...text } }));

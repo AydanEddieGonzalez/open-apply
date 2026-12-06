@@ -10,7 +10,13 @@ const REASONING_HEADROOM = 6000;
 // fast: short, latency-sensitive calls. Uses settings.fastModels and turns off extended reasoning.
 // webSearch: the model may search the web first (Outreach's people search), with each provider's
 // own search tool; maxSearches caps how many searches. Answers come back as text either way.
-export async function complete({ settings, system, prompt, maxTokens = 4000, json = false, files = [], fast = false, webSearch = false, maxSearches = 5 }) {
+// stable: text that's the same from call to call (the candidate's profile and resume). It goes
+// first, so providers can reuse it: Anthropic caches it (cache_control), OpenAI and Gemini cache a
+// repeated start of a prompt by themselves.
+// effort: "low" | "medium" | "high", how hard the model reasons before answering. Reasoning is
+// billed as output and counts toward maxTokens, so most calls ask for low or medium. Fast calls
+// always use the lowest setting.
+export async function complete({ settings, system, prompt, stable = "", maxTokens = 4000, json = false, files = [], fast = false, webSearch = false, maxSearches = 5, effort = null }) {
   const provider = settings.provider;
   const key = settings.keys?.[provider];
   const model = (fast && settings.fastModels?.[provider]) || settings.models?.[provider];
@@ -18,10 +24,11 @@ export async function complete({ settings, system, prompt, maxTokens = 4000, jso
   if (!model) throw new LLMError(`No model set for ${provider}.`);
 
   const search = webSearch ? { maxSearches } : null;
+  const whole = stable ? `${stable}\n\n${prompt}` : prompt;
   try {
-    if (provider === "anthropic") return await anthropic({ key, model, system, prompt, maxTokens, files, search });
-    if (provider === "openai") return search ? await openaiSearch({ key, model, system, prompt, maxTokens, search }) : await openai({ key, model, system, prompt, maxTokens, json, files, fast });
-    if (provider === "gemini") return await gemini({ key, model, system, prompt, maxTokens, json: json && !search, files, fast, search });
+    if (provider === "anthropic") return await anthropic({ key, model, system, prompt, stable, maxTokens, files, search, effort: fast ? "low" : effort });
+    if (provider === "openai") return search ? await openaiSearch({ key, model, system, prompt: whole, maxTokens, search, effort, fast }) : await openai({ key, model, system, prompt: whole, maxTokens, json, files, fast, effort });
+    if (provider === "gemini") return await gemini({ key, model, system, prompt: whole, maxTokens, json: json && !search, files, fast, search, effort });
   } catch (e) {
     // The model or the account can't search (an org setting, or a model without the tool).
     if (search && e instanceof LLMError && /HTTP 400/.test(e.message) && SEARCH_UNSUPPORTED_RE.test(e.message)) {
@@ -33,19 +40,46 @@ export async function complete({ settings, system, prompt, maxTokens = 4000, jso
 }
 const SEARCH_UNSUPPORTED_RE = /web.?search|google.?search|search tool|tool.{0,40}(not (supported|enabled|available)|unsupported)/i;
 
+// A reply that isn't valid JSON is asked for once more (a rare hiccup costs one call, not a redo
+// of the whole step by hand). A search isn't repeated: it's the expensive part.
 export async function completeJSON(opts) {
   const text = await complete({ ...opts, json: true });
-  return parseJSONLoose(text);
+  try {
+    return parseJSONLoose(text);
+  } catch (e) {
+    if (opts.webSearch) throw e instanceof LLMError ? e : new LLMError("Model did not return valid JSON.");
+    try {
+      return parseJSONLoose(await complete({ ...opts, json: true }));
+    } catch (e2) {
+      throw e2 instanceof LLMError ? e2 : new LLMError("Model did not return valid JSON.");
+    }
+  }
 }
 
-async function anthropic({ key, model, system, prompt, maxTokens, files, search = null }) {
-  const content = files.length
-    ? [
-        ...files.map((f) => ({ type: "document", source: { type: "base64", media_type: f.mime, data: f.base64 } })),
-        { type: "text", text: prompt },
-      ]
+// Claude models that take output_config.effort (Haiku 4.5 and Sonnet 4.5 reject it).
+const ANTHROPIC_EFFORT_RE = /^claude-(opus-4-[5-9]|opus-[5-9]|sonnet-4-6|sonnet-[5-9]|fable|mythos)/;
+// Models with the web search tool that filters results before the model reads them (fewer tokens).
+const ANTHROPIC_SEARCH_V2_RE = /^claude-(opus-4-[6-9]|opus-[5-9]|sonnet-4-6|sonnet-[5-9])/;
+export const anthropicEffort = (model, effort) => (effort && ANTHROPIC_EFFORT_RE.test(model) ? effort : null);
+export const anthropicSearchTool = (model) => (ANTHROPIC_SEARCH_V2_RE.test(model) ? "web_search_20260209" : "web_search_20250305");
+
+async function anthropic({ key, model, system, prompt, stable = "", maxTokens, files, search = null, effort = null }) {
+  // The stable part is its own block with a cache marker: a later call with the same system prompt
+  // and the same candidate text reads it from the cache at a fraction of the price.
+  const text = stable ? [{ type: "text", text: stable, cache_control: { type: "ephemeral" } }, { type: "text", text: prompt }] : [{ type: "text", text: prompt }];
+  const content = files.length || stable
+    ? [...files.map((f) => ({ type: "document", source: { type: "base64", media_type: f.mime, data: f.base64 } })), ...text]
     : prompt;
   const messages = [{ role: "user", content }];
+  const body = {
+    model,
+    max_tokens: maxTokens,
+    system,
+    messages,
+    ...(search ? { tools: [{ type: anthropicSearchTool(model), name: "web_search", max_uses: search.maxSearches }] } : {}),
+  };
+  const level = anthropicEffort(model, effort);
+  if (level) body.output_config = { effort: level };
   const post = () =>
     fetchWithRetry("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -56,15 +90,17 @@ async function anthropic({ key, model, system, prompt, maxTokens, files, search 
         // Required for calls made from a browser context.
         "anthropic-dangerous-direct-browser-access": "true",
       },
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        system,
-        messages,
-        ...(search ? { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: search.maxSearches }] } : {}),
-      }),
+      body: JSON.stringify(body),
     }).then((res) => readJSON(res, "Anthropic"));
-  let data = await post();
+  let data;
+  try {
+    data = await post();
+  } catch (e) {
+    // A model or account that doesn't take the setting: it's only a saving, so go without it.
+    if (!body.output_config || !/effort|output_config/i.test(e.message)) throw e;
+    delete body.output_config;
+    data = await post();
+  }
   // A long search can pause partway; sending its content back as the assistant's turn continues it.
   for (let i = 0; search && data.stop_reason === "pause_turn" && i < 3; i++) {
     messages.push({ role: "assistant", content: data.content });
@@ -78,7 +114,7 @@ async function anthropic({ key, model, system, prompt, maxTokens, files, search 
     .join("");
 }
 
-async function openai({ key, model, system, prompt, maxTokens, json, files, fast }) {
+async function openai({ key, model, system, prompt, maxTokens, json, files, fast, effort: level = null }) {
   const content = files.length
     ? [
         ...files.map((f) => ({ type: "file", file: { filename: f.name || "file.pdf", file_data: `data:${f.mime};base64,${f.base64}` } })),
@@ -95,8 +131,9 @@ async function openai({ key, model, system, prompt, maxTokens, json, files, fast
     max_completion_tokens: isOpenaiReasoning(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
   };
   if (json) body.response_format = { type: "json_object" };
-  // GPT-5 models reason before answering by default; for quick calls that's most of the wait.
-  const effort = fast && openaiFastEffort(model);
+  // Reasoning models think before answering (medium by default); quick calls use the lowest setting
+  // the model takes, other calls the effort asked for.
+  const effort = openaiEffort(model, level, fast);
   if (effort) body.reasoning_effort = effort;
   const post = () =>
     fetchWithRetry("https://api.openai.com/v1/chat/completions", {
@@ -120,19 +157,30 @@ async function openai({ key, model, system, prompt, maxTokens, json, files, fast
 }
 
 // OpenAI's web search runs on the Responses API (Chat Completions has no search tool for most models).
-async function openaiSearch({ key, model, system, prompt, maxTokens }) {
-  const res = await fetchWithRetry("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      instructions: system,
-      input: prompt,
-      tools: [{ type: "web_search" }],
-      max_output_tokens: isOpenaiReasoning(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
-    }),
-  });
-  const data = await readJSON(res, "OpenAI");
+async function openaiSearch({ key, model, system, prompt, maxTokens, effort: level = null, fast = false }) {
+  const body = {
+    model,
+    instructions: system,
+    input: prompt,
+    tools: [{ type: "web_search" }],
+    max_output_tokens: isOpenaiReasoning(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
+  };
+  const effort = openaiEffort(model, level, fast);
+  if (effort) body.reasoning = { effort };
+  const post = () =>
+    fetchWithRetry("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+    }).then((res) => readJSON(res, "OpenAI"));
+  let data;
+  try {
+    data = await post();
+  } catch (e) {
+    if (!effort || !/reasoning/i.test(e.message)) throw e;
+    delete body.reasoning;
+    data = await post();
+  }
   if (data.status === "incomplete" && data.incomplete_details?.reason === "max_output_tokens") throw new LLMError(CUT_OFF);
   return (data.output || [])
     .filter((o) => o.type === "message")
@@ -142,14 +190,14 @@ async function openaiSearch({ key, model, system, prompt, maxTokens }) {
     .join("");
 }
 
-async function gemini({ key, model, system, prompt, maxTokens, json, files, fast, search = null }) {
+async function gemini({ key, model, system, prompt, maxTokens, json, files, fast, search = null, effort = null }) {
   const parts = [...files.map((f) => ({ inline_data: { mime_type: f.mime, data: f.base64 } })), { text: prompt }];
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const generationConfig = { maxOutputTokens: maxTokens };
   if (json) generationConfig.responseMimeType = "application/json";
   // Gemini models "think" by default; quick calls turn it down. Thinking counts against
   // maxOutputTokens, so any call that may still think gets headroom for the answer.
-  const thinking = fast && geminiFastThinking(model);
+  const thinking = fast ? geminiFastThinking(model) : geminiThinking(model, effort);
   if (thinking) generationConfig.thinkingConfig = thinking;
   if (thinking?.thinkingBudget !== 0) generationConfig.maxOutputTokens = maxTokens + REASONING_HEADROOM;
   const post = () =>
@@ -191,6 +239,19 @@ export function openaiFastEffort(model) {
   if (/^gpt-6(\.\d+)?-(luna|terra)/.test(model)) return "none";
   if (isOpenaiReasoning(model)) return "low";
   return null;
+}
+
+// The reasoning setting for one OpenAI call: the lowest one for quick calls, else the effort asked
+// for ("low" and "medium" work on every reasoning model). null = leave the model's default.
+export function openaiEffort(model, effort, fast = false) {
+  if (fast) return openaiFastEffort(model);
+  return effort && isOpenaiReasoning(model) ? effort : null;
+}
+
+// Gemini 3 and later take a thinking level ("low" and "medium" work on all of them); 2.5 and older
+// keep their default.
+export function geminiThinking(model, effort) {
+  return effort && /gemini-([3-9]|\d{2})/.test(model) ? { thinkingLevel: effort } : null;
 }
 
 // GPT-5 and later, and the o-series, reason before answering.

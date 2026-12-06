@@ -23,7 +23,10 @@ test("Anthropic: the web search tool is sent and the answer is the text after th
   const out = await complete({ settings: settings("anthropic", "claude-sonnet-5-5"), system: "s", prompt: "p", webSearch: true, maxSearches: 4 });
   assert.equal(out, "[]");
   assert.equal(calls[0].url, "https://api.anthropic.com/v1/messages");
-  assert.deepEqual(calls[0].body.tools, [{ type: "web_search_20250305", name: "web_search", max_uses: 4 }]);
+  assert.deepEqual(calls[0].body.tools, [{ type: "web_search_20260209", name: "web_search", max_uses: 4 }], "Sonnet 5.5 gets the search tool that filters results");
+  fakeFetch([{ body: { stop_reason: "end_turn", content: [{ type: "text", text: "[]" }] } }]);
+  await complete({ settings: settings("anthropic", "claude-haiku-4-5"), system: "s", prompt: "p", webSearch: true, maxSearches: 4 });
+  assert.equal(calls[0].body.tools[0].type, "web_search_20250305", "older models keep the basic tool");
 });
 
 test("Anthropic: a search that pauses is continued", async () => {

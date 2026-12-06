@@ -134,23 +134,26 @@ def mock_anthropic(route):
     body = json.loads(route.request.post_data or "{}")
     content = body["messages"][0]["content"]
     has_pdf = isinstance(content, list) and any(c.get("type") == "document" for c in content)
-    prompt = content if isinstance(content, str) else next(c["text"] for c in content if c.get("type") == "text")
+    # The task is the last text part; the candidate block (cached) comes before it.
+    texts = [content] if isinstance(content, str) else [c["text"] for c in content if c.get("type") == "text"]
+    prompt = texts[-1]
+    full = "\n\n".join(texts)
     llm_calls.append(prompt[:60])
     llm_prompts.append(prompt)
     llm_models.append((prompt[:40], body.get("model")))
     if "Read the attached resume PDF" in prompt:
         text = json.dumps(PARSED_RESUME) if has_pdf else "{}"
     elif prompt.startswith("Rewrite the bullets"):
-        ids = re.findall(r'"id": "([^"]+)"', prompt)
+        ids = re.findall(r'"id": ?"([^"]+)"', full)
         text = json.dumps({"entries": [], "notes": [f"kept {len(ids)} entries as they are"]})
         llm_calls[-1] = "Tailor (resume structure kept)"
-    elif prompt.startswith("Below is the candidate's full CV"):
-        ids = re.findall(r'"id": "([^"]+)"', prompt)
+    elif prompt.startswith("Above is the candidate's full CV"):
+        ids = re.findall(r'"id": ?"([^"]+)"', full)
         text = json.dumps({"ranked": [{"id": i, "bullets": []} for i in ids], "skills": ["Python"], "notes": []})
         llm_calls[-1] = "Tailor (from the CV)"
     elif prompt.startswith("Write the body of a cover letter"):
         text = json.dumps({"salutationName": "", "paragraphs": ["I'm applying for the role.", "I built a ranking model in PyTorch.", "Thanks for your time."], "bullets": []})
-    elif "Tailor this candidate" in prompt:
+    elif "Tailor the candidate" in prompt:
         text = "Aydan Gonzalez\naydan@example.com | github.com/AydanEddieGonzalez\n## Experience\n### ML Intern | IPick.AI | 2026\n- Built an LLM portfolio tool in Python and PyTorch\n=== NOTES ===\n- matched Python, PyTorch"
     elif "Answer these application questions" in prompt:
         start = prompt.index("<application_questions>") + len("<application_questions>")
@@ -190,7 +193,7 @@ def mock_anthropic(route):
         text = "Sorry, I can't help with that."  # not the JSON asked for: the draft fails
     elif prompt.startswith("Write a cold email") or prompt.startswith("Write a short follow-up"):
         text = json.dumps({"subject": "Fellow Bear interested in Acme's ML Intern role", "body": "Hi there,\n\nI build ML ranking systems in Python and PyTorch.\n\nThanks,\nAydan"})
-    elif "Score how well this candidate fits" in prompt:
+    elif "Score how well the candidate above fits" in prompt:
         text = json.dumps({"score": 82, "verdict": "apply", "strengths": ["Python and PyTorch match"], "gaps": ["No Docker"]})
     else:
         text = "ok"
@@ -1305,7 +1308,7 @@ def main():
         app.click(".out-row:has-text('Broken Draft')")
         app.click(".out-pane button:has-text('Write email')")
         app.wait_for_timeout(4000)
-        check(len(outreach_broken_drafts) == 1, f"a draft that fails is tried once, not in a loop ({len(outreach_broken_drafts)} tries)")
+        check(len(outreach_broken_drafts) == 2, f"a draft that fails is retried once automatically, never in a loop ({len(outreach_broken_drafts)} tries)")
         check(app.locator(".out-pane button:has-text('Write email')").count() == 1, "and the pane offers Write email to try again")
         # Final review #6: a reply that came some other way can be recorded by hand.
         app.click(".out-row:has-text('Priya Shah')")

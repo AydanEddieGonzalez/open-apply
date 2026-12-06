@@ -655,7 +655,9 @@ const withResumeText = async (p) => ({ ...p, resumeText: (await import("../src/l
 const captureReply = (text) => {
   const prompts = [];
   globalThis.fetch = async (_u, init) => {
-    prompts.push(JSON.parse(init.body).messages[0].content);
+    const content = JSON.parse(init.body).messages[0].content;
+    // The candidate block and the rest are separate text parts (the first one is cached).
+    prompts.push(Array.isArray(content) ? content.filter((b) => b.type === "text").map((b) => b.text).join("\n\n") : content);
     return { ok: true, status: 200, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text }] }) };
   };
   return prompts;
@@ -705,7 +707,7 @@ test("a resume that's only pasted text keeps the old whole-text tailoring", asyn
   store.profile = { firstName: "Jane", resumeText: "Jane Doe\n## Experience\n- Built things" };
   const prompts = captureReply("Jane Doe\n## Experience\n- Built many things");
   const art = await send({ type: "tailor", url: "https://jobs.lever.co/acme/t4", job: { title: "E", company: "Acme" } });
-  assert.match(prompts[0], /Tailor this candidate/);
+  assert.match(prompts[0], /Tailor the candidate/);
   assert.match(art.tailoredText, /Built many things/);
 });
 
