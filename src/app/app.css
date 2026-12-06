@@ -988,3 +988,54 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
 .jp-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jp-stage { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; color: var(--ink-2); white-space: nowrap; }
 .jp-empty { padding: 16px; text-align: center; }
+
+/* ---------- Settings: one card per area, same head on each ---------- */
+.set-index { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-card { display: grid; gap: 18px; scroll-margin-top: 96px; }
+.set-head { display: flex; align-items: flex-start; gap: 14px; }
+.set-head h2 { margin: 0; font-size: 1.125rem; }
+.set-head p { margin: 3px 0 0; }
+.set-ic { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--brand-soft); color: var(--brand-ink); }
+.set-group { display: grid; }
+.set-group > h3 { margin: 0 0 4px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.set-group + .set-group { padding-top: 14px; border-top: 1px solid var(--line); }
+.set-group .setting-row:first-of-type, .set-card > .setting-row:first-of-type { border-top: 0; }
+.set-card .setting-row { padding: 14px 0; }
+.set-card .setting-row > .row { margin-top: 0; flex: none; }
+.set-note { margin: 0 0 4px; }
+.set-card > .row { margin-top: 0; }
+.form-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* AI provider: three provider tiles, then the picked provider's key. */
+.provider-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
+.provider-tile { position: relative; cursor: pointer; }
+.provider-tile input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.provider-body { display: grid; gap: 2px; height: 100%; box-sizing: border-box; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: border-color 120ms, background 120ms; }
+.provider-tile:hover .provider-body { border-color: var(--line-strong); }
+.provider-tile input:checked + .provider-body { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand) inset; background: var(--brand-softer); }
+.provider-tile input:focus-visible + .provider-body { outline: 2px solid var(--focus); outline-offset: 2px; }
+.provider-body strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.9375rem; }
+.provider-badge { font-size: 0.6875rem; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--info-soft); color: var(--info-ink); }
+.provider-saved { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 0.75rem; font-weight: 600; color: var(--brand-ink); }
+
+.key-pane { display: grid; gap: 8px; }
+.key-pane[hidden] { display: none; }
+.key-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.key-label .link { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.key-input { display: flex; gap: 8px; }
+.key-input input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.875rem; }
+.key-reveal { flex: none; min-width: 64px; justify-content: center; }
+.key-pane > p { margin: 0; }
+.key-advanced { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+.key-advanced > summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--ink-2); width: max-content; }
+.key-advanced[open] > summary { margin-bottom: 14px; }
+.set-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--line); }
+.set-actions .row { margin-top: 0; }
+.key-status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; font-weight: 600; }
+.key-status.ok { color: var(--brand-ink); }
+.key-status.off { color: var(--need-ink); }
+
+@media (max-width: 900px) {
+  .provider-tiles, .form-grid.three { grid-template-columns: 1fr; }
+  .set-card .setting-row { flex-wrap: wrap; }
+}
