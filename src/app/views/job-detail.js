@@ -9,6 +9,8 @@ import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText 
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
 import { quickFit, degreeOk } from "../../lib/fit.js";
 import { APPLIED_STAGES } from "../../lib/tracker.js";
+import { letterForm } from "../letter-form.js";
+import { templateOf } from "../../lib/letter-templates.js";
 
 const entryFor = (url) => store.tracker.find((a) => jobKey(a.url) === jobKey(url));
 
@@ -301,15 +303,28 @@ function sidebar(job, text) {
   // AI tools
   // The letter is saved for this job (Documents, and autofill uploads it), not downloaded: the
   // "ready" line offers a preview and a download instead.
+  // The button opens the options form (template, header, length, tone, focus); Write sends them.
   const coverBox = h("div", { class: "tailor-out" });
-  const coverBtn = h("button", { class: "btn block" }, icon("documents", "sm"), "Write a cover letter");
-  coverBtn.onclick = () =>
-    busy(coverBtn, "Writing…", async () => {
-      const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
-      showCover(coverBox, art, job);
-      toast("Cover letter saved. It'll be uploaded when you autofill this job.");
-    });
-  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn, coverBox)));
+  const formBox = h("div", { class: "letter-form-box", hidden: true });
+  const coverBtn = h("button", { class: "btn block", "aria-expanded": "false" }, icon("documents", "sm"), "Write a cover letter");
+  coverBtn.onclick = () => {
+    const open = formBox.hidden;
+    formBox.hidden = !open;
+    coverBtn.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    setChildren(formBox, letterForm({
+      profile: store.profile,
+      saved: store.settings.letter,
+      onWrite: async (options) => {
+        const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
+        formBox.hidden = true;
+        coverBtn.setAttribute("aria-expanded", "false");
+        showCover(coverBox, art, job);
+        toast("Cover letter saved. It'll be uploaded when you autofill this job.");
+      },
+    }));
+  };
+  out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn, formBox, coverBox)));
   send("getArtifacts", { url: job.url }).then((art) => art.coverLetterPdf && showCover(coverBox, art, job)).catch(() => {});
   return out;
 }
@@ -318,7 +333,7 @@ function showCover(box, art, job) {
   setChildren(box,
     h("div", { class: "tailored-ready" },
       icon("checkCircle", "ok"),
-      h("span", {}, "Cover letter ready"),
+      h("span", {}, "Cover letter ready", art.coverLetterTemplate ? h("span", { class: "muted" }, ` · ${templateOf(art.coverLetterTemplate).name}`) : null),
       h("a", { class: "link", href: "#documents/cover" }, "View"),
       h("button", { class: "link", onclick: () => downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
     )

@@ -725,6 +725,45 @@ test("cover letters: the resume's header, a salutation, and Best with the name",
   assert.ok(!file.body.includes("ann@example.com") && file.body.includes("Dear Jordan Lee,"), "the text box version has no header");
 });
 
+test("cover letter templates: the form's options are used and saved; autofill uses the saved ones", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText({ ...structured(), github: "https://github.com/annlee" });
+  store.tracker = [];
+  const url = "https://jobs.lever.co/acme/c2";
+  let prompts = captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."], rows: [{ need: "Python", proof: "Built a ranking model" }] }));
+  const options = { template: "tformat", header: { email: true, phone: false, location: false, linkedin: false, github: true, website: false }, length: "short", tone: "direct", focus: ["Python"], mention: "" };
+  const art = await send({ type: "coverLetter", url, job: { title: "ML Intern", company: "Acme" }, options });
+  assert.match(prompts[0], /Template "T-format"/);
+  assert.match(prompts[0], /picked from their own resume: Python/);
+  assert.ok(art.coverLetter.startsWith("Ann Lee\nann@example.com | github.com/annlee\n\n"), art.coverLetter.slice(0, 60));
+  assert.match(art.coverLetter, /What you need \| What I bring\nPython \| Built a ranking model/);
+  assert.ok(art.coverLetter.endsWith("Thanks,\n\nAnn Lee"));
+  assert.equal(art.coverLetterTemplate, "tformat");
+  assert.deepEqual(store.settings.letter, { template: "tformat", header: options.header, length: "short", tone: "direct" }, "saved without focus or mention");
+
+  // Autofill sends no options: the saved ones are used, and the settings aren't touched.
+  prompts = captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."], rows: [] }));
+  const before = JSON.stringify(store.settings);
+  const auto = await send({ type: "coverLetter", url: "https://jobs.lever.co/acme/c3", job: { title: "ML Intern", company: "Acme" } });
+  assert.match(prompts[0], /Template "T-format"/);
+  assert.match(prompts[0], /120-180 words/);
+  assert.equal(auto.coverLetterTemplate, "tformat");
+  assert.equal(JSON.stringify(store.settings), before);
+});
+
+test("cover letter templates: an edited letter keeps its template's look", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  store.tracker = [];
+  const url = "https://jobs.lever.co/acme/c4";
+  captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."] }));
+  const art = await send({ type: "coverLetter", url, job: { title: "ML Intern", company: "Acme" }, options: { template: "sidebar" } });
+  const saved = await send({ type: "saveArtifacts", url, patch: { coverLetter: art.coverLetter.replace("Opening.", "My own opening.") } });
+  const pdf = Buffer.from(saved.coverLetterPdf, "base64").toString("latin1");
+  assert.ok(pdf.includes("(SKILLS)") && pdf.includes("(Python)"), "still drawn with the sidebar");
+  assert.equal(saved.coverLetterTemplate, "sidebar");
+});
+
 test("final #3: a job from a community list isn't called an internship list", async () => {
   store.settings = SETTINGS;
   store.profile = await withResumeText(structured());

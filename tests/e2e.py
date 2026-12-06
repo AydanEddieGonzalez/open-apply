@@ -116,6 +116,7 @@ SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "auto
 
 llm_calls = []
 llm_models = []
+llm_prompts = []  # whole prompts, for checks on what was asked
 saved_hints = []  # (question, savedAnswer, options) the AI was asked to map to an option
 outreach_searches = []  # per people search: whether the request carried a web search tool
 outreach_broken_drafts = []  # one per draft request for "Broken Draft" (always fails)
@@ -135,6 +136,7 @@ def mock_anthropic(route):
     has_pdf = isinstance(content, list) and any(c.get("type") == "document" for c in content)
     prompt = content if isinstance(content, str) else next(c["text"] for c in content if c.get("type") == "text")
     llm_calls.append(prompt[:60])
+    llm_prompts.append(prompt)
     llm_models.append((prompt[:40], body.get("model")))
     if "Read the attached resume PDF" in prompt:
         text = json.dumps(PARSED_RESUME) if has_pdf else "{}"
@@ -963,6 +965,21 @@ def main():
         check("null" not in app.inner_text("#view"), f"no stray 'null' on the empty Saved matches view ({app.inner_text('#view')[:80]!r})")
         app.click(".mode-btn"); app.click(".menu button:has-text('For you')")
         app.wait_for_selector(".jd-title", timeout=15000)
+
+        # Cover letter: the button opens the options form; a template is picked, then Write.
+        app.click("button:has-text('Write a cover letter')")
+        app.wait_for_selector(".lf-card")
+        check(app.locator(".lf-card").count() >= 8, f"cover letter form shows at least 8 templates ({app.locator('.lf-card').count()})")
+        app.click(".lf-card[data-id=tformat]")
+        check(app.get_attribute(".lf-card[data-id=tformat]", "aria-pressed") == "true" and app.locator(".lf-card[aria-pressed=true]").count() == 1, "picking a template selects only it")
+        check((app.locator(".lf-chip").count() > 0) == (app.locator(".lf legend:has-text('Focus on')").count() == 1), "Focus on shows only with resume entries to pick from")
+        shot("cover-form")
+        app.emulate_media(color_scheme="dark"); shot("cover-form-dark"); app.emulate_media(color_scheme="light")
+        app.click(".lf-write")
+        app.wait_for_selector(".tailored-ready:has-text('T-format')", timeout=15000)
+        check(app.locator(".letter-form-box").is_hidden(), "the form closes once the letter is written")
+        cover_prompt = next((p for p in reversed(llm_prompts) if p.startswith("Write the body of a cover letter")), "")
+        check('Template "T-format"' in cover_prompt, "the letter is written in the picked template")
 
         # The real Apply button: a new tab goes to the job (through about:blank, after marking it for autofill).
         before = set(id(pg) for pg in ctx.pages)

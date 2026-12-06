@@ -1,6 +1,7 @@
 // Thin wrappers over chrome.storage.local. Everything stays on the user's machine.
 
 import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
+import { LETTER_DEFAULTS } from "./letter-templates.js";
 
 export const DEFAULT_SETTINGS = {
   provider: "anthropic", // anthropic | openai | gemini
@@ -20,6 +21,8 @@ export const DEFAULT_SETTINGS = {
   autoFitScore: true, // score fit with AI automatically when a job is opened (once per job, cached)
   autoTailor: true, // tailor resume automatically before filling
   autoCoverLetter: false, // generate a cover letter when a field asks for one
+  // Cover letter template and options, the last ones used (letter-templates.js). Autofill uses these.
+  letter: { ...LETTER_DEFAULTS, header: { ...LETTER_DEFAULTS.header } },
   tailorFromCv: false, // build each tailored resume from the CV: the strongest entries, one full page
   autoSubmit: false, // review gate: stop at submit unless this is on
   answerCustomQuestions: true, // use AI for questions the rules don't cover
@@ -110,6 +113,15 @@ export async function getSettings() {
 
 export async function saveSettings(settings) {
   await chrome.storage.local.set({ settings });
+}
+
+// Read-modify-write for settings the background changes on its own (the last cover letter options).
+export function updateSettings(fn) {
+  return withLock("settings", async () => {
+    const next = fn(await getSettings());
+    await saveSettings(next);
+    return next;
+  });
 }
 
 export async function getProfile() {

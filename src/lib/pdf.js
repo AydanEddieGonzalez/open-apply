@@ -3,6 +3,10 @@
 // ATS-friendly PDF (real text, no images or tables) in a standard PDF font: Helvetica, Times, or
 // Courier, picked to match the uploaded resume (see fonts.js).
 
+
+import { templateOf } from "./letter-templates.js";
+import { hasHeader } from "./letter.js";
+
 // Glyph widths (1/1000 em) for WinAnsi codes 32..255, from the standard Adobe AFM files.
 // Helvetica.
 const HELV = [
@@ -228,90 +232,235 @@ export function resumeLayoutInfo(text, { font = "helvetica", base = 10.5 } = {})
 }
 
 /**
- * Render a plain-text letter (cover letter) to PDF. A first block whose second line is a contact
- * line (an @ or " | ") is the header, drawn like the resume's (name, contact line). Lines starting
- * with "- " are bullets; other blocks are paragraphs. Letters saved before the header existed are
- * just paragraphs.
+ * Render a plain-text letter (cover letter) to PDF in a template's look (letter-templates.js).
+ * The first block is the header when hasHeader() says so (name, then contact items joined by " | ").
+ * Lines starting with "- " are bullets; other blocks are paragraphs, kept line by line. The template
+ * also reads a T-format table, project blocks, and bold lead-ins back from the text (see letter.js).
+ * font: the resume's family, used unless the template sets its own. skills: the sidebar's list.
  */
-export function letterToPdf(text, { title = "Cover Letter", font = "helvetica" } = {}) {
+export function letterToPdf(text, { title = "Cover Letter", font = "helvetica", template = "modern", skills = [] } = {}) {
+  const t = templateOf(template);
   const parts = String(text || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-  const blocks = []; // the header: [name, ...contact lines]
-  const head = parts[0]?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) || [];
-  if (head.length >= 2 && /@| \| /.test(head[1])) {
-    blocks.push(...head.map((text) => ({ text })));
-    parts.shift();
+  let header = null;
+  if (hasHeader(parts)) {
+    const head = parts.shift().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    header = { name: head[0], contact: head.slice(1).flatMap((l) => l.split(" | ")).map((x) => x.trim()).filter(Boolean) };
   }
-  return buildPdf(layoutLetter(blocks[0] ? { name: blocks[0].text, contact: blocks.slice(1).map((b) => b.text) } : null, parts, font), title, font);
+  const family = t.look.font || font;
+  return buildPdf(layoutLetter(header, parts, family, t, skills), title, family);
 }
 
-// A business letter's layout: the name large on the left with "Cover Letter" under it, a light rule,
-// the contact line in gray, then each block left-aligned with its own line breaks kept (the date,
-// the person and company, "Best," and the name each on their own lines). "- " lines are bullets.
 const LETTER_X = 72;
 const SIGN_OFF_RE = /^(best|sincerely|regards|best regards|kind regards|thanks|thank you|warmly|cheers),$/i;
-function layoutLetter(header, parts, font) {
-  const size = 11;
-  const lh = size * 1.3;
-  const maxW = PAGE_W - LETTER_X * 2;
+const SIDEBAR_W = 140; // the sidebar column, from LETTER_X - 18
+const LEAD_RE = /^([^:.\n]{2,40}):\s+(.+)$/s;
+const LINK_RE = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/;
+
+function layoutLetter(header, parts, font, t, skills = []) {
+  const size = t.look.size || 11;
+  const lh = size * (t.look.leading || 1.3);
+  const sidebar = t.look.header === "sidebar" && header;
+  const left = sidebar ? LETTER_X - 18 + SIDEBAR_W + 26 : LETTER_X;
+  const right = PAGE_W - (sidebar ? 60 : LETTER_X);
+  const maxW = right - left;
+  const top = PAGE_H - 72;
   const pages = [[]];
-  let y = PAGE_H - 72;
+  let y = top;
   const page = () => pages[pages.length - 1];
   const ensure = (h) => {
     if (y - h < 60) {
       pages.push([]);
-      y = PAGE_H - 72;
+      y = top;
     }
   };
-  const text = (s, sz, { x = LETTER_X, gray, spacing } = {}) => page().push({ kind: "text", x, y: y - sz, size: sz, bold: false, s, gray, spacing });
-  const lines = (s, sz, w = maxW) => wrapIn(toWinAnsi(s), sz, w, false, font);
+  const width = (s, sz, bold = false) => textWidthIn(toWinAnsi(s), sz, bold, font);
+  const text = (s, sz, { x = left, gray, spacing, bold = false } = {}) => page().push({ kind: "text", x, y: y - sz, size: sz, bold, s, gray, spacing });
+  const lines = (s, sz, w = maxW, bold = false) => wrapIn(toWinAnsi(s), sz, w, bold, font);
+  const rule = (x1 = left, x2 = right, gray = 0.78) => page().push({ kind: "line", x1, x2, y, gray });
 
-  if (header) {
-    const nameSize = 22;
-    for (const l of lines(header.name, nameSize)) {
-      ensure(nameSize);
-      text(l, nameSize, { spacing: 1 });
-      y -= nameSize * 1.2;
-    }
-    text("Cover Letter", 10, { gray: 0.45 });
-    y -= 10 * 1.3 + 12;
-    page().push({ kind: "line", x1: LETTER_X, x2: PAGE_W - LETTER_X, y, gray: 0.78 });
-    y -= 13;
-    for (const c of header.contact) {
-      for (const l of lines(c, 9.5)) {
-        ensure(12);
-        text(l, 9.5, { gray: 0.35 });
-        y -= 9.5 * 1.35;
-      }
-    }
-    y -= 16;
-  }
+  if (header) drawHeader();
 
   let signed = false;
   for (const p of parts) {
     const rows = p.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (signed) y -= lh; // room to sign between "Best," and the name
-    if (rows.every((l) => /^[-•]\s+/.test(l))) {
-      for (const row of rows) {
-        lines(row.replace(/^[-•]\s+/, ""), size, maxW - 14).forEach((l, i) => {
-          ensure(lh);
-          if (i === 0) text("\x95", size, { x: LETTER_X + 2 });
-          text(l, size, { x: LETTER_X + 14 });
-          y -= lh;
-        });
-      }
-    } else {
-      for (const row of rows) {
-        for (const l of lines(row, size)) {
-          ensure(lh);
-          text(l, size);
-          y -= lh;
-        }
-      }
-    }
+    if (signed) y -= lh; // room to sign between the sign-off and the name
+    if (rows.every((l) => /^[-•]\s+/.test(l))) bulletBlock(rows);
+    else if (t.content.rows && rows.length >= 2 && rows.every((l) => l.split(" | ").length === 2)) tableBlock(rows);
+    else if (t.content.projects && rows.length >= 2 && rows[0].length <= 70 && !/[.!?]$/.test(rows[0])) projectBlock(rows);
+    else if (t.content.leadIns && rows.length === 1 && LEAD_RE.test(rows[0])) leadBlock(rows[0]);
+    else for (const row of rows) para(row);
     y -= lh * 0.6;
     signed = rows.length === 1 && SIGN_OFF_RE.test(rows[0]);
   }
   return pages;
+
+  function para(row, sz = size, opts = {}) {
+    for (const l of lines(row, sz, maxW, opts.bold)) {
+      const step = sz === size ? lh : sz * 1.3;
+      ensure(step);
+      text(l, sz, opts);
+      y -= step;
+    }
+  }
+  function bulletBlock(rows) {
+    for (const row of rows) {
+      lines(row.replace(/^[-•]\s+/, ""), size, maxW - 14).forEach((l, i) => {
+        ensure(lh);
+        if (i === 0) text("\x95", size, { x: left + 2 });
+        text(l, size, { x: left + 14 });
+        y -= lh;
+      });
+    }
+  }
+  // "What you need | What I bring": the first row is the head, each row ruled under.
+  function tableBlock(rows) {
+    const gap = 14;
+    const w1 = Math.round(maxW * 0.36);
+    const w2 = maxW - w1 - gap;
+    y -= 2;
+    rows.forEach((row, i) => {
+      const [a, b] = row.split(" | ");
+      const head = i === 0;
+      const sz = head ? size - 1.5 : size;
+      const gray = head ? 0.4 : undefined;
+      const la = lines(a, sz, w1, true);
+      const lb = lines(b, sz, w2, head);
+      const h = Math.max(la.length, lb.length) * sz * 1.3;
+      ensure(h + 8);
+      const y0 = y;
+      for (const l of la) {
+        text(l, sz, { bold: true, gray });
+        y -= sz * 1.3;
+      }
+      y = y0;
+      for (const l of lb) {
+        text(l, sz, { x: left + w1 + gap, bold: head, gray });
+        y -= sz * 1.3;
+      }
+      y = y0 - h - 3;
+      rule(left, right, head ? 0.55 : 0.86);
+      y -= 7;
+    });
+  }
+  // A project: its name in bold, a link line in gray, then what it shows.
+  function projectBlock(rows) {
+    para(rows[0], size, { bold: true });
+    let rest = rows.slice(1);
+    if (rest[0] && LINK_RE.test(rest[0])) {
+      para(rest[0], size - 1.5, { gray: 0.4 });
+      y -= 2;
+      rest = rest.slice(1);
+    }
+    for (const r of rest) para(r);
+  }
+  // "Lead-in: text" with the lead-in in bold, on the paragraph's first line.
+  function leadBlock(row) {
+    const [, lead, rest] = row.match(LEAD_RE);
+    const prefix = lead + ": ";
+    const pw = width(prefix, size, true);
+    const words = toWinAnsi(rest).split(/\s+/).filter(Boolean);
+    let first = "";
+    while (words.length && width(first ? first + " " + words[0] : words[0], size) <= maxW - pw) first = first ? first + " " + words.shift() : words.shift();
+    ensure(lh);
+    text(prefix, size, { bold: true });
+    if (first) text(first, size, { x: left + pw });
+    y -= lh;
+    if (words.length) para(words.join(" "));
+  }
+
+  function drawHeader() {
+    const style = t.look.header;
+    const contactLine = header.contact.join("  |  ");
+    if (style === "centered") {
+      const nameSize = 20;
+      for (const l of lines(header.name, nameSize)) {
+        text(l, nameSize, { x: (PAGE_W - width(l, nameSize) - (l.length - 1)) / 2, spacing: 1 });
+        y -= nameSize * 1.25;
+      }
+      for (const l of lines(contactLine, 9.5)) {
+        text(l, 9.5, { x: (PAGE_W - width(l, 9.5)) / 2, gray: 0.35 });
+        y -= 9.5 * 1.35;
+      }
+      y -= 8;
+      if (t.look.rule !== false) rule(LETTER_X, PAGE_W - LETTER_X);
+      y -= 22;
+    } else if (style === "split") {
+      // The name on the left, each contact item on its own line on the right.
+      const nameSize = 20;
+      const nameW = maxW * 0.55;
+      const y0 = y;
+      for (const l of lines(header.name, nameSize, nameW, true)) {
+        text(l, nameSize, { bold: true });
+        y -= nameSize * 1.2;
+      }
+      const yName = y;
+      y = y0 + 1;
+      for (const c of header.contact) {
+        const l = lines(c, 9, maxW - nameW - 12)[0] || "";
+        text(l, 9, { x: right - width(l, 9), gray: 0.35 });
+        y -= 9 * 1.35;
+      }
+      y = Math.min(y, yName) - 8;
+      rule();
+      y -= 22;
+    } else if (style === "minimal") {
+      para(header.name, 13, { bold: true });
+      for (const l of lines(contactLine, 9.5)) {
+        text(l, 9.5, { gray: 0.4 });
+        y -= 9.5 * 1.35;
+      }
+      y -= 22;
+    } else if (style === "sidebar") {
+      // A left column: the name, contact items, and top skills, with a thin rule beside it.
+      const x = LETTER_X - 18;
+      const w = SIDEBAR_W;
+      for (const l of lines(header.name, 16, w, true)) {
+        text(l, 16, { x, bold: true });
+        y -= 16 * 1.2;
+      }
+      y -= 10;
+      const label = (s) => {
+        text(s.toUpperCase(), 7.5, { x, gray: 0.45, spacing: 0.8, bold: true });
+        y -= 7.5 * 1.3 + 4;
+      };
+      const item = (s) => {
+        for (const l of lines(s, 9, w)) {
+          text(l, 9, { x, gray: 0.25 });
+          y -= 9 * 1.4;
+        }
+        y -= 2;
+      };
+      if (header.contact.length) {
+        label("Contact");
+        header.contact.forEach(item);
+        y -= 10;
+      }
+      if (skills.length) {
+        label("Skills");
+        skills.forEach(item);
+      }
+      page().push({ kind: "vline", x: x + w + 12, y1: top + 4, y2: 72, gray: 0.82 });
+      y = top;
+    } else {
+      // "left": the name large, "Cover Letter" under it, a light rule, the contact line in gray.
+      const nameSize = 22;
+      for (const l of lines(header.name, nameSize)) {
+        ensure(nameSize);
+        text(l, nameSize, { spacing: 1 });
+        y -= nameSize * 1.2;
+      }
+      text("Cover Letter", 10, { gray: 0.45 });
+      y -= 10 * 1.3 + 12;
+      rule();
+      y -= 13;
+      for (const c of lines(header.contact.join(" | "), 9.5)) {
+        ensure(12);
+        text(c, 9.5, { gray: 0.35 });
+        y -= 9.5 * 1.35;
+      }
+      y -= 16;
+    }
+  }
 }
 
 const PAGE_W = 612;
@@ -461,6 +610,8 @@ function buildPdf(pages, title, font) {
         stream += `BT ${pre}${op.x.toFixed(2)} ${op.y.toFixed(2)} Td ${shown}${post}ET\n`;
       } else if (op.kind === "line") {
         stream += `0.6 w ${op.gray ?? 0.3} G ${op.x1} ${op.y.toFixed(2)} m ${op.x2} ${op.y.toFixed(2)} l S 0 G\n`;
+      } else if (op.kind === "vline") {
+        stream += `0.6 w ${op.gray ?? 0.3} G ${op.x} ${op.y1.toFixed(2)} m ${op.x} ${op.y2.toFixed(2)} l S 0 G\n`;
       }
     }
     const contentId = add(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);

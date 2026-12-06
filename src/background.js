@@ -23,6 +23,7 @@ import {
   getGuide,
   updateGuide,
   getAllJobArtifacts,
+  updateSettings,
 } from "./lib/storage.js";
 import { relevance, matchesPrefs, fetchWorkdayPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
@@ -35,6 +36,7 @@ import { resumeHash, resumeBodyHash } from "./lib/fit.js";
 import { cleanTailoredResume, resumeHead, withResumeHead, hasStructuredResume } from "./lib/resume.js";
 import { tailorEntries, lockedResume, cvEntries, cvResume, cvHash } from "./lib/tailor.js";
 import { assembleLetter, letterBody } from "./lib/letter.js";
+import { letterOptions, savedLetterOptions, sidebarSkills } from "./lib/letter-templates.js";
 import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
 import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
@@ -326,7 +328,9 @@ const handlers = {
         patch.tailoredEdited = true; // the user's own words: never replaced by an automatic re-tailor
       }
       if (patch.coverLetter !== undefined) {
-        patch.coverLetterPdf = bytesToBase64(letterToPdf(patch.coverLetter, { font }));
+        // In the letter's own template, so an edited letter keeps its look.
+        const template = patch.coverLetterTemplate || (await getJobArtifacts(url)).coverLetterTemplate;
+        patch.coverLetterPdf = await letterPdf(patch.coverLetter, profile, template);
       }
     }
     return saveJobArtifacts(url, patch);
@@ -379,19 +383,22 @@ const handlers = {
     });
   },
 
-  // The format is put together in code (letter.js): the resume's header, "Dear ...," (an Outreach
-  // contact on this job when there is one), the AI's paragraphs and bullets, "Best," and the name.
-  async coverLetter({ url, job }) {
+  // The format is put together in code (letter.js) from the template (letter-templates.js): the
+  // header, "Dear ...," (an Outreach contact on this job when there is one), the AI's body, the
+  // tone's sign-off, and the name. options come from the letter form; without them (autofill) the
+  // saved ones are used. Options from the form become the next defaults.
+  async coverLetter({ url, job, options }) {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+    const opts = letterOptions(settings.letter, options);
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
     const contacts = (await trackedApp(url))?.contacts || [];
     const foundVia = job.source === "followed" ? "the careers page of a company I follow" : job.source ? "a community job list" : "";
-    const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia }), maxTokens: 2000 });
+    const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia, options: opts }), maxTokens: 2000 });
     if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
-    const { text } = assembleLetter({ profile, job, contacts, out });
-    const pdf = letterToPdf(text, { font: await resumeFont(profile) });
-    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: bytesToBase64(pdf) });
+    const { text } = assembleLetter({ profile, job, contacts, out, options: opts });
+    if (options) await updateSettings((s) => ({ ...s, letter: savedLetterOptions(opts) }));
+    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template });
   },
 
   // AI fit score. Runs automatically when a job is opened, so: one call per job (cached until the
@@ -1248,6 +1255,11 @@ async function resumeFont(profile) {
   if (!base64) return "helvetica";
   if (fontCache.base64 !== base64) fontCache = { base64, family: (await detectResumeFont(base64)).family };
   return fontCache.family;
+}
+
+// A letter's PDF (base64) in its template's look: the template's font, or the resume's.
+async function letterPdf(text, profile, template) {
+  return bytesToBase64(letterToPdf(text, { font: await resumeFont(profile), template, skills: sidebarSkills(profile) }));
 }
 
 async function resumeTitle(profile) {
