@@ -5,7 +5,7 @@ import { trackerCsv } from "../lib/csv.js";
 import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
 import { panelTip } from "../lib/guide.js";
 import { getGuide, updateGuide, getProfile, getSettings } from "../lib/storage.js";
-import { letterForm } from "../app/letter-form.js";
+import { openLetterDialog } from "../app/letter-form.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -529,26 +529,19 @@ $("btn-tailor").onclick = () =>
     setStatus(await attachToForm("resume"), "ok");
   });
 
-// Cover letter opens the options form (template, header, length, tone, focus); Write sends them.
+// Cover letter opens the pop-up (template, look and tone, what to say); Write sends the options.
 $("btn-cover").onclick = async () => {
-  const box = $("cover-form");
-  const open = box.hidden;
-  box.hidden = !open;
-  $("btn-cover").setAttribute("aria-expanded", String(open));
-  if (!open) return;
   const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
-  box.replaceChildren(letterForm({
+  openLetterDialog({
     profile,
     saved: settings.letter,
     onWrite: async (options) => {
       await send("coverLetter", { url: current.url, job: job(), options });
-      box.hidden = true;
-      $("btn-cover").setAttribute("aria-expanded", "false");
       await loadArtifacts();
       $("cover").open = true;
       setStatus(await attachToForm("cover"), "ok");
     },
-  }));
+  });
 };
 
 $("btn-track").onclick = () =>

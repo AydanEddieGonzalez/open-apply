@@ -1,9 +1,7 @@
-// The cover letter options form, shown before a letter is written. Shared by the dashboard's job
-// page and the side panel (plain DOM, styled by letter-form.css). The template list comes from
-// letter-templates.js, so both places always show the same choices.
-//
-// letterForm({ profile, saved, onWrite }) returns the form element. saved: settings.letter.
-// onWrite(options) runs when Write is pressed and resolves when the letter is done.
+// The cover letter pop-up, shown before a letter is written: a modal <dialog> with three steps and
+// Back / Next. Shared by the dashboard's job page and the side panel (plain DOM, styled by
+// letter-form.css). The template list comes from letter-templates.js, so both places always show
+// the same choices.
 
 import { TEMPLATES, HEADER_ITEMS, LENGTHS, TONES, letterOptions, focusChoices, templateOf } from "../lib/letter-templates.js";
 
@@ -60,55 +58,67 @@ export function templateThumb(t) {
   return page;
 }
 
-// One row of mutually exclusive choices, as radio buttons styled like a segmented control.
-function segmented(name, entries, value, onChange) {
-  return el("div", { class: "lf-seg", role: "radiogroup" },
-    entries.map(([id, label]) => {
+// Mutually exclusive choices as radio buttons, styled as a row of equal-width tiles. Each entry is
+// [id, label, hint].
+function choiceRow(name, entries, value, onChange) {
+  return el("div", { class: "lf-tiles", role: "radiogroup" },
+    entries.map(([id, label, hint]) => {
       const input = el("input", { type: "radio", name, value: id, id: `${name}-${id}`, checked: id === value, onchange: () => onChange(id) });
-      return el("label", { for: `${name}-${id}` }, input, el("span", {}, label));
+      return el("label", { for: `${name}-${id}`, class: "lf-tile" }, input, el("span", { class: "lf-tile-body" }, el("strong", {}, label), hint ? el("small", {}, hint) : null));
     })
   );
 }
 
-export function letterForm({ profile = {}, saved = {}, onWrite }) {
+const STEPS = ["Template", "Look and tone", "What to say"];
+
+// Opens the cover letter pop-up: three steps (template, look and tone, what to say), then Write.
+// saved: settings.letter. onWrite(options) runs on Write; the pop-up closes once it resolves, and
+// shows the error and stays open if it throws.
+export function openLetterDialog({ profile = {}, saved = {}, onWrite }) {
   const n = ++uid;
-  const o = letterOptions(saved);
-  const state = { ...o, focus: [], mention: "" };
+  const state = { ...letterOptions(saved), focus: [], mention: "" };
   const values = {
     email: profile.email, phone: profile.phone, location: [profile.city, profile.state].filter(Boolean).join(", "),
     linkedin: profile.linkedin, github: profile.github, website: profile.website,
   };
+  let step = 0;
+  let busy = false;
 
+  // Step 1: template cards, and the picked one's description.
   const blurb = el("p", { class: "lf-blurb" });
-  const lengthWrap = el("div");
-  const renderLength = () => lengthWrap.replaceChildren(segmented(`lf-len-${n}`, Object.entries(LENGTHS).map(([id, l]) => [id, l.label]), state.length, (v) => { state.length = v; }));
   const cards = TEMPLATES.map((t) => {
-    const b = el("button", { type: "button", class: "lf-card", "aria-pressed": String(t.id === state.template), title: t.blurb, onclick: () => pick(t.id) }, templateThumb(t), el("span", { class: "lf-card-name" }, t.name));
+    const b = el("button", { type: "button", class: "lf-card", "aria-pressed": String(t.id === state.template), onclick: () => pick(t.id) }, templateThumb(t), el("span", { class: "lf-card-name" }, t.name));
     b.dataset.id = t.id;
     return b;
   });
+  const lengthWrap = el("div");
+  const renderLength = () => lengthWrap.replaceChildren(choiceRow(`lf-len-${n}`, Object.entries(LENGTHS).map(([id, l]) => [id, l.label, `${l.words} words`]), state.length, (v) => { state.length = v; }));
   function pick(id) {
     state.template = id;
     state.length = templateOf(id).content.length;
     for (const c of cards) c.setAttribute("aria-pressed", String(c.dataset.id === id));
-    blurb.textContent = templateOf(id).blurb + ".";
+    blurb.replaceChildren(el("strong", {}, templateOf(id).name), ". ", templateOf(id).blurb + ".");
     renderLength();
   }
-  blurb.textContent = templateOf(state.template).blurb + ".";
-  renderLength();
+  pick(state.template);
 
-  const header = el("div", { class: "lf-checks" },
+  // Step 2: header items, length, tone.
+  const header = el("div", { class: "lf-toggles" },
     HEADER_ITEMS.map(([k, label]) => {
       const has = !!String(values[k] || "").trim();
-      const input = el("input", { type: "checkbox", id: `lf-hd-${n}-${k}`, checked: has && state.header[k], disabled: !has, onchange: (e) => { state.header[k] = e.target.checked; } });
-      return el("label", { for: `lf-hd-${n}-${k}`, class: has ? "" : "lf-off", title: has ? "" : "Not in your profile yet" }, input, label);
+      const id = `lf-hd-${n}-${k}`;
+      const input = el("input", { type: "checkbox", id, checked: has && state.header[k], disabled: !has, onchange: (e) => { state.header[k] = e.target.checked; } });
+      return el("label", { for: id, class: "lf-toggle" + (has ? "" : " lf-off"), title: has ? "" : "Add it to your profile to show it" }, input, el("span", {}, label));
     })
   );
+  const tone = choiceRow(`lf-tone-${n}`, Object.entries(TONES).map(([id, t]) => [id, t.label, `Signs "${t.signOff}"`]), state.tone, (v) => { state.tone = v; });
 
+  // Step 3: focus and mention.
   const choices = focusChoices(profile);
   const groups = [...new Set(choices.map((c) => c.kind))];
   const focus = choices.length
-    ? el("fieldset", { class: "lf-field" }, el("legend", {}, "Focus on ", el("span", { class: "lf-hint" }, "optional")),
+    ? el("section", { class: "lf-section" }, el("h3", {}, "Focus on ", el("span", { class: "lf-hint" }, "optional")),
+        el("p", { class: "lf-sub" }, "Pick what the letter should be about. Leave it empty to let it choose."),
         groups.map((g) => el("div", { class: "lf-group" },
           el("span", { class: "lf-group-name" }, g),
           el("div", { class: "lf-chips" }, choices.filter((c) => c.kind === g).map((c, i) => {
@@ -116,44 +126,81 @@ export function letterForm({ profile = {}, saved = {}, onWrite }) {
             const input = el("input", { type: "checkbox", id, onchange: (e) => {
               state.focus = e.target.checked ? [...state.focus, c.label] : state.focus.filter((x) => x !== c.label);
             } });
-            return el("label", { for: id, class: "lf-chip" }, input, el("span", {}, c.label));
+            return el("label", { for: id, class: "lf-chip", title: c.label }, input, el("span", {}, c.label));
           }))
         ))
       )
     : null;
-
-  const mention = el("textarea", { id: `lf-mention-${n}`, rows: 2, maxLength: 300, placeholder: "Something true to work in, like a referral or why this team" });
+  const mention = el("textarea", { id: `lf-mention-${n}`, rows: 3, maxLength: 300, placeholder: "Something true to work in, like a referral or why this team" });
   mention.addEventListener("input", () => { state.mention = mention.value; });
+  const summary = el("p", { class: "lf-summary" });
 
-  const write = el("button", { type: "submit", class: "btn primary lf-write" }, "Write cover letter");
-  const status = el("p", { class: "lf-status", role: "status" });
-  const form = el("form", { class: "lf" },
-    el("fieldset", { class: "lf-field" }, el("legend", {}, "Template"), el("div", { class: "lf-cards" }, cards), blurb),
-    el("fieldset", { class: "lf-field" }, el("legend", {}, "Show in the header"), header),
-    el("div", { class: "lf-row" },
-      el("fieldset", { class: "lf-field" }, el("legend", {}, "Length"), lengthWrap),
-      el("fieldset", { class: "lf-field" }, el("legend", {}, "Tone"), segmented(`lf-tone-${n}`, Object.entries(TONES).map(([id, t]) => [id, t.label]), state.tone, (v) => { state.tone = v; }))
+  const panes = [
+    el("div", { class: "lf-pane" }, el("div", { class: "lf-cards" }, cards), blurb),
+    el("div", { class: "lf-pane" },
+      el("section", { class: "lf-section" }, el("h3", {}, "Show in the header"), header),
+      el("section", { class: "lf-section" }, el("h3", {}, "Length"), lengthWrap),
+      el("section", { class: "lf-section" }, el("h3", {}, "Tone"), tone)
     ),
-    focus,
-    el("div", { class: "lf-field" }, el("label", { for: `lf-mention-${n}`, class: "lf-legend" }, "Anything to mention? ", el("span", { class: "lf-hint" }, "optional")), mention),
-    write,
-    status
+    el("div", { class: "lf-pane" },
+      focus,
+      el("section", { class: "lf-section" }, el("label", { for: `lf-mention-${n}`, class: "lf-h3" }, "Anything to mention? ", el("span", { class: "lf-hint" }, "optional")), mention),
+      summary
+    ),
+  ];
+
+  const title = el("h2", { class: "lf-title", id: `lf-title-${n}` }, "Cover letter");
+  const stepLabel = el("p", { class: "lf-step" });
+  const dots = el("div", { class: "lf-dots", "aria-hidden": "true" }, STEPS.map(() => el("i")));
+  const close = el("button", { type: "button", class: "lf-close", "aria-label": "Close", onclick: () => !busy && dialog.close() }, "×");
+  const back = el("button", { type: "button", class: "btn lf-back", onclick: () => go(step - 1) }, "Back");
+  const next = el("button", { type: "submit", class: "btn primary lf-next" });
+  const status = el("p", { class: "lf-status", role: "status" });
+  const body = el("div", { class: "lf-body-scroll" }, panes);
+  const form = el("form", { class: "lf", method: "dialog" },
+    el("header", { class: "lf-top" }, el("div", {}, title, stepLabel), close),
+    body,
+    el("footer", { class: "lf-foot" }, status, el("div", { class: "lf-foot-row" }, dots, el("div", { class: "lf-actions" }, back, next)))
   );
+  const dialog = el("dialog", { class: "lf-dialog", "aria-labelledby": `lf-title-${n}` }, form);
+
+  function go(i) {
+    step = Math.max(0, Math.min(STEPS.length - 1, i));
+    panes.forEach((p, j) => { p.hidden = j !== step; });
+    [...dots.children].forEach((d, j) => d.classList.toggle("on", j <= step));
+    stepLabel.textContent = `Step ${step + 1} of ${STEPS.length} · ${STEPS[step]}`;
+    back.hidden = step === 0;
+    next.textContent = step === STEPS.length - 1 ? "Write cover letter" : "Next";
+    status.textContent = "";
+    if (step === STEPS.length - 1) summary.textContent = `${templateOf(state.template).name} · ${LENGTHS[state.length].label} · ${TONES[state.tone].label}`;
+    body.scrollTop = 0;
+  }
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (write.disabled) return;
-    write.disabled = true;
-    const label = write.textContent;
-    write.textContent = "Writing…";
+    if (busy) return;
+    if (step < STEPS.length - 1) return go(step + 1);
+    busy = true;
+    next.disabled = back.disabled = close.disabled = true;
+    next.textContent = "Writing…";
     status.textContent = "";
     try {
       await onWrite(letterOptions(state, { focus: state.focus, mention: state.mention }));
+      dialog.close();
     } catch (err) {
       status.textContent = err?.message || String(err);
     } finally {
-      write.disabled = false;
-      write.textContent = label;
+      busy = false;
+      next.disabled = back.disabled = close.disabled = false;
+      next.textContent = "Write cover letter";
     }
   });
-  return form;
+  dialog.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); });
+  dialog.addEventListener("click", (e) => { if (e.target === dialog && !busy) dialog.close(); });
+  dialog.addEventListener("close", () => dialog.remove());
+
+  go(0);
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
 }
