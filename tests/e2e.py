@@ -1033,6 +1033,21 @@ def main():
         check(art.get("tailoredMode") == "cv" and "### ML Intern" in (art.get("tailoredText") or ""), f"with it on, the tailored resume is built from the CV ({(r or {}).get('error')})")
         sw.evaluate("""async () => { const { settings } = await chrome.storage.local.get('settings');
             await chrome.storage.local.set({ settings: { ...settings, tailorFromCv: false } }); }""")
+        # Deleting the CV in use when the next one can't be read (no AI key): the deleted CV must not
+        # keep driving tailoring.
+        keys = sw.evaluate("""async () => { const { settings, documents } = await chrome.storage.local.get(['settings', 'documents']);
+            await chrome.storage.local.set({ settings: { ...settings, keys: {} },
+              documents: [...documents, { id: 'doc-cv2', kind: 'cv', name: 'Old_CV', base64: btoa('%PDF-1.4'), createdAt: 1, isDefault: false }] });
+            return settings.keys; }""")
+        app.goto(base + "#documents/cv"); app.wait_for_selector(".doc-card .default-star")
+        app.locator(".doc-card", has=app.locator(".default-star")).locator(".icon-btn").click()
+        app.once("dialog", lambda d: d.accept())
+        app.click(".menu button:has-text('Delete')")
+        app.wait_for_timeout(800)
+        cv_now = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.cv")
+        check(not cv_now.get("experience"), f"deleting the CV in use clears it when the next can't be read ({len(cv_now.get('experience') or [])} entries left)")
+        sw.evaluate("""async (keys) => { const { settings, documents } = await chrome.storage.local.get(['settings', 'documents']);
+            await chrome.storage.local.set({ settings: { ...settings, keys }, documents: documents.filter((d) => d.kind !== 'cv') }); }""", keys)
         app.goto(base + "#documents")
         app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
         check(app.locator(".doc-grid .doc-card").count() == 2, "your resumes: the New card and the upload")

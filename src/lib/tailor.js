@@ -118,8 +118,11 @@ export function cvResume({ profile, cv = {}, ranked = [], skills = [], font = "h
     const e = byId.get(r?.id);
     if (!e || seen.has(e.id)) continue;
     seen.add(e.id);
-    const bullets = e.section.startsWith("other:") ? [] : clean(r.bullets).filter(Boolean);
-    const all = bullets.length ? bullets : e.bullets;
+    // Never more bullets than the CV entry has (the AI may rephrase and drop, not add), and none for
+    // an entry the CV gives none: anything extra would be text that isn't in the user's CV.
+    const own = e.bullets || [];
+    const bullets = e.section.startsWith("other:") ? [] : clean(r.bullets).filter(Boolean).slice(0, own.length);
+    const all = bullets.length ? bullets : own;
     for (let k = all.length; k >= (all.length ? 1 : 0); k--) {
       const next = [...chosen, { ...e, bullets: all.slice(0, k) }];
       if (fits(next)) {

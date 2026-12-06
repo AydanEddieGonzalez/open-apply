@@ -386,7 +386,7 @@ const handlers = {
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
     const contacts = (await trackedApp(url))?.contacts || [];
-    const foundVia = job.source === "followed" ? "the careers page of a company I follow" : job.source ? "a community internship list" : "";
+    const foundVia = job.source === "followed" ? "the careers page of a company I follow" : job.source ? "a community job list" : "";
     const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia }), maxTokens: 2000 });
     if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
     const { text } = assembleLetter({ profile, job, contacts, out });

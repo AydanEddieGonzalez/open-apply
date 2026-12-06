@@ -15,7 +15,9 @@ export function salutation({ job = {}, contacts = [], salutationName = "" } = {}
     if (c) return `Dear ${c.name.trim()},`;
   }
   const name = String(salutationName || "").trim();
-  if (name && String(job.description || "").toLowerCase().includes(name.toLowerCase())) return `Dear ${name},`;
+  // The whole name, as its own words ("Sam" isn't in "Samsung").
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  if (name && new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, "iu").test(String(job.description || ""))) return `Dear ${name},`;
   const company = String(job.company || "").trim();
   return company ? `Dear ${company} Hiring Team,` : "Dear Hiring Manager,";
 }
@@ -31,7 +33,10 @@ export function letterBody(text = "") {
 // out: the AI's { salutationName, paragraphs, bullets }. text: the whole letter (what the PDF shows);
 // body: without the header lines, for a form's cover letter text box.
 export function assembleLetter({ profile = {}, job = {}, contacts = [], out = {} }) {
-  const paragraphs = (out.paragraphs || []).map((p) => String(p || "").trim()).filter(Boolean);
+  // A greeting or sign-off the AI wrote anyway is dropped: both are added here.
+  const greeting = /^(dear|hi|hello|to whom)\b[^\n]{0,60},?$/i;
+  const signOff = /^(best|sincerely|regards|best regards|thanks|thank you|warmly|cheers),?(\s*\n[^\n]{0,60})?$/i;
+  const paragraphs = (out.paragraphs || []).map((p) => String(p || "").trim()).filter((p) => p && !greeting.test(p) && !signOff.test(p));
   const bullets = (out.bullets || []).map((b) => String(b || "").replace(/^[-•]\s*/, "").trim()).filter(Boolean).slice(0, 4);
   const parts = [salutation({ job, contacts, salutationName: out.salutationName })];
   paragraphs.forEach((p, i) => {

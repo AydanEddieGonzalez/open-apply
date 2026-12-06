@@ -134,3 +134,25 @@ test("prompts: truth rule and the shapes the code reads", () => {
   assert.match(l.prompt, /community internship list/);
   assert.match(l.prompt, /hardworking/i, "tells it to skip generic fluff");
 });
+
+// ---------- Final review fixes ----------
+test("final #1: CV mode never takes more bullets than the CV entry has (no added text)", () => {
+  const cv = { ...base(0), experience: [job(0, 1)], other: [{ heading: "Awards", items: ["Dean's list"] }] };
+  const ranked = [{ id: "exp:0", bullets: ["Rephrased first bullet", "INVENTED led a team of 50"] }, { id: "proj:0", bullets: ["Real-time detection at 30 FPS", "TensorRT on a Jetson Nano", "INVENTED extra"] }];
+  const { text } = cvResume({ profile: withText(base(1)), cv, ranked, skills: [] });
+  assert.match(text, /Rephrased first bullet/);
+  assert.ok(!/INVENTED/.test(text), text);
+});
+
+test("final #2: a name in the posting must be a whole name, not part of a word", () => {
+  assert.equal(salutation({ job: { company: "Acme", description: "We partner with Samsung." }, contacts: [], salutationName: "Sam" }), "Dear Acme Hiring Team,");
+  assert.equal(salutation({ job: { company: "Acme", description: "Reach Sam Ortiz with questions." }, contacts: [], salutationName: "Sam Ortiz" }), "Dear Sam Ortiz,");
+});
+
+test("final #8: a greeting or sign-off the AI wrote anyway isn't doubled", () => {
+  const profile = { firstName: "Ann", lastName: "Lee", resumeText: "" };
+  const { text } = assembleLetter({ profile, job: { company: "Acme" }, contacts: [], out: { paragraphs: ["Dear Hiring Team,", "Opening.", "Closing.", "Best,\nAnn Lee"] } });
+  assert.equal((text.match(/^Dear /gm) || []).length, 1);
+  assert.equal((text.match(/^Best,/gm) || []).length, 1);
+  assert.ok(text.startsWith("Dear Acme Hiring Team,\n\nOpening."));
+});

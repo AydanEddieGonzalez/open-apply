@@ -68,7 +68,9 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
   if (file.type !== "application/pdf") return toast("Upload a PDF file.", "err"), null;
   const hasDefault = store.documents.some((d) => d.kind === kind && d.isDefault);
   // A new CV is always the one in use (tailoring reads one CV); a new resume only when there's no default.
-  const isDefault = kind === "cv" || (kind === "resume" && (makeDefault || !hasDefault));
+  // A CV becomes the one in use only once it's been read (useCv), so a failed read never leaves the
+  // star on a CV whose sections aren't the ones tailoring uses.
+  const isDefault = kind === "resume" && (makeDefault || !hasDefault);
   const doc = {
     id: "doc-" + Date.now().toString(36),
     kind,
@@ -82,7 +84,7 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
   await saveDocuments(store.documents);
   if (kind === "cover") toast("Cover letter uploaded.", "ok");
   else if (kind === "cv") {
-    await importCv(doc).catch((e) => toast(e.message, "err"));
+    await markCvInUse(doc);
     return doc;
   }
   else if (!isDefault) toast("Resume uploaded. Set it as default to fill your profile from it and use it for autofill.", "ok", 5000);
@@ -269,11 +271,20 @@ function docCard(d, ctx) {
 
 // The CV tailoring reads: this one (the others stay stored).
 async function useCv(d, ctx) {
-  store.documents = store.documents.map((x) => (x.kind === "cv" ? { ...x, isDefault: x.id === d.id } : x));
-  await saveDocuments(store.documents);
-  await importCv(store.documents.find((x) => x.id === d.id)).catch((e) => toast(e.message, "err"));
+  await markCvInUse(d);
   ctx.refresh();
 }
+
+// Reads the CV, and only when that worked makes it the one in use (the star).
+async function markCvInUse(d) {
+  const ok = await importCv(d).catch((e) => (toast(e.message, "err"), false));
+  if (!ok) return false;
+  store.documents = store.documents.map((x) => (x.kind === "cv" ? { ...x, isDefault: x.id === d.id } : x));
+  await saveDocuments(store.documents);
+  return true;
+}
+
+const EMPTY_CV = { education: [], experience: [], projects: [], skills: [], other: [] };
 
 async function setDefault(d, ctx) {
   store.documents = store.documents.map((x) => (x.kind === "resume" ? { ...x, isDefault: x.id === d.id } : x));
@@ -311,10 +322,14 @@ async function remove(d, ctx) {
   await saveDocuments(docs);
   toast("Deleted.");
   // The CV in use was deleted: the next one is read instead, or the profile's CV is cleared.
+  // The CV in use was deleted: its sections go first, then the next CV is read if there is one (if
+  // that fails, there's simply no CV, never the deleted one).
   if (d.kind === "cv" && d.isDefault) {
-    const next = docs.find((x) => x.kind === "cv");
-    if (next) await importCv(next).catch((e) => toast(e.message, "err"));
-    else store.profile = await updateProfile((latest) => ({ ...latest, cv: { education: [], experience: [], projects: [], skills: [], other: [] } }));
+    store.profile = await updateProfile((latest) => ({ ...latest, cv: EMPTY_CV }));
+    store.documents = store.documents.map((x) => (x.kind === "cv" ? { ...x, isDefault: false } : x));
+    await saveDocuments(store.documents);
+    const next = store.documents.find((x) => x.kind === "cv");
+    if (next) await markCvInUse(next);
   }
   ctx.refresh();
 }

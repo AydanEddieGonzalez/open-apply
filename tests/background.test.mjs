@@ -723,3 +723,13 @@ test("cover letters: the resume's header, a salutation, and Best with the name",
   const file = await send({ type: "getCoverLetterFile", url });
   assert.ok(file.body.startsWith("Dear Jordan Lee,"), "the text box version has no header");
 });
+
+test("final #3: a job from a community list isn't called an internship list", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  store.tracker = [];
+  const prompts = captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."], bullets: [] }));
+  await send({ type: "coverLetter", url: "https://jobs.lever.co/acme/c9", job: { title: "Software Engineer", company: "Acme", source: "list" } });
+  assert.match(prompts[0], /a community job list/);
+  assert.ok(!/internship list/.test(prompts[0]));
+});
