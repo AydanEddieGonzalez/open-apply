@@ -1,5 +1,7 @@
 // Prompt builders. Core rule everywhere: never invent experience, skills, or numbers.
 
+import { templateOf, letterOptions, LENGTHS, TONES } from "./letter-templates.js";
+
 const TRUTH_RULE =
   "Never invent employers, titles, dates, degrees, skills, tools, metrics, or achievements that are not in the candidate's materials. " +
   "You may reorder, rephrase, emphasize, and trim. If the job wants something the candidate lacks, do not claim it. " +
@@ -131,20 +133,40 @@ ${profileSummary(profile)}`,
   };
 }
 
-export function coverLetterPrompt({ profile, job, resumeText, contacts = [], foundVia = "" }) {
-  const people = (contacts || []).filter((c) => c?.name).map((c) => `${c.name}${c.title ? `, ${c.title}` : ""}`);
+// options: letterOptions() from letter-templates.js (template, length, tone, focus, mention). The
+// JSON shape follows the template: "bullets", "rows" (T-format), or "projects" (spotlight) are only
+// asked for when the template uses them.
+export function coverLetterPrompt({ profile, job, resumeText, contacts = [], foundVia = "", options = {} }) {
+  const o = letterOptions(options);
+  const t = templateOf(o.template);
+  const c = t.content;
+  const people = (contacts || []).filter((x) => x?.name).map((x) => `${x.name}${x.title ? `, ${x.title}` : ""}`);
+  const shape = { salutationName: "", paragraphs: Array(c.paragraphs[0]).fill("") };
+  if (c.bullets) shape.bullets = [];
+  if (c.rows) shape.rows = [{ need: "", proof: "" }];
+  if (c.projects) shape.projects = [{ name: "", link: "", text: "" }];
+  const [pMin, pMax] = c.paragraphs;
+  const rules = [
+    `- Template "${t.name}": ${c.guide}`,
+    `- paragraphs: ${pMin === pMax ? `exactly ${pMin}` : `${pMin} to ${pMax}`}. The first is the opening: the role (${job.title || "this role"}), ${foundVia ? `how the candidate found it (${foundVia}), ` : ""}and why this company or role caught their eye, with something concrete from the posting. The last is the closing: one clear next step (like a short chat about a specific goal from the posting) and thanks.`,
+    "- Connect the candidate's top skills to what the job asks for, with concrete examples and numbers that are in the resume. Skip generic fluff like \"hardworking\", \"passionate\", or \"results-driven\".",
+    c.bullets && `- bullets: ${c.bullets[0]} to ${c.bullets[1]} short lines with the strongest proof points.${c.bullets[0] === 0 ? " Use [] if the paragraphs already say it." : ""}`,
+    c.rows && `- rows: ${c.rows[0]} to ${c.rows[1]} of the posting's top requirements. "need" is the requirement in a few words (from the posting); "proof" is one line of the candidate's matching evidence from the resume. Leave out a requirement the candidate doesn't meet.`,
+    c.projects && `- projects: 1 or 2 projects from the resume, named exactly as there. "link" is the project's URL only if it appears in the candidate's materials, else "". "text" is 1-3 sentences on what it shows that matters for this job.`,
+    c.leadIns && "- Every paragraph after the first starts with a 2-4 word lead-in and a colon.",
+    `- salutationName: a person named in the posting as the hiring manager or contact, written exactly as in the posting; otherwise "".`,
+    `- Tone: ${TONES[o.tone].prompt}`,
+    o.focus.length && `- Build the letter around these, which the candidate picked from their own resume: ${o.focus.join("; ")}.`,
+    o.mention && `- The candidate asked you to mention this. They wrote it themselves, so it is true; work it in naturally: "${o.mention.replace(/"/g, "'")}"`,
+  ].filter(Boolean);
   return {
     system:
       "You write short, specific, human-sounding cover letters. No clichés like 'I am writing to express my interest' or 'I am thrilled'. " +
       TRUTH_RULE,
-    prompt: `Write the body of a cover letter for this job, 250-350 words in total, plain text, no placeholders. Do not write a greeting, header, date, or sign-off: those are added for you.
-Return JSON only: {"salutationName":"","paragraphs":["",""],"bullets":[]}
+    prompt: `Write the body of a cover letter for this job, ${LENGTHS[o.length].words} words in total, plain text, no placeholders. Do not write a greeting, header, date, or sign-off: those are added for you.
+Return JSON only: ${JSON.stringify(shape)}
 
-- paragraphs[0], the opening: the role (${job.title || "this role"}), ${foundVia ? `how the candidate found it (${foundVia}), ` : ""}and why this specific company or role caught their eye, with something concrete about the company from the posting.
-- paragraphs[1] and optionally paragraphs[2], value and proof: connect the candidate's top skills to what the job asks for, with concrete examples and numbers that are in the resume. Skip generic fluff like "hardworking", "passionate", or "results-driven".
-- the last paragraph, the closing: enthusiasm, one clear next step (like a short chat about how they could help with a specific goal from the posting), and thanks for their time.
-- bullets: optional, 0-4 short lines with the strongest proof points, for a reader who skims. They're placed after the first value paragraph. Use [] if the paragraphs already say it.
-- salutationName: a person named in the posting as the hiring manager or contact, written exactly as in the posting; otherwise "".
+${rules.join("\n")}
 ${people.length ? `\nThe candidate may be writing to: ${people.join("; ")}.` : ""}
 
 JOB

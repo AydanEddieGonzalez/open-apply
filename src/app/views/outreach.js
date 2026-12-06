@@ -9,6 +9,7 @@ import { slug } from "./home.js";
 import { store } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
 import { groupContacts, gmailComposeUrl, settleNoReply, afterSave, jobLabel } from "../../lib/outreach.js";
+import { JOB_TYPES, typeFromTitle } from "../../lib/jobs.js";
 
 const GROUPS = [
   ["due", "Follow up today"],
@@ -22,7 +23,10 @@ const GROUPS = [
 // whenever the tracker changes, and a redraw mustn't eat a half-written email).
 // An email is only written when the user presses Write email or Rewrite: never on opening the tab
 // or picking a person (each draft is a paid AI call, and a failed one must not retry by itself).
-const state = { url: null, id: null, mode: "first" };
+const state = { url: null, id: null, mode: "first", type: "all", job: "all" }; // type, job: the filters on the left (job is a jobKey)
+
+// A tracked job's type (Internship, New grad, Full-time), from what was saved or else its title.
+const jobType = (app) => (JOB_TYPES.includes(app.type) ? app.type : typeFromTitle(jobLabel(app)));
 const typed = new Map(); // contactId -> { email?, subject?, body? }
 const drafting = new Set(); // contactIds with a draft being written
 
@@ -45,7 +49,24 @@ export async function render(ctx, params = []) {
     if (url && (state.url !== url || state.id !== params[1])) Object.assign(state, { url, id: params[1], mode: "first" });
   }
   settleAll(now);
-  const groups = groupContacts(store.tracker, now);
+  const allGroups = groupContacts(store.tracker, now);
+  const everyone = GROUPS.flatMap(([k]) => allGroups[k]);
+  // The job type filter: counts per type, and only types someone is filed under.
+  const typeCounts = Object.fromEntries(JOB_TYPES.map((t) => [t, everyone.filter((r) => jobType(r.app) === t).length]));
+  if (state.type !== "all" && !typeCounts[state.type]) state.type = "all";
+  const ofType = (r) => state.type === "all" || jobType(r.app) === state.type;
+  // The job filter: each job with people of the picked type, most people first.
+  const jobs = [];
+  for (const r of everyone.filter(ofType)) {
+    const key = jobKey(r.app.url);
+    const j = jobs.find((x) => x.key === key);
+    if (j) j.n++;
+    else jobs.push({ key, app: r.app, n: 1 });
+  }
+  jobs.sort((a, b) => b.n - a.n || String(a.app.company || "").localeCompare(String(b.app.company || "")));
+  if (state.job !== "all" && !jobs.some((j) => j.key === state.job)) state.job = "all";
+  const keep = (r) => ofType(r) && (state.job === "all" || jobKey(r.app.url) === state.job);
+  const groups = Object.fromEntries(GROUPS.map(([k]) => [k, allGroups[k].filter(keep)]));
   const total = GROUPS.reduce((n, [k]) => n + groups[k].length, 0);
   const all = GROUPS.flatMap(([k]) => groups[k].map((r) => ({ ...r, due: k === "due" })));
   let sel = all.find((r) => r.contact.id === state.id && r.app.url === state.url) || null;
@@ -62,6 +83,17 @@ export async function render(ctx, params = []) {
   const addBtn = h("button", { class: "btn" }, icon("user", "sm"), "Add someone you know");
   addBtn.onclick = () => addDialog(addBtn, ctx);
 
+  const jobPick = h("select", { id: "out-job", "aria-label": "Filter by job", value: state.job, onchange: (e) => ((state.job = e.target.value), ctx.refresh()) },
+    h("option", { value: "all" }, `All jobs (${jobs.reduce((n, j) => n + j.n, 0)})`),
+    jobs.map((j) => h("option", { value: j.key }, `${[j.app.company, jobLabel(j.app)].filter(Boolean).join(" · ")} (${j.n})`)));
+  const filter = everyone.length
+    ? h("div", { class: "out-filters" },
+        h("div", { class: "out-filter", role: "group", "aria-label": "Filter by job type" },
+          [["all", "All", everyone.length], ...JOB_TYPES.filter((t) => typeCounts[t]).map((t) => [t, t, typeCounts[t]])].map(([id, label, n]) =>
+            h("button", { type: "button", class: "filter-pill" + (state.type === id ? " on" : ""), "aria-pressed": String(state.type === id), onclick: () => ((state.type = id), ctx.refresh()) },
+              label, h("span", { class: "count-badge" }, n)))),
+        jobs.length > 1 || state.job !== "all" ? jobPick : null)
+    : null;
   const list = total
     ? h("div", { class: "out-list" },
         GROUPS.filter(([k]) => groups[k].length).map(([k, label]) =>
@@ -78,7 +110,7 @@ export async function render(ctx, params = []) {
 
   return h("div", { class: "page wide outreach-page" },
     pageTitle("Outreach", "People to write to about your jobs. You review and send every email yourself.", addBtn, findBtn),
-    h("div", { class: "out-grid" }, list, h("div", { class: "card out-pane" }, sel ? pane(sel.app, sel.contact, sel.due, ctx) : emptyPane(total)))
+    h("div", { class: "out-grid" }, h("div", { class: "out-side" }, filter, list), h("div", { class: "card out-pane" }, sel ? pane(sel.app, sel.contact, sel.due, ctx) : emptyPane(total)))
   );
 }
 

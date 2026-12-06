@@ -4,7 +4,8 @@ import { attachLogo } from "../lib/logos.js";
 import { trackerCsv } from "../lib/csv.js";
 import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
 import { panelTip } from "../lib/guide.js";
-import { getGuide, updateGuide } from "../lib/storage.js";
+import { getGuide, updateGuide, getProfile, getSettings } from "../lib/storage.js";
+import { openLetterDialog } from "../app/letter-form.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -528,13 +529,35 @@ $("btn-tailor").onclick = () =>
     setStatus(await attachToForm("resume"), "ok");
   });
 
-$("btn-cover").onclick = () =>
-  busy($("btn-cover"), "Writing…", async () => {
-    await send("coverLetter", { url: current.url, job: job() });
-    await loadArtifacts();
-    $("cover").open = true;
-    setStatus(await attachToForm("cover"), "ok");
-  });
+// Cover letter opens the pop-up (template, look and tone, what to say); Write sends the options.
+// Once the letter is saved the pop-up closes; showing it and adding it to the form come after, so a
+// problem there never invites a second (paid) write.
+let coverOpening = false;
+$("btn-cover").onclick = async () => {
+  if (coverOpening) return; // a double click while the profile loads
+  coverOpening = true;
+  try {
+    const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
+    openLetterDialog({
+      profile,
+      saved: settings.letter,
+      onWrite: async (options) => {
+        await send("coverLetter", { url: current.url, job: job(), options });
+        setTimeout(async () => {
+          try {
+            await loadArtifacts();
+            $("cover").open = true;
+            setStatus(await attachToForm("cover"), "ok");
+          } catch (err) {
+            setStatus(`Cover letter saved, but ${err?.message || err}`, "err");
+          }
+        });
+      },
+    });
+  } finally {
+    coverOpening = false;
+  }
+};
 
 $("btn-track").onclick = () =>
   busy($("btn-track"), "Saving…", async () => {

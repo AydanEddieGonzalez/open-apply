@@ -116,6 +116,7 @@ SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "auto
 
 llm_calls = []
 llm_models = []
+llm_prompts = []  # whole prompts, for checks on what was asked
 saved_hints = []  # (question, savedAnswer, options) the AI was asked to map to an option
 outreach_searches = []  # per people search: whether the request carried a web search tool
 outreach_broken_drafts = []  # one per draft request for "Broken Draft" (always fails)
@@ -135,6 +136,7 @@ def mock_anthropic(route):
     has_pdf = isinstance(content, list) and any(c.get("type") == "document" for c in content)
     prompt = content if isinstance(content, str) else next(c["text"] for c in content if c.get("type") == "text")
     llm_calls.append(prompt[:60])
+    llm_prompts.append(prompt)
     llm_models.append((prompt[:40], body.get("model")))
     if "Read the attached resume PDF" in prompt:
         text = json.dumps(PARSED_RESUME) if has_pdf else "{}"
@@ -964,6 +966,31 @@ def main():
         app.click(".mode-btn"); app.click(".menu button:has-text('For you')")
         app.wait_for_selector(".jd-title", timeout=15000)
 
+        # Cover letter: the button opens a pop-up with three steps; a template is picked, Next, Next, Write.
+        app.click("button:has-text('Write a cover letter')")
+        app.wait_for_selector(".lf-dialog[open] .lf-card")
+        check(app.locator(".lf-card").count() >= 8, f"cover letter pop-up shows at least 8 templates ({app.locator('.lf-card').count()})")
+        app.click(".lf-card[data-id=tformat]")
+        check(app.get_attribute(".lf-card[data-id=tformat]", "aria-pressed") == "true" and app.locator(".lf-card[aria-pressed=true]").count() == 1, "picking a template selects only it")
+        check("Step 1 of 3" in app.inner_text(".lf-step") and app.locator(".lf-back").is_hidden(), "the pop-up starts on step 1 with no Back")
+        shot("cover-step1")
+        app.click(".lf-next")
+        check("Step 2 of 3" in app.inner_text(".lf-step") and app.locator(".lf-toggle").count() == 6, "Next goes to the header, length and tone step")
+        shot("cover-step2")
+        app.click(".lf-back"); check("Step 1 of 3" in app.inner_text(".lf-step"), "Back returns to the template step")
+        app.click(".lf-next"); app.click(".lf-next")
+        check("Write cover letter" in app.inner_text(".lf-next") and "T-format" in app.inner_text(".lf-summary"), "the last step sums up the choices and offers Write")
+        check((app.locator(".lf-chip").count() > 0) == (app.locator(".lf-section h3:has-text('Focus on')").count() == 1), "Focus on shows only with resume entries to pick from")
+        shot("cover-step3")
+        app.click(".lf-next")
+        app.wait_for_selector(".tailored-ready:has-text('T-format')", timeout=15000)
+        check(app.locator(".lf-dialog").count() == 0, "the pop-up closes once the letter is written")
+        app.click("button:has-text('Write a cover letter')"); app.wait_for_selector(".lf-dialog[open]")
+        app.keyboard.press("Escape"); app.wait_for_timeout(200)
+        check(app.locator(".lf-dialog").count() == 0, "Escape closes the pop-up")
+        cover_prompt = next((p for p in reversed(llm_prompts) if p.startswith("Write the body of a cover letter")), "")
+        check('Template "T-format"' in cover_prompt, "the letter is written in the picked template")
+
         # The real Apply button: a new tab goes to the job (through about:blank, after marking it for autofill).
         before = set(id(pg) for pg in ctx.pages)
         app.click(".jd-actions .btn.primary")
@@ -1093,6 +1120,10 @@ def main():
         # Common questions: answer one in the Career hub.
         app.goto(base + "#profile/answers"); app.wait_for_selector(".qa-list .qa-row")
         check(app.locator(".qa-row", has_text="at least 18 years old").count() == 1, "common questions tab lists built-in questions")
+        check(app.get_attribute("#qa-tab-yours", "aria-selected") == "true" and app.locator("#qa-tab-learned").count() == 1, "common questions has Your answers and Learned tabs")
+        app.click("#qa-tab-learned")
+        check(app.locator(".qa-row", has_text="at least 18 years old").count() == 0 and (app.locator(".qa-learned").count() > 0 or app.locator(".qa-empty").count() == 1), "the Learned tab shows only learned answers")
+        app.click("#qa-tab-yours")
         app.locator(".qa-row", has_text="willing to travel for work").locator("select").select_option("Yes")
         app.click("button:has-text('Save answers')")
         app.wait_for_timeout(500)
@@ -1102,6 +1133,25 @@ def main():
         check(app.eval_on_selector("[name=needsSponsorship]", "e => e.value") == "No", "personal info loads eligibility")
         app.goto(base + "#profile/settings"); app.wait_for_selector("#key-anthropic")
         check(app.eval_on_selector("#key-anthropic", "e => e.value") == "sk-ant-test", "settings loads API key")
+        check(app.locator(".provider-tile").count() == 3 and app.is_visible("#key-anthropic") and not app.is_visible("#key-openai"), "settings: three providers, only the picked one's key shows")
+        app.click("label[for=provider-openai]")
+        check(app.is_visible("#key-openai") and not app.is_visible("#key-anthropic") and "No key yet" in app.inner_text(".key-status"), "settings: picking a provider shows its key field and status")
+        app.click("label[for=provider-anthropic]")
+        app.click(".key-reveal >> visible=true")
+        check(app.get_attribute("#key-anthropic", "type") == "text", "settings: Show reveals the key")
+        app.click(".key-reveal >> visible=true")
+        app.click(".key-pane:not([hidden]) .key-advanced summary")
+        check(app.eval_on_selector("#model-anthropic", "e => e.value") == "claude-sonnet-5-5" and app.locator("#model-anthropic option").count() >= 4, "settings: the main model is a dropdown of current models")
+        app.select_option("#model-anthropic", "custom")
+        check(app.is_visible("#model-anthropic-custom"), "settings: Custom model ID opens a text box")
+        app.select_option("#model-anthropic", "claude-sonnet-5-5")
+        check(app.eval_on_selector("#fast-model-anthropic", "e => e.value") == "claude-haiku-4-5", "settings: the quick model defaults to Claude Haiku 4.5")
+        shot("settings-models")
+        app.select_option("#letter-template", "story"); app.wait_for_timeout(300)
+        st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
+        check(st.get("letter", {}).get("template") == "story" and st["keys"]["anthropic"] == "sk-ant-test", "settings: the default letter template saves")
+        shot("settings")
+        app.evaluate("() => document.getElementById('set-applying').scrollIntoView()"); shot("settings-2")
         # Toggle a behavior, then save the AI card: the toggle must survive.
         app.locator(".setting-row", has_text="Check \"I agree\"").locator("label.switch").click()
         app.wait_for_timeout(300)
@@ -1182,6 +1232,31 @@ def main():
               f"Find people lists the people with a source, never one without ({rows})")
         check(outreach_searches and outreach_searches[-1], "the people search used the provider's web search")
         check("alum" in app.inner_text(".out-row:has-text('Maya Chen')").lower(), "an alum is labeled as one")
+        # The job type filter on the left: All plus each type someone is filed under.
+        pills = app.locator(".out-filter .filter-pill").all_inner_texts()
+        check(len(pills) >= 2 and pills[0].startswith("All"), f"outreach has a job type filter ({pills})")
+        before_rows = app.locator(".out-row").count()
+        app.locator(".out-filter .filter-pill").nth(1).click(); app.wait_for_timeout(200)
+        check(app.get_attribute(".out-filter .filter-pill >> nth=1", "aria-pressed") == "true" and 0 < app.locator(".out-row").count() <= before_rows, "picking a job type shows only its people")
+        app.locator(".out-filter .filter-pill").first.click(); app.wait_for_timeout(200)
+        check(app.locator(".out-row").count() == before_rows, "All shows everyone again")
+        # The job filter: with people on a second job, a dropdown picks one job.
+        check(app.locator("#out-job").count() == 0, "no job dropdown with only one job")
+        sw.evaluate("""async () => { const { tracker = [] } = await chrome.storage.local.get('tracker');
+            tracker.push({ url: 'https://jobs.lever.co/globex/e2e-filter', title: 'Data Analyst Intern', company: 'Globex', status: 'Saved', history: [],
+              contacts: [{ id: 'e2e-lee', name: 'Lee Park', kind: 'recruiter', status: 'Found', source: 'https://globex.example/team', history: [] }] });
+            await chrome.storage.local.set({ tracker }); }""")
+        app.wait_for_selector("#out-job", timeout=5000)
+        opts = app.locator("#out-job option").all_inner_texts()
+        check(len(opts) == 3 and opts[0].startswith("All jobs") and any("Globex" in o for o in opts), f"the job dropdown lists each job with people ({opts})")
+        app.select_option("#out-job", label=next(o for o in opts if "Globex" in o)); app.wait_for_timeout(300)
+        check(app.locator(".out-row").count() == 1 and "Lee Park" in app.inner_text(".out-list"), "picking a job shows only its people")
+        app.select_option("#out-job", "all"); app.wait_for_timeout(300)
+        check(app.locator(".out-row").count() == before_rows + 1, "All jobs shows everyone again")
+        app.screenshot(path="/tmp/oa-app-outreach-jobs.png")
+        sw.evaluate("""async () => { const { tracker = [] } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: tracker.filter((a) => !a.url.includes('e2e-filter')) }); }""")
+        app.wait_for_function("() => !document.querySelector('#out-job')", timeout=5000)
         check(app.evaluate("() => getComputedStyle(document.querySelector('.out-list')).overflowY") == "auto", "the people list scrolls on its own")
         n_calls = len(llm_calls)
         app.click(".out-row:has-text('Priya Shah')")
@@ -1588,6 +1663,15 @@ def main():
               f"reopened panel keeps the checklist and Continue application ({panel.inner_text('#btn-fill')!r})")
         panel.set_viewport_size({"width": 400, "height": 1000})
         panel.screenshot(path=os.path.join(tempfile.gettempdir(), "oa-sidepanel-apply.png"))
+        # The cover letter pop-up fits the narrow panel.
+        panel.dblclick("#btn-cover"); panel.wait_for_selector(".lf-dialog[open] .lf-card"); panel.wait_for_timeout(200)
+        check(panel.locator(".lf-dialog").count() == 1, f"a double click opens one pop-up ({panel.locator('.lf-dialog').count()})")
+        box = panel.eval_on_selector(".lf-dialog", "e => { const r = e.getBoundingClientRect(); return [r.left, r.right, e.scrollWidth <= e.clientWidth + 1]; }")
+        check(box[0] >= 0 and box[1] <= 400 and box[2], f"cover letter pop-up fits the side panel ({box})")
+        panel.wait_for_timeout(300); panel.screenshot(path=os.path.join(tempfile.gettempdir(), "oa-sidepanel-cover1.png"))
+        panel.click(".lf-next"); panel.screenshot(path=os.path.join(tempfile.gettempdir(), "oa-sidepanel-cover2.png"))
+        panel.click(".lf-close"); panel.wait_for_timeout(150)
+        check(panel.locator(".lf-dialog").count() == 0, "the pop-up's X closes it")
         iv = lambda sel: info.eval_on_selector(sel, "e => e.tagName === 'BUTTON' ? e.textContent : e.value")
         check(iv("#addressLine2") == "", f"address line 2 left blank ({iv('#addressLine2')!r})")
         check(iv("#phoneExtension") == "", f"phone extension left blank ({iv('#phoneExtension')!r})")

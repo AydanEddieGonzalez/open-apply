@@ -25,6 +25,7 @@ It autofills job applications from a saved profile. It also tailors the resume p
 manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/Ashby/Workday hosts
 src/background.js          service worker (ES module). Message router `handlers` + queue runner
 src/lib/llm.js             complete()/completeJSON() for anthropic | openai | gemini; parseJSONLoose()
+src/lib/models.js          the model dropdowns' lists per provider (MODELS), retired IDs -> replacements (RETIRED, applied by getSettings)
 src/lib/prompts.js         tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt
 src/lib/pdf.js             dependency-free PDF writer (Helvetica, Times, or Courier; WinAnsi). resumeToPdf(), letterToPdf() take { font }
 src/lib/fonts.js           detectResumeFont(): the uploaded resume's font (incl. compressed object streams) -> closest standard family
@@ -46,7 +47,9 @@ src/lib/logos.js           company logo tiles: domain from the posting link or a
 src/lib/fit.js             quickFit(): instant local fit score (no AI); the AI score (matchScore, fast model, cached per job) replaces it
 src/lib/resume.js          structured resume sections -> resumeText (the ## / ### format pdf.js renders); syncDerived(); entryLines(); sectionsFromParsed()
 src/lib/tailor.js          tailoring (pure): structure-locked bullets (tailorEntries, applyBullets, lockedResume) and the CV build that fills exactly one page (cvEntries, cvResume, cvHash)
-src/lib/letter.js          cover letter format: salutation(), assembleLetter() (resume header, Dear ..., paragraphs, bullets, "Best," + name), letterBody()
+src/lib/letter.js          cover letter assembly per template: salutation(), assembleLetter() (header, date, Dear ..., body, tone sign-off + name), letterBody(), hasHeader()
+src/lib/letter-templates.js  the 9 cover letter templates (content shape + PDF look), letterOptions(), focusChoices(), letterHeader()
+src/app/letter-form.js     the cover letter pop-up (openLetterDialog: a <dialog> with 3 steps and Back/Next: template; header items, length, tone; focus, mention), shared by job-detail and the side panel; styles in letter-form.css
 src/app/                   full-tab dashboard (Simplify-style layout): app.js hash router + store, ui.js helpers,
                            views/ home, matches, jobs, job-detail (shared), autopilot, tracker, documents, profile
 src/sidepanel/             on-page copilot: Apply / Queue / Tracker tabs
@@ -70,6 +73,8 @@ tests/fonts.test.mjs       resume font detection and per-font PDF output
 tests/guide.test.mjs       tour steps, reminders (follow-ups, streak, features, problems), side panel tips
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
+tests/models.test.mjs      model lists, retired-model migration, GPT-6 / Gemini 4 request settings
+tests/letters.test.mjs     cover letter templates: options, prompts, assembly, header detection, every template's PDF
 tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
 ```
@@ -126,7 +131,13 @@ Design and plan: `docs/superpowers/specs/2026-12-06-cv-tailoring-cover-letter-de
 
 Artifacts record `tailoredMode` ("resume" | "cv") and `tailoredCvHash`. `getArtifacts` flags a resume as stale when the mode no longer matches the setting, or its CV changed.
 
-Cover letters: `coverLetterPrompt` returns JSON paragraphs and bullets only, and `assembleLetter` adds the resume's header, the salutation, and "Best," + name. The salutation is an Outreach contact on the job (hiring manager, then recruiter, then team), else a name the AI read in the posting (only if it's really in the text), else "Dear <Company> Hiring Team,". `letterToPdf` draws the header and "- " bullets. Form text boxes get `letterBody()` (no header).
+Cover letters: `coverLetterPrompt` returns JSON for the body only, and `assembleLetter` adds the header, the salutation, and the sign-off + name. The salutation is an Outreach contact on the job (hiring manager, then recruiter, then team), else a name the AI read in the posting (only if it's really in the text), else "Dear <Company> Hiring Team,". Form text boxes get `letterBody()` (no header).
+
+Templates (`letter-templates.js`; design: `docs/superpowers/specs/2026-12-06-cover-letter-templates-design.md`): each entry has `content` (prompt guide, paragraph count, `bullets` / `rows` (T-format) / `projects` / `leadIns`, default length) and `look` (header: left, centered, split, minimal, or sidebar; font, or null for the resume's; size; leading). To add a template, add an entry: `tests/letters.test.mjs` loops over all of them (one page, truth rule, JSON shape).
+- **Options** come from the pop-up (`openLetterDialog`): template, header items from the profile (email, phone, location, LinkedIn, GitHub, website), length, tone (it sets the sign-off: Sincerely, Best, or Thanks), focus (resume entries and skills), and mention (the user's own words, given to the AI as true). The `coverLetter` handler saves template, header, length, and tone as `settings.letter`. Autofill sends no options and uses those. Settings → Cover letters edits the same defaults.
+- **Plain text stays the source**, so hand edits keep the layout. T-format rows are `need | proof` lines under `What you need | What I bring`. A project block is name, link line, text. Lead-ins are `Lead-in: text`. The artifact keeps `coverLetterTemplate`, and `saveArtifacts` redraws an edited letter in it (`letterPdf` in background.js, with the profile's skills for the sidebar).
+- A header is found by `hasHeader`: its second line is a contact line, or the next block is the date (so a name-only header works). It's built from the profile's fields (`letterHeader`). A pasted-only resume falls back to `resumeHead`.
+- Project links are kept only when they appear in the profile or resume text (`realLink`), never just because the AI wrote one.
 
 The CV is a Documents kind `"cv"`. The newest is the one in use (`isDefault`), read by `parseResume` into `profile.cv` via `sectionsFromParsed`. Deleting the CV in use reads the next one, or clears `profile.cv`.
 
@@ -212,7 +223,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
      - Text typed into a react-select is not a value; only the picked `single-value` is.
    - Ashby's class names are hashed (`_yesno_abc12`), so the adapter matches `[class*='yesno' i]`. Checked live on a real Ashby form (Netic, Dec 2026): the yes/no match works. Ashby also has stable `ashby-application-form-*` classes. The form is `.ashby-application-form-container`. Ashby's own "Autofill from resume" box (`ashby-application-form-autofill-pane`) sits above it and must be skipped. Checkbox groups name each box after its own option, so they're grouped by their fieldset (`choiceGroup` in core.js).
    - Workday's `data-automation-id` selectors and the step flow are the most fragile.
-2. **Verify model IDs.** The defaults in `storage.js` (`claude-sonnet-5-5`, `gpt-5-mini`, `gemini-2.5-flash`) are editable in settings, but check that they're current.
+2. **Keep model IDs current.** The defaults (`claude-sonnet-5-5` / `claude-haiku-4-5`, `gpt-6.2-sol` / `gpt-6-luna`, `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) and the dropdown lists in `models.js` were checked against the provider pages on 2026-12-06. When a provider retires a model, add it to `RETIRED` with the listed replacement, and update the name checks in `llm.js` (`isOpenaiReasoning`, `openaiFastEffort`, `geminiFastThinking`) for new families. GPT-6's JSON mode over Chat Completions (`response_format: json_object`) isn't confirmed in OpenAI's docs; check it with a real key.
 3. Workday dates (`typeDate` in sections.js): a month part is entered together with its year, each part is focused right before its keys (no click; a scripted click moved focus to the year and "09" became 2009), old digits are cleared with Backspace, and the date is marked filled only if the box then shows it. The e2e mock routes keys by focus like the live widget appears to; confirm on a live form.
 4. Verify the `sections` configs live: Workday "My Experience" (Add / Add Another, MM/YYYY date spinbuttons, school and field-of-study prompts) and Greenhouse employment/education ids. They're written from known DOM patterns and tested only against a mock Greenhouse form.
 5. The side panel `oa:detect` takes the first frame response. Pages with several frames can be ambiguous, so consider `chrome.webNavigation` and per-frame targeting.

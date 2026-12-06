@@ -9,6 +9,8 @@ import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText 
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
 import { quickFit, degreeOk } from "../../lib/fit.js";
 import { APPLIED_STAGES } from "../../lib/tracker.js";
+import { openLetterDialog } from "../letter-form.js";
+import { templateOf } from "../../lib/letter-templates.js";
 
 const entryFor = (url) => store.tracker.find((a) => jobKey(a.url) === jobKey(url));
 
@@ -301,13 +303,18 @@ function sidebar(job, text) {
   // AI tools
   // The letter is saved for this job (Documents, and autofill uploads it), not downloaded: the
   // "ready" line offers a preview and a download instead.
+  // The button opens the cover letter pop-up (template, look and tone, what to say); Write sends them.
   const coverBox = h("div", { class: "tailor-out" });
-  const coverBtn = h("button", { class: "btn block" }, icon("documents", "sm"), "Write a cover letter");
+  const coverBtn = h("button", { class: "btn block", "aria-haspopup": "dialog" }, icon("documents", "sm"), "Write a cover letter");
   coverBtn.onclick = () =>
-    busy(coverBtn, "Writing…", async () => {
-      const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
-      showCover(coverBox, art, job);
-      toast("Cover letter saved. It'll be uploaded when you autofill this job.");
+    openLetterDialog({
+      profile: store.profile,
+      saved: store.settings?.letter,
+      onWrite: async (options) => {
+        const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
+        showCover(coverBox, art, job);
+        toast("Cover letter saved. It'll be uploaded when you autofill this job.");
+      },
     });
   out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn, coverBox)));
   send("getArtifacts", { url: job.url }).then((art) => art.coverLetterPdf && showCover(coverBox, art, job)).catch(() => {});
@@ -318,7 +325,7 @@ function showCover(box, art, job) {
   setChildren(box,
     h("div", { class: "tailored-ready" },
       icon("checkCircle", "ok"),
-      h("span", {}, "Cover letter ready"),
+      h("span", {}, "Cover letter ready", art.coverLetterTemplate ? h("span", { class: "muted" }, ` · ${templateOf(art.coverLetterTemplate).name}`) : null),
       h("a", { class: "link", href: "#documents/cover" }, "View"),
       h("button", { class: "link", onclick: () => downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
     )

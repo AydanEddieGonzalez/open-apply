@@ -1,25 +1,29 @@
 // Thin wrappers over chrome.storage.local. Everything stays on the user's machine.
 
 import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
+import { LETTER_DEFAULTS } from "./letter-templates.js";
+import { withCurrentModels } from "./models.js";
 
 export const DEFAULT_SETTINGS = {
   provider: "anthropic", // anthropic | openai | gemini
   models: {
     anthropic: "claude-sonnet-5-5",
-    openai: "gpt-5-mini",
-    gemini: "gemini-2.5-flash",
+    openai: "gpt-6.2-sol",
+    gemini: "gemini-4-hydrogen", // free tier
   },
   // Small, quick models for short jobs like the fit score. Empty = use the main model.
   fastModels: {
-    anthropic: "claude-haiku-4-5-20251001",
-    openai: "gpt-5-nano",
-    gemini: "gemini-2.5-flash-lite",
+    anthropic: "claude-haiku-4-5",
+    openai: "gpt-6-luna",
+    gemini: "gemini-3.5-flash-lite", // free tier
   },
   keys: { anthropic: "", openai: "", gemini: "" },
   showLogos: true, // company icons from DuckDuckGo's icon service (it sees company names); off = initials
   autoFitScore: true, // score fit with AI automatically when a job is opened (once per job, cached)
   autoTailor: true, // tailor resume automatically before filling
   autoCoverLetter: false, // generate a cover letter when a field asks for one
+  // Cover letter template and options, the last ones used (letter-templates.js). Autofill uses these.
+  letter: { ...LETTER_DEFAULTS, header: { ...LETTER_DEFAULTS.header } },
   tailorFromCv: false, // build each tailored resume from the CV: the strongest entries, one full page
   autoSubmit: false, // review gate: stop at submit unless this is on
   answerCustomQuestions: true, // use AI for questions the rules don't cover
@@ -105,11 +109,21 @@ export const DEFAULT_PROFILE = {
 
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get("settings");
-  return deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {});
+  // A model its provider has retired is read as the replacement (models.js).
+  return withCurrentModels(deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {}));
 }
 
 export async function saveSettings(settings) {
   await chrome.storage.local.set({ settings });
+}
+
+// Read-modify-write for settings the background changes on its own (the last cover letter options).
+export function updateSettings(fn) {
+  return withLock("settings", async () => {
+    const next = fn(await getSettings());
+    await saveSettings(next);
+    return next;
+  });
 }
 
 export async function getProfile() {

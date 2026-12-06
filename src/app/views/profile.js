@@ -5,10 +5,12 @@ import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, 
 import { store, go } from "../app.js";
 import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
-import { withCommonQuestions, answersAfterEdit } from "../../lib/answers.js";
+import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
 import { startTour } from "../guide-ui.js";
+import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
+import { modelChoices } from "../../lib/models.js";
 
 const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
@@ -392,41 +394,87 @@ function personalSection(ctx) {
 
 // ---------- Common questions ----------
 // Questions applications often ask that aren't in the profile ("Are you willing to travel?").
-// Answers here, and ones learned when you submit an application, fill those questions before
-// the AI is asked. A blank answer is skipped.
+// Two tabs: Your answers (the built-in questions and your own) and Learned (answers saved when you
+// submitted an application, with when). Keep moves a learned answer to Your answers; removing one
+// means it isn't learned again. Answers fill those questions before the AI is asked; a blank one is
+// skipped. Edits on both tabs are saved together.
+const answersTab = { on: "yours" };
+
 function answersSection(ctx) {
   const shown = store.profile.answers || [];
   const rows = withCommonQuestions(shown).map((x) => ({ ...x }));
   const deleted = []; // learned rows the user removed: not learned again
   const list = h("div", { class: "qa-list" });
+  const intro = h("p", { class: "muted qa-intro" });
+  const addBtn = h("button", { class: "btn ghost", onclick: () => {
+    rows.push({ q: "", a: "", kind: "text", custom: true });
+    draw();
+    list.querySelector(".qa-row:last-child input")?.focus();
+  } }, icon("plus", "sm"), "Add a question");
+  const tabs = h("div", { class: "qa-tabs", role: "tablist", "aria-label": "Common questions" });
 
-  const draw = () =>
-    list.replaceChildren(
-      ...rows.map((r, i) => {
-        const input =
-          r.kind === "yesno"
-            ? h("select", { "aria-label": r.q || "Answer", value: r.a, onchange: (e) => (r.a = e.target.value) }, ["", "Yes", "No"].map((o) => h("option", { value: o }, o || "No answer")))
-            : h("input", { "aria-label": r.q || "Answer", value: r.a, placeholder: "Your answer", oninput: (e) => (r.a = e.target.value) });
-        const question = r.custom
-          ? h("input", { class: "qa-q-input", value: r.q, placeholder: "The question, as applications ask it", "aria-label": "Question", oninput: (e) => (r.q = e.target.value) })
-          : h("div", { class: "qa-q" }, r.q, r.learned ? h("span", { class: "tag" }, "Learned") : null);
-        return h("div", { class: "qa-row" },
-          question,
-          input,
-          r.learned || r.custom
-            ? h("button", { class: "icon-btn", "aria-label": `Remove ${r.q || "question"}`, title: "Remove", onclick: () => (deleted.push(...rows.splice(i, 1)), draw()) }, icon("trash"))
-            : h("span", { class: "qa-spacer", "aria-hidden": "true" })
-        );
-      })
-    );
+  const answerInput = (r) =>
+    r.kind === "yesno"
+      ? h("select", { "aria-label": r.q || "Answer", value: r.a, onchange: (e) => (r.a = e.target.value) }, ["", "Yes", "No"].map((o) => h("option", { value: o }, o || "No answer")))
+      : h("input", { "aria-label": r.q || "Answer", value: r.a, placeholder: "Your answer", oninput: (e) => (r.a = e.target.value) });
+  const remove = (r) => {
+    deleted.push(...rows.splice(rows.indexOf(r), 1));
+    draw();
+  };
+
+  function yourRow(r) {
+    const question = r.custom
+      ? h("input", { class: "qa-q-input", value: r.q, placeholder: "The question, as applications ask it", "aria-label": "Question", oninput: (e) => (r.q = e.target.value) })
+      : h("div", { class: "qa-q" }, r.q, r.kept ? h("span", { class: "tag" }, "From an application") : null);
+    return h("div", { class: "qa-row" },
+      question,
+      answerInput(r),
+      r.custom || r.kept || !COMMON_QUESTIONS.some((c) => c.q === r.q) // built-in questions stay listed
+        ? h("button", { class: "icon-btn", "aria-label": `Remove ${r.q || "question"}`, title: "Remove", onclick: () => remove(r) }, icon("trash"))
+        : h("span", { class: "qa-spacer", "aria-hidden": "true" }));
+  }
+
+  function learnedRow(r) {
+    return h("div", { class: "qa-row qa-learned" },
+      h("div", { class: "qa-q" }, r.q, h("span", { class: "qa-meta muted small" }, r.updatedAt ? `Learned ${fmtDate(r.updatedAt)}` : "Learned from an application")),
+      answerInput(r),
+      h("div", { class: "qa-actions" },
+        h("button", { class: "btn small", title: "Move to Your answers", onclick: () => {
+          r.learned = false;
+          r.kept = true;
+          draw();
+          toast("Moved to Your answers. Save to keep it.");
+        } }, "Keep"),
+        h("button", { class: "icon-btn", "aria-label": `Remove ${r.q}`, title: "Remove, and don't learn it again", onclick: () => remove(r) }, icon("trash"))));
+  }
+
+  function draw() {
+    const learned = rows.filter((r) => r.learned);
+    const yours = rows.filter((r) => !r.learned);
+    tabs.replaceChildren(
+      ...[["yours", "Your answers", yours.length], ["learned", "Learned", learned.length]].map(([id, label, n]) =>
+        h("button", { type: "button", role: "tab", class: "qa-tab", id: "qa-tab-" + id, "aria-selected": String(answersTab.on === id), onclick: () => ((answersTab.on = id), draw()) },
+          label, h("span", { class: "count" }, n))));
+    if (answersTab.on === "learned") {
+      intro.textContent = "Answers OpenApply saved from applications you submitted. Check them, keep the good ones, and remove any you don't want reused. Removed ones aren't learned again.";
+      list.replaceChildren(...(learned.length
+        ? learned.map(learnedRow)
+        : [h("div", { class: "qa-empty muted" }, "Nothing learned yet. When you answer a new question on an application and submit it, your answer shows up here.")]));
+      addBtn.hidden = true;
+    } else {
+      intro.textContent = "Answer the questions applications keep asking. Autofill uses these before asking the AI.";
+      list.replaceChildren(...yours.map(yourRow));
+      addBtn.hidden = false;
+    }
+  }
   draw();
 
   const save = async () => {
     // Keep answered questions and the user's own (even blank, so they stay listed); built-in
     // questions left blank come back from the defaults anyway.
     const answers = rows
-      .filter((r) => r.q.trim() && (String(r.a).trim() || r.learned || r.custom))
-      .map(({ q, a, kind, learned }) => ({ q: q.trim(), a: String(a).trim(), kind, ...(learned ? { learned } : {}) }));
+      .filter((r) => r.q.trim() && (String(r.a).trim() || r.learned || r.custom || r.kept))
+      .map(({ q, a, kind, learned, updatedAt }) => ({ q: q.trim(), a: String(a).trim(), kind, ...(learned ? { learned, ...(updatedAt ? { updatedAt } : {}) } : {}) }));
     // Answers learned while this page was open aren't in the rows; keep them.
     const before = new Set(shown.map((x) => x.q));
     store.profile = await saveProfilePatch((latest) => {
@@ -441,13 +489,10 @@ function answersSection(ctx) {
   return [
     h("div", { class: "card" },
       h("h2", {}, "Common questions"),
-      h("p", { class: "muted" }, "Answer the questions applications keep asking. Autofill uses these before asking the AI, and saves new ones when you submit an application. Remove a learned one and it won't be saved again."),
+      tabs,
+      intro,
       list,
-      h("div", { class: "row" },
-        h("button", { class: "btn ghost", onclick: () => (rows.push({ q: "", a: "", kind: "text", custom: true }), draw(), list.querySelector(".qa-row:last-child input")?.focus()) }, icon("plus", "sm"), "Add a question"),
-        h("div", { class: "grow" }),
-        h("button", { class: "btn primary", onclick: save }, "Save answers")
-      )
+      h("div", { class: "row" }, addBtn, h("div", { class: "grow" }), h("button", { class: "btn primary", onclick: save }, "Save answers"))
     ),
   ];
 }
@@ -527,34 +572,138 @@ function preferencesSection(ctx) {
 }
 
 // ---------- Settings ----------
+// ---------- Settings ----------
+// One card per area, each with the same head (icon, title, one line on what it's for), and a row
+// of links at the top to jump between them. Toggles save as they change; the AI card has its own
+// Save because a key is typed.
+
+const PROVIDERS = [
+  { id: "anthropic", name: "Anthropic", product: "Claude", ph: "sk-ant-...", keyUrl: "https://console.anthropic.com/settings/keys" },
+  { id: "openai", name: "OpenAI", product: "GPT", ph: "sk-...", keyUrl: "https://platform.openai.com/api-keys" },
+  { id: "gemini", name: "Google", product: "Gemini", ph: "AIza...", keyUrl: "https://aistudio.google.com/app/apikey", badge: "Free tier" },
+];
+
+// Saves one or more settings onto the live copy (so a change made elsewhere since render isn't lost).
+async function saveSetting(patch, msg = "Saved.") {
+  store.settings = { ...store.settings, ...patch };
+  await saveSettings(store.settings);
+  if (msg) toast(msg, "ok");
+}
+
+function settingsCard(id, ic, title, desc, ...children) {
+  return h("section", { class: "card set-card", id: "set-" + id, "aria-labelledby": `set-${id}-title` },
+    h("header", { class: "set-head" },
+      h("span", { class: "set-ic" }, icon(ic)),
+      h("div", {}, h("h2", { id: `set-${id}-title` }, title), h("p", { class: "muted small" }, desc))),
+    ...children);
+}
+
+function settingRow(k, title, desc, { onChange, warn } = {}) {
+  const s = store.settings;
+  return h("div", { class: "setting-row" + (warn && s[k] ? " warn" : "") },
+    h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)),
+    toggleSwitch(!!s[k], async (v) => {
+      await saveSetting({ [k]: v });
+      onChange?.(v);
+    }, title));
+}
+
+// A model dropdown (models.js) with "Custom model ID" for anything else; quick pickers also offer
+// "Same as the main model" (saved as ""). value() is what gets saved.
+function modelPicker(id, provider, current, { quick = false } = {}) {
+  const list = modelChoices(provider, { quick });
+  const known = list.some((m) => m.id === current);
+  const custom = h("input", { id: id + "-custom", value: known ? "" : current, placeholder: "Model ID", spellcheck: false, "aria-label": "Custom model ID", hidden: known || (quick && !current) });
+  const select = h("select", { id, value: known ? current : quick && !current ? "" : "custom" },
+    quick ? h("option", { value: "" }, "Same as the main model") : null,
+    list.map((m) => h("option", { value: m.id }, m.note ? `${m.name} (${m.note})` : m.name)),
+    h("option", { value: "custom" }, "Custom model ID…"));
+  select.addEventListener("change", () => {
+    custom.hidden = select.value !== "custom";
+    if (!custom.hidden) custom.focus();
+  });
+  return {
+    el: h("div", { class: "model-picker" }, select, custom),
+    value: () => (select.value === "custom" ? custom.value.trim() : select.value),
+  };
+}
+
+const rowGroup = (title, ...rows) => h("div", { class: "set-group" }, h("h3", {}, title), ...rows);
+
 function settingsSection(ctx) {
-  const s = structuredClone(store.settings);
-  const provider = h("select", { "aria-label": "Provider", value: s.provider },
-    h("option", { value: "anthropic" }, "Anthropic (Claude)"),
-    h("option", { value: "openai" }, "OpenAI"),
-    h("option", { value: "gemini" }, "Google Gemini (has a free tier)")
-  );
+  const index = [["ai", "AI provider"], ["applying", "Applying"], ["letters", "Cover letters"], ["jobs", "Jobs"], ["inbox-check", "Inbox check"], ["data", "Data"]];
+  const jump = h("nav", { class: "set-index", "aria-label": "Settings sections" },
+    index.map(([id, label]) => h("button", { type: "button", class: "filter-pill", onclick: () => document.getElementById(id === "inbox-check" ? id : "set-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label)));
+  return [jump, aiSettingsCard(ctx), applyingCard(ctx), lettersCard(), jobsCard(), inboxCard(), dataCard(ctx)];
+}
+
+// The AI provider: pick one of three, then its key. Every provider's fields stay in the form (only
+// the picked one shows), so switching back and forth never loses a typed key.
+function aiSettingsCard(ctx) {
+  const s = store.settings;
+  let picked = s.provider;
   const keyInputs = {};
   const modelInputs = {};
   const fastInputs = {};
-  const providers = [["anthropic", "Anthropic", "sk-ant-..."], ["openai", "OpenAI", "sk-..."], ["gemini", "Google Gemini", "AIza..."]];
-  const keysGrid = h("div", { class: "form-grid" },
-    providers.map(([id, label, ph]) => {
-      keyInputs[id] = h("input", { id: "key-" + id, type: "password", placeholder: ph, autocomplete: "off", value: s.keys[id] || "" });
-      modelInputs[id] = h("input", { id: "model-" + id, value: s.models[id] || "" });
-      fastInputs[id] = h("input", { id: "fast-model-" + id, value: s.fastModels?.[id] || "", placeholder: "Same as model" });
-      return [h("h3", { class: "full" }, label), field("API key", keyInputs[id]), field("Model", modelInputs[id]), field("Quick model (fit scores)", fastInputs[id])];
-    })
-  );
-  // Only the AI fields come from this form. Everything else is taken from the live settings, so
+
+  const panes = PROVIDERS.map((p) => {
+    keyInputs[p.id] = h("input", { id: "key-" + p.id, type: "password", placeholder: p.ph, autocomplete: "off", spellcheck: false, value: s.keys[p.id] || "" });
+    modelInputs[p.id] = modelPicker("model-" + p.id, p.id, s.models[p.id] || "");
+    fastInputs[p.id] = modelPicker("fast-model-" + p.id, p.id, s.fastModels?.[p.id] || "", { quick: true });
+    const reveal = h("button", { type: "button", class: "btn small key-reveal", "aria-label": `Show ${p.name} key` }, "Show");
+    reveal.onclick = () => {
+      const shown = keyInputs[p.id].type === "text";
+      keyInputs[p.id].type = shown ? "password" : "text";
+      reveal.textContent = shown ? "Show" : "Hide";
+      reveal.setAttribute("aria-label", `${shown ? "Show" : "Hide"} ${p.name} key`);
+    };
+    return h("div", { class: "key-pane", "data-provider": p.id, hidden: p.id !== picked },
+      h("label", { class: "field", for: "key-" + p.id },
+        h("span", { class: "key-label" }, `${p.name} API key`, h("a", { class: "link small", href: p.keyUrl, target: "_blank", rel: "noopener" }, "Get a key", icon("external", "sm")))),
+      h("div", { class: "key-input" }, keyInputs[p.id], reveal),
+      h("p", { class: "muted small" }, "Stored only in this browser and sent only to ", p.name, ". Exports never include it."),
+      h("details", { class: "key-advanced" },
+        h("summary", {}, "Models"),
+        h("div", { class: "form-grid" },
+          h("div", { class: "field" }, h("label", { for: "model-" + p.id }, "Main model"), modelInputs[p.id].el, h("span", { class: "muted small field-note" }, "Tailoring, cover letters, and answers.")),
+          h("div", { class: "field" }, h("label", { for: "fast-model-" + p.id }, "Quick model"), fastInputs[p.id].el, h("span", { class: "muted small field-note" }, "Fit scores and other short jobs."))))
+    );
+  });
+
+  const status = h("span", { class: "key-status" });
+  const showStatus = () => {
+    const has = !!keyInputs[picked].value.trim();
+    status.className = "key-status " + (has ? "ok" : "off");
+    status.replaceChildren(icon(has ? "checkCircle" : "key", "sm"), has ? "Key added" : "No key yet");
+  };
+  const tiles = h("div", { class: "provider-tiles", role: "radiogroup", "aria-label": "Provider", "data-tour": "key" },
+    PROVIDERS.map((p) => {
+      const input = h("input", { type: "radio", name: "provider", value: p.id, id: "provider-" + p.id, checked: p.id === picked, onchange: () => pick(p.id) });
+      const saved = !!s.keys[p.id];
+      return h("label", { class: "provider-tile", for: "provider-" + p.id },
+        input,
+        h("span", { class: "provider-body" },
+          h("strong", {}, p.name, p.badge ? h("span", { class: "provider-badge" }, p.badge) : null),
+          h("span", { class: "muted small" }, p.product),
+          saved ? h("span", { class: "provider-saved" }, icon("check", "sm"), "Key saved") : null));
+    }));
+  function pick(id) {
+    picked = id;
+    for (const pane of panes) pane.hidden = pane.dataset.provider !== id;
+    showStatus();
+  }
+  for (const p of PROVIDERS) keyInputs[p.id].addEventListener("input", showStatus);
+  showStatus();
+
+  // Only the AI fields come from this card. Everything else is taken from the live settings, so
   // a behavior toggled after this page rendered (e.g. "I agree" boxes) isn't reverted by Save.
   const saveAi = async () => {
     const next = structuredClone(store.settings);
-    next.provider = provider.value;
-    for (const [id] of providers) {
+    next.provider = picked;
+    for (const { id } of PROVIDERS) {
       next.keys = { ...next.keys, [id]: keyInputs[id].value.trim() };
-      next.models = { ...next.models, [id]: modelInputs[id].value.trim() };
-      next.fastModels = { ...next.fastModels, [id]: fastInputs[id].value.trim() };
+      next.models = { ...next.models, [id]: modelInputs[id].value() || DEFAULT_SETTINGS.models[id] };
+      next.fastModels = { ...next.fastModels, [id]: fastInputs[id].value() };
     }
     store.settings = next;
     await saveSettings(next);
@@ -562,7 +711,13 @@ function settingsSection(ctx) {
     const pending = next.keys[next.provider] && store.documents.find((d) => d.kind === "resume" && d.pendingImport);
     if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
   };
-  const testBtn = h("button", { class: "btn" }, "Test current provider");
+  const saveBtn = h("button", { class: "btn primary" }, "Save");
+  saveBtn.onclick = () => busy(saveBtn, "Saving…", async () => {
+    await saveAi();
+    toast("Saved.", "ok");
+    ctx.refresh();
+  });
+  const testBtn = h("button", { class: "btn" }, "Save and test");
   testBtn.onclick = () =>
     busy(testBtn, "Testing…", async () => {
       await saveAi();
@@ -570,73 +725,73 @@ function settingsSection(ctx) {
       toast(`Your ${providerName()} key works.`, "ok");
     });
 
+  return settingsCard("ai", "sparkle", "AI provider", "Bring your own key. You only need one. Requests go straight from your browser to the provider.",
+    h("div", { class: "set-group" }, h("h3", {}, "Provider"), tiles),
+    ...panes,
+    h("div", { class: "set-actions" }, status, h("div", { class: "row" }, testBtn, saveBtn))
+  );
+}
+
+function applyingCard(ctx) {
   const cv = store.profile.cv || {};
   const hasCv = !!(cv.experience?.length || cv.projects?.length || cv.other?.length);
-  const behaviors = [
-    ["showLogos", "Show company logos", "Icons come from DuckDuckGo's icon service, which sees the names of companies you browse. Off shows initials."],
-    ["autoFitScore", "Score my fit with AI automatically", "When you open a job, the quick model scores it once and saves the result. Off shows only the free instant estimate."],
-    ["autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume's bullets for this posting and upload it as a PDF. Your sections and experiences stay as they are."],
-    ["tailorFromCv", "Pick the best experiences from my CV for each job", hasCv ? "Builds each tailored resume from your CV: your strongest, most relevant experiences for the job, filling exactly one page." : "Add a CV in Documents first. Until then, tailoring keeps your resume as it is."],
-    ["autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field."],
-    ["answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."],
-    ["autoConsent", "Check \"I agree\" and \"I certify\" boxes", "When off, you check them yourself during review."],
-    ["autoSubmit", "Auto-submit in Autopilot", "Submits only when nothing required is missing. When off, OpenApply always stops for your review."],
-  ];
+  return settingsCard("applying", "briefcase", "Applying", "What OpenApply does on its own while it fills an application.",
+    rowGroup("Resume",
+      settingRow("autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume's bullets for this posting and upload it as a PDF. Your sections and experiences stay as they are."),
+      settingRow("tailorFromCv", "Pick the best experiences from my CV for each job", hasCv ? "Builds each tailored resume from your CV: your strongest, most relevant experiences for the job, filling exactly one page." : "Add a CV in Documents first. Until then, tailoring keeps your resume as it is.")),
+    rowGroup("Questions",
+      settingRow("answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."),
+      settingRow("autoConsent", "Check \"I agree\" and \"I certify\" boxes", "When off, you check them yourself during review.")),
+    rowGroup("Submitting",
+      settingRow("autoSubmit", "Auto-submit in Autopilot", "Submits only when nothing required is missing. When off, OpenApply always stops for your review.", { warn: true, onChange: () => ctx.refresh() }))
+  );
+}
 
-  const providerField = field("Provider", provider);
-  providerField.dataset.tour = "key"; // the walkthrough's first step points here
-  const feeds = s.jobFeeds || DEFAULT_SETTINGS.jobFeeds;
-  const feedInputs = feeds.map((f) => h("input", { value: f.url, "aria-label": `${f.name} list URL` }));
+// The defaults the cover letter pop-up starts with (and autofill uses). The pop-up saves the last
+// choices here too.
+function lettersCard() {
+  const o = letterOptions(store.settings.letter);
+  const save = (patch) => saveSetting({ letter: savedLetterOptions({ ...letterOptions(store.settings.letter), ...patch }) });
+  const select = (id, label, entries, value, key) =>
+    field(label, h("select", { id, value, onchange: (e) => save({ [key]: e.target.value }) }, entries.map(([v, text]) => h("option", { value: v }, text))));
+  return settingsCard("letters", "documents", "Cover letters", "Defaults for new letters. Your last choices in the cover letter window are saved here.",
+    settingRow("autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field. It uses the defaults below."),
+    h("div", { class: "form-grid three" },
+      select("letter-template", "Template", TEMPLATES.map((t) => [t.id, t.name]), o.template, "template"),
+      select("letter-length", "Length", Object.entries(LENGTHS).map(([id, l]) => [id, `${l.label} (${l.words} words)`]), o.length, "length"),
+      select("letter-tone", "Tone", Object.entries(TONES).map(([id, t]) => [id, t.label]), o.tone, "tone"))
+  );
+}
 
-  return [
-    h("div", { class: "card" },
-      h("h2", {}, "AI provider"),
-      h("p", { class: "muted" }, "Bring your own key. You only need one provider. Requests go straight from your browser to the provider."),
-      providerField,
-      keysGrid,
-      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => (await saveAi(), toast("Saved.", "ok"), ctx.refresh()) }, "Save"), testBtn)
-    ),
-    h("div", { class: "card" },
-      h("h2", {}, "Behavior"),
-      h("p", { class: "muted" }, "What OpenApply does on its own."),
-      behaviors.map(([k, title, desc]) =>
-        h("div", { class: "setting-row " + (k === "autoSubmit" && s[k] ? "warn" : "") }, h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)),
-          toggleSwitch(s[k], async (v) => {
-            store.settings = { ...store.settings, [k]: v };
-            await saveSettings(store.settings);
-            toast("Saved.", "ok");
-            if (k === "autoSubmit") ctx.refresh();
-          }, title))
-      )
-    ),
-    inboxCard(),
-    h("div", { class: "card" },
-      h("h2", {}, "Job lists"),
-      h("p", { class: "muted" }, "Public community lists OpenApply reads for Matches and Jobs. Change a link if a list moves."),
+function jobsCard() {
+  const feeds = store.settings.jobFeeds || DEFAULT_SETTINGS.jobFeeds;
+  const feedInputs = feeds.map((f) => h("input", { value: f.url, "aria-label": `${f.name} list URL`, spellcheck: false }));
+  const saveLists = h("button", { class: "btn primary" }, "Save lists");
+  saveLists.onclick = async () => {
+    await saveSetting({ jobFeeds: feeds.map((f, i) => ({ ...f, url: feedInputs[i].value.trim() })) }, "Saved. Jobs will reload.");
+    store.jobsPromise = null;
+  };
+  const refresh = h("button", { class: "btn" }, "Refresh jobs now");
+  refresh.onclick = () => busy(refresh, "Refreshing…", async () => {
+    store.jobsPromise = null;
+    const { jobs } = await import("../app.js");
+    const c = await jobs({ force: true });
+    toast(`Loaded ${c.jobs.length.toLocaleString()} jobs.`, "ok");
+  });
+  return settingsCard("jobs", "jobs", "Jobs", "How jobs are found and shown in Matches and Jobs.",
+    rowGroup("Showing jobs",
+      settingRow("autoFitScore", "Score my fit with AI automatically", "When you open a job, the quick model scores it once and saves the result. Off shows only the free instant estimate."),
+      settingRow("showLogos", "Show company logos", "Icons come from DuckDuckGo's icon service, which sees the names of companies you browse. Off shows initials.")),
+    rowGroup("Job lists",
+      h("p", { class: "muted small set-note" }, "Public community lists OpenApply reads. Change a link if a list moves."),
       feeds.map((f, i) =>
         h("div", { class: "setting-row" },
           h("div", { class: "grow" }, h("strong", {}, f.name), feedInputs[i]),
           toggleSwitch(f.enabled !== false, (v) => (feeds[i] = { ...feeds[i], enabled: v }), `Use ${f.name} list`)
         )
       ),
-      h("div", { class: "row" },
-        h("button", { class: "btn primary", onclick: async () => {
-          store.settings = { ...store.settings, jobFeeds: feeds.map((f, i) => ({ ...f, url: feedInputs[i].value.trim() })) };
-          await saveSettings(store.settings);
-          store.jobsPromise = null;
-          toast("Saved. Jobs will reload.", "ok");
-        } }, "Save lists"),
-        h("button", { class: "btn", onclick: async () => {
-          store.jobsPromise = null;
-          toast("Refreshing jobs…");
-          const { jobs } = await import("../app.js");
-          const c = await jobs({ force: true });
-          toast(`Loaded ${c.jobs.length.toLocaleString()} jobs.`, "ok");
-        } }, "Refresh jobs now")
-      )
-    ),
-    dataCard(ctx),
-  ];
+      h("div", { class: "row" }, saveLists, refresh))
+  );
 }
 
 // Opt-in Gmail reply check. Nothing is fetched from Gmail while the toggle is off.
@@ -724,8 +879,7 @@ function inboxCard() {
 
   if (store.settings.inboxCheck) showEnabled();
 
-  return h("div", { class: "card", id: "inbox-check" },
-    h("h2", {}, "Inbox check"),
+  const card = settingsCard("inbox", "mail", "Inbox check", "Moves jobs in your tracker when a company replies. Off until you turn it on.",
     h("div", { class: "setting-row" },
       h("div", { class: "grow" },
         h("strong", {}, "Check my inbox for replies"),
@@ -733,6 +887,8 @@ function inboxCard() {
       sw),
     box
   );
+  card.id = "inbox-check"; // #profile/settings/inbox scrolls here
+  return card;
 }
 
 function dataCard(ctx) {
@@ -760,23 +916,21 @@ function dataCard(ctx) {
       toast("Import failed: " + e.message, "err");
     }
   };
-  return h("div", { class: "card data-card" },
-    h("h2", {}, "Data"),
-    h("p", { class: "muted" }, "Everything stays in this browser. Exports include your profile, tracker, and documents, never your API keys."),
-    h("div", { class: "row" },
+  const action = (title, desc, ...controls) =>
+    h("div", { class: "setting-row" }, h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)), h("div", { class: "row" }, ...controls));
+  const card = settingsCard("data", "shield", "Data", "Everything stays in this browser. Nothing is sent to OpenApply.",
+    action("Back up your data", "Your profile, tracker, and documents as a file. API keys are never included.",
       h("button", { class: "btn", onclick: async () => {
         const tracker = await getTracker();
         const blob = new Blob([JSON.stringify({ version: 2, profile: store.profile, tracker, documents: store.documents }, null, 2)], { type: "application/json" });
         h("a", { href: tempObjectUrl(blob), download: "openapply-export.json" }).click();
       } }, "Export data"),
       h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),
-      importInput
-    ),
-    h("h3", {}, "Tour"),
-    h("p", { class: "muted" }, "Walk through setup again, including the tips in the side panel on your next application."),
-    h("div", { class: "row" }, h("button", { class: "btn", onclick: () => startTour({ replay: true }) }, "Replay the tour")),
-    h("h3", {}, "Other job sites"),
-    h("p", { class: "muted" }, "Greenhouse, Lever, Ashby, and Workday work out of the box. To autofill anywhere else, allow OpenApply on all sites."),
-    h("div", { class: "row" }, grant, perm)
+      importInput),
+    action("Other job sites", "Greenhouse, Lever, Ashby, and Workday work out of the box. To autofill anywhere else, allow OpenApply on all sites.", perm, grant),
+    action("Tour", "Walk through setup again, including the side panel tips on your next application.",
+      h("button", { class: "btn", onclick: () => startTour({ replay: true }) }, "Replay the tour"))
   );
+  card.classList.add("data-card");
+  return card;
 }
