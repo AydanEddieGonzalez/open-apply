@@ -31,6 +31,7 @@ src/lib/fonts.js           detectResumeFont(): the uploaded resume's font (incl.
 src/lib/storage.js         settings, profile, per-job artifacts, tracker, queue; jobKey(url)
 src/content/core.js        global `OA` namespace: field collection, label detection, option matching,
                            React-safe value setters, combobox handling, file upload, rule-based profile mapping
+src/content/workday-main.js  Workday only, "world": "MAIN": calls Workday's React handlers (search box onKeyDown, option onClick) on request
 src/content/sections.js    repeatable sections engine (work experience / education): config-driven "Add another" + per-entry fill
 src/content/adapters/*.js  one adapter per site, registered via OA.registerAdapter()
 src/content/content.js     fill pipeline, submit detection, answer learning, queue auto-run, side panel messages
@@ -71,6 +72,19 @@ tests/e2e.py               Playwright: loads the extension in Chromium against a
 
 ### Content scripts
 They are classic scripts, not ES modules (MV3 content scripts can't be modules). They load in order: `core.js`, `sections.js`, then the adapters, then `content.js`, all sharing `window.OA`. `background.js` has a `CONTENT_FILES` list for injecting on generic sites. **If you add a content file, update both `manifest.json` and `CONTENT_FILES`.**
+
+The one exception is `workday-main.js`, its own manifest entry with `"world": "MAIN"` on Workday hosts only (not in `CONTENT_FILES`). Workday's search boxes (Skills, Field of Study, "How did you hear") and menus ignore keys, typing and clicks from a content script: a typed search came back "No Items.". So, like the open-source job_app_filler, the helper calls the widget's own React props:
+- a search is done the way a person does it, which was checked on a live form (it sent `skillsearch?search=SQL` and showed results):
+  1. focus the box and call the wrapper's `onFocus` and `onClick`;
+  2. put the text in, then call the box's `onChange`;
+  3. call `onKeyDown`, then `onKeyUp`, with Enter, using the real box as target.
+
+  `onKeyDown` alone with the text (job_app_filler's form) returned "No Items.". The search is a server request: the list says "No Items." until it answers, so `addPromptValue` waits up to 7s and only counts "No Items." as the answer after it has stayed 3s.
+- a row's `onClick` picks a result or a menu option.
+
+Content scripts ask through `OA.mainCall(op, el, args)` (core.js): DOM events `oa-wd-req` / `oa-wd-res`, answered synchronously, with the element named by a `data-oa-target` selector. It returns `null` without the helper, and every caller then falls back to the old keys and clicks. Only one text value crosses over, never the profile.
+
+Workday menus are looked up per button (`menuFor`: `aria-controls`, never a pill `selectedItemList`). "No Items." rows are never results (`OA.isNoItems`). A result Workday adds by itself is checked, and a wrong skill is taken off (`removePick`). e2e's Workday mocks ignore script-made keys and clicks, so they only pass through the helper.
 
 ### Adapter interface
 Each adapter in `src/content/adapters/` implements:

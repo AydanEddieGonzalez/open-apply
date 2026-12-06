@@ -182,8 +182,13 @@
     return false;
   }
 
+  // The adapter of the page being filled (set by fillSections). Workday's has its own dropdown and
+  // search-prompt pickers (its menus and results need its React handlers and scoped lookups).
+  let siteAdapter = null;
+
   // Workday-style dropdown: a button that opens a role=listbox.
   async function pickFromListbox(btn, value) {
+    if (siteAdapter?.pickListbox) return siteAdapter.pickListbox(btn, value);
     btn.scrollIntoView({ block: "center" });
     btn.click();
     const opt = await OA.waitFor(() => {
@@ -204,12 +209,16 @@
   // Workday-style search prompt: type, Enter, pick the matching result.
   async function pickFromPrompt(input, value) {
     input.scrollIntoView({ block: "center" });
+    if (siteAdapter?.addPromptValue) {
+      const wrap = input.closest("[data-automation-id^='formField']") || input.closest("[data-automation-id='multiSelectContainer']");
+      return siteAdapter.addPromptValue(input, wrap, value);
+    }
     OA.setNativeValue(input, String(value), { commit: false });
     OA.key(input, "Enter");
     const opt = await OA.waitFor(() => {
       // Results only, never a pill already picked elsewhere on the page (see workday.js resultOptions).
       const opts = [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].filter(
-        (o) => OA.isVisible(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']")
+        (o) => OA.isVisible(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']") && !OA.isNoItems(o)
       );
       const idx = OA.matchOption(opts.map(OA.text), value);
       return idx >= 0 ? opts[idx] : null;
@@ -379,6 +388,7 @@
    * Returns [{ label, wanted, entries, fields }] for the side panel's checklist.
    */
   OA.fillSections = async (adapter, profile, onStatus = () => {}) => {
+    siteAdapter = adapter;
     const out = [];
     const root = adapter.formRoot();
     for (const cfg of [...(adapter.sections || []), ...GENERIC]) {

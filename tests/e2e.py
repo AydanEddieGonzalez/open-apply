@@ -372,12 +372,15 @@ def _wd_text(fid, label, required=True):
 def _wd_list(fid, label, options):
     opts = "".join(f'<div role="option">{o}</div>' for o in options)
     return (f'<div data-automation-id="formField-{fid}"><label>{label}*</label>'
-            f'<button type="button" aria-haspopup="listbox" id="{fid}" data-field="{label}" aria-required="true">Select One</button></div>'
+            f'<button type="button" aria-haspopup="listbox" aria-controls="{fid}-list" id="{fid}" data-field="{label}" aria-required="true">Select One</button></div>'
             f'<div role="listbox" id="{fid}-list" style="display:none">{opts}</div>')
 WD_INFO = ("""<!doctype html><html><head><title>Workday</title></head><body>
 <div data-automation-id="applyFlowPage">
 <div data-automation-id="progressBarActiveStep" id="step">My Information</div>
-<div id="errors"></div>"""
+<div id="errors"></div>
+<!-- Like Workday: an answer picked elsewhere (the phone code) is a pill in a role=listbox, with
+     role=option inside. A dropdown must never read it as its own menu. -->
+<ul role="listbox" data-automation-id="selectedItemList"><li><div role="option" data-automation-id="selectedItem">United States of America (+1)</div></li></ul>"""
     + _wd_text("firstName", "First Name") + _wd_text("lastName", "Last Name")
     + _wd_text("addressLine1", "Address Line 1") + '<div style="height:1600px"></div>' + _wd_text("addressLine2", "Address Line 2", False)
     + _wd_text("city", "City") + _wd_list("state", "State", ["Arizona", "California", "Colorado"])
@@ -397,11 +400,15 @@ document.querySelectorAll("input").forEach((i) => {
 document.querySelectorAll("button[aria-haspopup=listbox]").forEach((b) => {
   const list = document.getElementById(b.id + "-list");
   b.onclick = () => (list.style.display = list.style.display === "none" ? "block" : "none");
-  list.querySelectorAll("[role=option]").forEach((o) => (o.onclick = () => {
-    b.textContent = o.textContent; model[b.dataset.field] = o.textContent; list.style.display = "none";
-  }));
+  // Like Workday: a script's click on an option does nothing; the option's own (React) handler and a
+  // real click pick it.
+  list.querySelectorAll("[role=option]").forEach((o) => {
+    const choose = () => { b.textContent = o.textContent; model[b.dataset.field] = o.textContent; list.style.display = "none"; };
+    o.onclick = (e) => e.isTrusted && choose();
+    o.__reactProps$mock = { onClick: choose };
+  });
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll("[role=listbox]").forEach((l) => (l.style.display = "none")); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll("[role=listbox]:not([data-automation-id=selectedItemList])").forEach((l) => (l.style.display = "none")); });
 document.getElementById("next").onclick = () => {
   const req = ["First Name", "Last Name", "Address Line 1", "City", "State", "Postal Code", "Phone Device Type", "Phone Number"];
   const missing = req.filter((k) => !model[k]);
@@ -478,37 +485,61 @@ function wireDate(wrap) {
 // The first job's start date comes pre-filled by "the parser" with a wrong date.
 document.querySelector(".date").dataset.prefill = "05/2020";
 document.querySelectorAll(".date").forEach(wireDate);
-// Skills prompt: Enter searches a catalog; clicking a result adds it as a selected item.
-// Like Workday: the 1st Enter searches and highlights the first result, arrows move the highlight,
-// the 2nd Enter adds the highlighted result. Clicking a result does nothing here (the strict case).
+// Skills prompt, like live Workday: a script's typing and keys don't reach it (only real ones do), so
+// OpenApply must go through its React handlers (src/content/workday-main.js). The box's onKeyDown
+// with Enter searches the catalog for the value it's handed; a result's onClick adds it. A search
+// with no hits shows Workday's "No Items." row. Real keys: Enter searches, arrows, 2nd Enter adds.
 const CATALOG = ["Python", "JavaScript", "Java", "PyTorch", "SQL", "Rust", "Google Cloud Platform", "Go (Programming Language)", "React Native"];
 const skillIn = document.getElementById("skillin");
 const box = document.getElementById("skillopts");
 let active = -1;
-const shown = () => [...box.children];
+const shown = () => [...box.children].filter((o) => o.textContent !== "No Items.");
 const paint = () => shown().forEach((o, i) => o.setAttribute("aria-selected", String(i === active)));
-skillIn.addEventListener("input", () => { box.innerHTML = ""; active = -1; });
+const addSkill = (c) => {
+  document.getElementById("skillsel").insertAdjacentHTML("beforeend", '<div data-automation-id="selectedItem">' + c + "</div>");
+  box.innerHTML = ""; skillIn.value = ""; active = -1;
+};
+const row = (text) => {
+  const o = document.createElement("div");
+  o.setAttribute("data-automation-id", "promptOption");
+  o.setAttribute("role", "option");
+  o.textContent = text;
+  return o;
+};
+const search = (query) => {
+  const q = String(query || "").trim().toLowerCase();
+  box.innerHTML = "";
+  const hits = CATALOG.filter((c) => q && c.toLowerCase().includes(q));
+  for (const c of hits) {
+    const o = row(c);
+    o.__reactProps$mock = { onClick: () => addSkill(c) };
+    box.appendChild(o);
+  }
+  if (!hits.length) box.appendChild(row("No Items."));
+  active = shown().length ? 0 : -1;
+  paint();
+};
+// Like live Workday: onChange keeps what's typed, and Enter searches that, not the event's text
+// (handing the text to onKeyDown alone searched an empty box: "No Items.").
+let typedQuery = "";
+// The search is a request to Workday's server: "No Items." shows until it answers.
+skillIn.__reactProps$mock = {
+  onChange: (e) => { typedQuery = e.target.value; },
+  onKeyDown: (e) => {
+    if (e.key !== "Enter") return;
+    const q = typedQuery;
+    box.innerHTML = ""; box.appendChild(row("No Items."));
+    setTimeout(() => search(q), 900);
+  },
+};
+skillIn.addEventListener("input", (e) => { if (e.isTrusted) { box.innerHTML = ""; active = -1; } });
 skillIn.addEventListener("keydown", (e) => {
+  if (!e.isTrusted) return; // a content script's keys never reach Workday's widget
   if (e.key === "ArrowDown" && shown().length) { active = Math.min(active + 1, shown().length - 1); paint(); return; }
   if (e.key === "ArrowUp" && shown().length) { active = Math.max(active - 1, 0); paint(); return; }
   if (e.key !== "Enter") return;
-  if (shown().length && active >= 0) {
-    const c = shown()[active].textContent;
-    document.getElementById("skillsel").insertAdjacentHTML("beforeend", '<div data-automation-id="selectedItem">' + c + "</div>");
-    box.innerHTML = ""; skillIn.value = ""; active = -1;
-    return;
-  }
-  const q = skillIn.value.trim().toLowerCase();
-  box.innerHTML = "";
-  for (const c of CATALOG.filter((c) => q && c.toLowerCase().includes(q))) {
-    const o = document.createElement("div");
-    o.setAttribute("data-automation-id", "promptOption");
-    o.setAttribute("role", "option");
-    o.textContent = c;
-    box.appendChild(o);
-  }
-  active = shown().length ? 0 : -1;
-  paint();
+  if (shown().length && active >= 0) return addSkill(shown()[active].textContent);
+  search(skillIn.value);
 });
 document.getElementById("addsite").onclick = () => setTimeout(() => {
   const sites = document.querySelector(".sites");

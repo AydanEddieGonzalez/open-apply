@@ -68,23 +68,77 @@ OA.registerAdapter({
   // Escape first; click the button again only if the list really is still open (clicking it
   // blindly would re-open a list that Escape already closed).
   async closeListbox(btn) {
-    const isOpen = () => [...document.querySelectorAll("[role='listbox']")].some(OA.isVisible);
     OA.key(document.activeElement || document.body, "Escape");
     await OA.sleep(150);
-    if (isOpen()) {
+    if (this.menuOptions(btn).length) {
       btn.click();
       await OA.sleep(150);
     }
   },
 
-  // Types one value into a Workday search prompt, presses Enter, and picks the matching result.
+  // The menu a dropdown button opened: the list its aria-controls names, else the newest open list
+  // that isn't a pill list. Workday's picked answers are pills in a role=listbox (selectedItemList)
+  // too, so a page-wide lookup read a skill's or the phone code's pill as the dropdown's options.
+  menuFor(btn) {
+    const id = btn.getAttribute("aria-controls");
+    const own = id && document.getElementById(id);
+    if (own && OA.isVisible(own)) return own;
+    const lists = [...document.querySelectorAll("[role='listbox']")].filter(
+      (l) => OA.isVisible(l) && !l.matches("[data-automation-id='selectedItemList']") && !l.closest("[data-automation-id='selectedItemList'], [data-automation-id='selectedItem']") && !l.contains(btn)
+    );
+    return lists.pop() || null; // menus are added at the end of the page: the last one is the newest
+  },
+  menuOptions(btn) {
+    const list = this.menuFor(btn);
+    return list ? [...list.querySelectorAll("[role='option']")].filter((o) => OA.isVisible(o) && !OA.isNoItems(o)) : [];
+  },
+  async openMenu(btn) {
+    if (this.menuOptions(btn).length) return true;
+    btn.scrollIntoView({ block: "center" });
+    btn.click();
+    if (await OA.waitFor(() => this.menuOptions(btn).length, { timeout: 1200 })) return true;
+    // A bare click didn't open it: Workday's own handler, then a full press.
+    if (!OA.mainCall("click", btn)?.ok) OA.press(btn);
+    return !!(await OA.waitFor(() => this.menuOptions(btn).length, { timeout: 1500 }));
+  },
+  // Opens a dropdown button and picks the option matching value. The pick goes through Workday's own
+  // onClick handler first (a script's click on an option often doesn't register: the rows act on
+  // mouse-down), then a click, then a full press, each only while the last one didn't take. Done
+  // means the button now shows the option.
+  async pickListbox(btn, value) {
+    await this.openMenu(btn);
+    const opt = await OA.waitFor(() => {
+      const opts = this.menuOptions(btn);
+      const i = OA.matchOption(opts.map(OA.text), value);
+      return i >= 0 ? opts[i] : null;
+    }, { timeout: 3000 });
+    if (!opt) {
+      await this.closeListbox(btn);
+      return false;
+    }
+    const want = OA.norm(OA.text(opt));
+    const took = () => !!want && OA.norm(OA.text(btn)).includes(want);
+    const steps = [() => OA.mainCall("click", opt)?.ok, () => (opt.click(), true), () => (OA.press(opt), true)];
+    for (const step of steps) {
+      if (took()) break;
+      if (!opt.isConnected || !this.menuOptions(btn).includes(opt)) break; // the menu closed: something was picked
+      if (step()) await OA.waitFor(took, { timeout: 800 });
+    }
+    if (!took() && this.menuOptions(btn).length) await this.closeListbox(btn);
+    await OA.sleep(150);
+    return took();
+  },
+
+  // Searches one value in a Workday search prompt and picks the matching result.
   // strict (lists like skills): only an actual match counts. Otherwise a lone result is taken,
   // which suits single questions whose wording differs from the profile's answer.
-  // Workday takes two Enters: the first searches, the second picks the highlighted result (a click
-  // on the result doesn't always register). So: Enter, arrow to the matching result, Enter, and
-  // check that what got added is that result. Enter is only pressed once the site shows the match
-  // as highlighted (aria-selected / aria-activedescendant); without that marker the arrows are blind
-  // and Enter could add a different result, so the result is clicked instead.
+  // The search runs through the box's own React handler (workday-main.js): Workday doesn't see text
+  // typed from a content script, so a typed search came back "No Items.". Without the helper (or the
+  // handler) it's typed and Enter is pressed, as before.
+  // Picking: the result's own onClick handler first. Then Workday's two-Enter way: arrow to the
+  // matching result and press Enter, but only once the site shows it highlighted (aria-selected /
+  // aria-activedescendant); without that marker the arrows are blind and Enter could add a different
+  // result, so the result is pressed instead. Each only while the last one didn't take.
   async addPromptValue(inp, wrap, value, { strict = false } = {}) {
     // strict: the same skill, never a different one that starts the same ("React" is not
     // "React Native", "Java" is not "Java EE"). Adding those would claim a skill the user doesn't have.
@@ -106,19 +160,34 @@ OA.registerAdapter({
       return i >= 0 ? i : opts.length === 1 ? 0 : -1;
     };
 
+    // What the result list shows, as text: the results, or "No Items." (Workday's row for an empty
+    // search, which is never a result).
+    const listText = () => {
+      const opts = options();
+      return opts.length ? opts.map(OA.text).join("|") : this.saysNoItems(inp) ? "(no items)" : "";
+    };
+    const beforePicks = this.picks(wrap, inp);
     // The last search's results stay up until the new ones arrive: don't match against those.
-    const stale = options().map(OA.text).join("|");
-    OA.setNativeValue(inp, String(value), { commit: false });
-    key("Enter"); // 1st Enter: search
+    const stale = listText();
+    const viaReact = OA.mainCall("key", inp, { text: String(value), key: "Enter" });
+    if (!viaReact?.ok) {
+      OA.setNativeValue(inp, String(value), { commit: false });
+      key("Enter"); // 1st Enter: search
+    }
     let label = "";
+    let autoPicked = false;
     const t0 = Date.now();
-    // A new result list with no match that stays put a moment is the answer: no need to wait out
-    // the whole timeout (a long skills list waited 3 seconds for every skill the site lacks).
+    // A new result list with no match that stays put a while is the answer: no need to wait out the
+    // whole timeout. The search is a request to Workday's server (skillsearch?search=...), which can
+    // take seconds, and the list says "No Items." until it answers: so "No Items." only counts once
+    // it has stayed 3 seconds, a list of other results after 0.8.
     let noMatch = { list: "", since: 0 };
     let settled = false;
     const found = await OA.waitFor(() => {
+      // Workday adds a lone exact result by itself on Enter: that's a pick, checked below.
+      if (this.pickCount(wrap, inp) > before) return (autoPicked = true);
       const opts = options();
-      const list = opts.map(OA.text).join("|");
+      const list = listText();
       // (Unless the list stays the same a while: a search can come back with the same results.)
       if (stale && list === stale && Date.now() - t0 < 1000) return false;
       const i = pick(opts);
@@ -128,11 +197,19 @@ OA.registerAdapter({
       }
       // The last skill's results (often left open after a pick) never count as "no match" for this
       // one: a slow search would end the wait before its own results arrived.
-      if (!opts.length || list === stale) return false;
+      if (!list || list === stale) return false;
       if (noMatch.list !== list) noMatch = { list, since: Date.now() };
-      else if (Date.now() - noMatch.since > 800) settled = true; // (a slow search's placeholder row gets time to clear)
+      else if (Date.now() - noMatch.since > (list === "(no items)" ? 3000 : 800)) settled = true;
       return settled;
-    }, { timeout: 3000, interval: 100 });
+    }, { timeout: 7000, interval: 100 });
+    if (autoPicked) {
+      // Only this value counts. A different one Workday picked on its own ("React Native" for
+      // "React") is taken off again: it would claim something the user doesn't have.
+      const added = this.picks(wrap, inp).filter((t) => !beforePicks.includes(t));
+      if (!strict || !added.length || added.some((t) => same(t, value))) return true;
+      for (const t of added) await this.removePick(wrap, inp, t);
+      return false;
+    }
     if (!found || settled) {
       // No match: clear what was typed so the next value starts fresh.
       OA.setNativeValue(inp, "", { commit: false });
@@ -145,6 +222,23 @@ OA.registerAdapter({
     // Live Workday results are checkbox rows: picking one ticks it, and pressing it again UNticks it.
     // So a result already ticked counts as picked and is never pressed.
     if (target() && this.isChecked(target())) return true;
+    // Added means a new pick for this result, not just any new pick. Where the field doesn't show its
+    // picks as text (only the hidden "N items selected" count), a higher count after choosing this
+    // result is the sign.
+    const addedIt = () => {
+      const t = target();
+      if (t && this.isChecked(t)) return true; // the row's own checkbox: the surest sign
+      if (this.pickCount(wrap, inp) <= before) return false;
+      const texts = this.picks(wrap, inp);
+      return !texts.length || texts.some((t) => same(t, label) || same(t, value));
+    };
+    // 1. The result's own handler.
+    const first = target();
+    if (first && OA.mainCall("click", first)?.ok && (await OA.waitFor(addedIt, { timeout: 1500 }))) {
+      await OA.sleep(150);
+      return true;
+    }
+    if (addedIt()) return true;
     // Workday marks the highlighted result on its row (li menuItem data-automation-selected="true"),
     // others on the option itself (aria-selected) or the input (aria-activedescendant).
     const highlighted = () => {
@@ -170,16 +264,6 @@ OA.registerAdapter({
       key(!hl || opts.indexOf(hl) < opts.indexOf(t) ? "ArrowDown" : "ArrowUp");
       await OA.sleep(60);
     }
-    // Added means a new pick for this result, not just any new pick. Where the field doesn't show its
-    // picks as text (only the hidden "N items selected" count), a higher count after choosing this
-    // result is the sign.
-    const addedIt = () => {
-      const t = target();
-      if (t && this.isChecked(t)) return true; // the row's own checkbox: the surest sign
-      if (this.pickCount(wrap, inp) <= before) return false;
-      const texts = this.picks(wrap, inp);
-      return !texts.length || texts.some((t) => same(t, label) || same(t, value));
-    };
     let added = false;
     if (onTarget) {
       key("Enter"); // 2nd Enter: pick it
@@ -211,7 +295,24 @@ OA.registerAdapter({
     const found = own.length ? own : all;
     // A result is listed twice (the role=option row and the promptOption text inside it). Keep the
     // innermost: that's where a real click lands, and handlers on either one still hear it.
-    return found.filter((o) => !found.some((x) => x !== o && o.contains?.(x)));
+    // Workday's "No Items." row (an empty search) is never a result: a lone one was taken as the answer.
+    return found.filter((o) => !found.some((x) => x !== o && o.contains?.(x)) && !OA.isNoItems(o));
+  },
+  // The prompt's result list says "No Items." (its search found nothing).
+  saysNoItems(inp) {
+    const id = inp?.getAttribute?.("data-uxi-multiselect-id");
+    return [...document.querySelectorAll("[data-automation-id='promptOption'], [role='option']")].some(
+      (o) => OA.isNoItems(o) && OA.isVisible(o) && (!id || o.closest?.(`[data-associated-widget="${CSS.escape(id)}"], [data-uxi-multiselect-id="${CSS.escape(id)}"]`))
+    );
+  },
+  // Takes a pick off again (its pill's delete button), for a result Workday added on its own that
+  // isn't the user's.
+  async removePick(wrap, inp, text) {
+    const chip = this.chips(wrap, inp).find((c) => OA.text(c) === text);
+    const del = chip?.querySelector("[data-automation-id='DELETE_charm'], [data-automation-id*='delete' i], [aria-label*='delete' i], [aria-label*='remove' i], button");
+    if (!del) return false;
+    if (!OA.mainCall("click", del)?.ok) OA.press(del);
+    return !!(await OA.waitFor(() => !this.picks(wrap, inp).includes(text), { timeout: 1500 }));
   },
 
   // A result row that's ticked (live Workday: promptLeafNode data-automation-checked="Checked", a
@@ -269,30 +370,13 @@ OA.registerAdapter({
         required: /\*/.test(label) || btn.getAttribute("aria-required") === "true",
         el: btn,
         options: null, // read lazily
+        // Only this button's menu (menuFor): never another list's options or a pill list.
         readOptions: async () => {
-          btn.click();
-          const list = await OA.waitFor(() => document.querySelector("[role='listbox'] [role='option']"), { timeout: 2500 });
-          const labels = list ? [...document.querySelectorAll("[role='listbox'] [role='option']")].map(OA.text).filter(Boolean) : [];
+          const labels = (await this.openMenu(btn)) ? this.menuOptions(btn).map(OA.text).filter(Boolean) : [];
           await this.closeListbox(btn);
           return labels.slice(0, 80);
         },
-        apply: async (value) => {
-          btn.scrollIntoView({ block: "center" });
-          btn.click();
-          const ok = await OA.waitFor(() => {
-            const opts = [...document.querySelectorAll("[role='listbox'] [role='option']")].filter(OA.isVisible);
-            if (!opts.length) return null;
-            const idx = OA.matchOption(opts.map(OA.text), value);
-            return idx >= 0 ? opts[idx] : null;
-          }, { timeout: 3000 });
-          if (ok) {
-            ok.click();
-            await OA.sleep(250);
-            return true;
-          }
-          await this.closeListbox(btn);
-          return false;
-        },
+        apply: (value) => this.pickListbox(btn, value),
         hasValue: () => !!current() && !/^select( one)?$/i.test(current()),
       });
     });

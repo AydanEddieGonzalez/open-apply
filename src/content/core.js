@@ -314,6 +314,35 @@
     return bestScore >= 0.5 ? best : -1;
   };
 
+  // Asks the page-side helper (workday-main.js, Workday only) to call a widget's own React handler.
+  // { ok, how } or null when there's no helper (other sites) or no answer. The helper answers inside
+  // the dispatch, so the reply is already here when dispatchEvent returns.
+  OA.mainCall = (op, el, args = {}) => {
+    if (typeof document === "undefined" || !document.dispatchEvent || !el?.dataset) return null;
+    const id = Math.random().toString(36).slice(2);
+    let res = null;
+    const on = (e) => {
+      try {
+        const r = JSON.parse(e.detail);
+        if (r.id === id) res = r;
+      } catch {}
+    };
+    document.addEventListener("oa-wd-res", on);
+    try {
+      document.dispatchEvent(new CustomEvent("oa-wd-req", { detail: JSON.stringify({ id, op, sel: OA.mainSelector(el), ...args }) }));
+    } finally {
+      document.removeEventListener("oa-wd-res", on);
+    }
+    return res;
+  };
+  // A search list's placeholder row for an empty search ("No Items."), never an option to pick.
+  OA.isNoItems = (o) => /^(no (items|results|matches|options)( found)?|nothing found)\.?$/i.test(OA.text(o));
+  // A selector the helper can find el by (it can't be handed the element across worlds).
+  OA.mainSelector = (el) => {
+    if (!el.dataset.oaTarget) el.dataset.oaTarget = Math.random().toString(36).slice(2, 10);
+    return `[data-oa-target="${el.dataset.oaTarget}"]`;
+  };
+
   // The same skill, for lists where a near match would claim a skill the user doesn't have: equal,
   // or one is the other plus a bracketed qualifier ("Go" and "Go (Programming Language)"). Never a
   // longer name that starts the same ("React Native" for "React", "Java EE" for "Java").
