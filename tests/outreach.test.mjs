@@ -165,3 +165,11 @@ test("final #10, #11: the follow-up sees the first email; a shared school only w
   const e = outreachEmailPrompt({ job: JOB, profile: { school: "UC Berkeley", resumeText: "x" }, contact });
   assert.match(e.prompt, /only if the page above says/i);
 });
+
+test("job names in the pickers: a link saved as the title reads as a title", () => {
+  const { jobLabel } = OUT;
+  assert.equal(jobLabel({ title: "Software Engineer Intern", url: "https://x.co/1" }), "Software Engineer Intern");
+  assert.equal(jobLabel({ title: "https://ngc.wd1.myworkdayjobs.com/en-US/Northrop_Grumman_External_Site/job/United-States-Arizona-Chandler/XMLNAME-2027-Software-Engineering-Intern---Chandler_R10212345", url: "" }), "2027 Software Engineering Intern Chandler");
+  assert.equal(jobLabel({ title: "https://cambridgeassociates.wd5.myworkdayjobs.com/en-US/Handshake/job/Boston/Data-Science---AI-Engineer-Internship-Program_JR0000493/apply/applyManually", url: "" }), "Data Science AI Engineer Internship Program");
+  assert.equal(jobLabel({ title: "", url: "https://jobs.lever.co/acme/1234-abcd" }), "jobs.lever.co");
+});

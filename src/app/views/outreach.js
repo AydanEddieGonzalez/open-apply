@@ -4,10 +4,11 @@
 // sends email: Compose in Gmail opens a filled-in draft, and Mark as emailed records it. Contacts
 // live on each job's tracker entry (app.contacts), changed only through background messages.
 
-import { h, icon, send, toast, modal, field, pageTitle, timeAgo, busy } from "../ui.js";
+import { h, icon, send, toast, modal, field, pageTitle, timeAgo, busy, companyLogo } from "../ui.js";
+import { slug } from "./home.js";
 import { store } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
-import { groupContacts, gmailComposeUrl, settleNoReply, afterSave } from "../../lib/outreach.js";
+import { groupContacts, gmailComposeUrl, settleNoReply, afterSave, jobLabel } from "../../lib/outreach.js";
 
 const GROUPS = [
   ["due", "Follow up today"],
@@ -19,12 +20,9 @@ const GROUPS = [
 
 // The selected person, and what's typed but not saved yet (kept across re-renders: the page redraws
 // whenever the tracker changes, and a redraw mustn't eat a half-written email).
-// picked: the user chose this person (a click, or a link from the job page or tracker). Only then is
-// an email written on its own: opening the tab auto-selects someone, and that's not a request.
-const state = { url: null, id: null, mode: "first", picked: false };
-// A draft that failed (no key, no resume, an unusable answer) isn't retried on its own: each retry
-// would redraw the page and try again, in a loop of paid AI calls. Write email tries again.
-const failed = new Set(); // contactIds (+ ":f" for a follow-up)
+// An email is only written when the user presses Write email or Rewrite: never on opening the tab
+// or picking a person (each draft is a paid AI call, and a failed one must not retry by itself).
+const state = { url: null, id: null, mode: "first" };
 const typed = new Map(); // contactId -> { email?, subject?, body? }
 const drafting = new Set(); // contactIds with a draft being written
 
@@ -44,7 +42,7 @@ export async function render(ctx, params = []) {
   const now = Date.now();
   if (params[0] && params[1]) {
     const url = store.tracker.find((a) => jobKey(a.url) === params[0])?.url;
-    if (url && (state.url !== url || state.id !== params[1])) Object.assign(state, { url, id: params[1], mode: "first", picked: true });
+    if (url && (state.url !== url || state.id !== params[1])) Object.assign(state, { url, id: params[1], mode: "first" });
   }
   settleAll(now);
   const groups = groupContacts(store.tracker, now);
@@ -53,7 +51,6 @@ export async function render(ctx, params = []) {
   let sel = all.find((r) => r.contact.id === state.id && r.app.url === state.url) || null;
   if (!sel && all.length && (!state.id || !all.some((r) => r.contact.id === state.id))) {
     sel = all[0];
-    state.picked = false; // chosen by the page, not the user
   }
   if (sel) {
     state.url = sel.app.url;
@@ -101,12 +98,12 @@ function row(app, c, due, ctx) {
     class: "out-row" + (on ? " on" : ""),
     "aria-current": on ? "true" : null,
     onclick: () => {
-      Object.assign(state, { url: app.url, id: c.id, mode: "first", picked: true });
+      Object.assign(state, { url: app.url, id: c.id, mode: "first" });
       ctx.refresh();
     },
   },
     h("span", { class: "out-row-top" }, h("strong", {}, c.name), c.title ? h("span", { class: "muted" }, ` · ${c.title}`) : null),
-    h("span", { class: "out-row-mid" }, badge ? h("span", { class: "out-badge" }, badge) : null, h("span", { class: "muted small" }, `${app.company || ""}${app.title ? ` · ${app.title}` : ""}`)),
+    h("span", { class: "out-row-mid" }, badge ? h("span", { class: "out-badge" }, badge) : null, h("span", { class: "muted small" }, [app.company, jobLabel(app)].filter(Boolean).join(" · "))),
     h("span", { class: "muted small" }, statusLine(c, due))
   );
 }
@@ -150,13 +147,9 @@ function pane(app, c, due, ctx) {
   body.oninput = () => keep("body", body.value);
   body.onblur = save;
 
-  // No email yet for this person (or this follow-up): write one, if the user picked them and no
-  // earlier try failed. Otherwise Write email does it.
-  const failKey = c.id + (followUp ? ":f" : "");
-  const needsDraft = !d.body && !drafting.has(c.id) && c.status !== "Replied";
-  if (needsDraft && state.picked && !failed.has(failKey)) draft(app, c, followUp, ctx);
+  // No email yet for this person (or this follow-up): Write email writes one.
   const writeBtn = !d.body && !drafting.has(c.id) ? h("button", { class: "btn primary" }, icon("sparkle", "sm"), "Write email") : null;
-  if (writeBtn) writeBtn.onclick = () => (failed.delete(failKey), draft(app, c, followUp, ctx));
+  if (writeBtn) writeBtn.onclick = () => draft(app, c, followUp, ctx);
 
   const current = () => ({ to: email.value.trim(), subject: subject.value.trim(), body: body.value });
   const compose = h("button", { class: "btn primary" }, icon("mail", "sm"), "Compose in Gmail");
@@ -223,7 +216,7 @@ function pane(app, c, due, ctx) {
         h("div", { class: "small" },
           kindLabel(c) ? h("span", { class: "out-badge" }, kindLabel(c)) : null,
           c.source ? h("a", { href: c.source, target: "_blank", rel: "noopener noreferrer", class: "out-source" }, "Where they were found ", icon("external", "sm")) : null,
-          h("span", { class: "muted" }, ` · For ${app.title || "this job"}`)
+          h("span", { class: "muted" }, ` · For ${jobLabel(app)}`)
         )
       ),
       h("span", { class: "out-status" }, c.status)
@@ -241,26 +234,61 @@ function pane(app, c, due, ctx) {
 function draft(app, c, followUp, ctx) {
   drafting.add(c.id);
   send("outreachDraft", { url: app.url, contactId: c.id, followUp: !!followUp })
-    .catch((e) => {
-      failed.add(c.id + (followUp ? ":f" : ""));
-      toast(e.message, "err");
-    })
+    .catch((e) => toast(e.message, "err"))
     .finally(() => {
       drafting.delete(c.id);
       ctx.refresh();
     });
 }
 
-// Tracked jobs, newest first, for the pickers.
-const jobOptions = () =>
-  [...store.tracker].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map((a) => h("option", { value: a.url }, `${a.company || "?"} · ${a.title || a.url}`));
+// The job picker in both dialogs: your tracked jobs, newest first, as the dashboard's own rows
+// (company tile, title, company, stage) with a search box, instead of a plain dropdown.
+// pick.value is the selected job's url.
+function jobPicker() {
+  const jobs = [...store.tracker].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const pick = { value: jobs[0]?.url || "" };
+  const search = h("input", { type: "search", class: "jp-search", placeholder: "Search your jobs", "aria-label": "Search your jobs" });
+  const list = h("div", { class: "jp-list", role: "listbox", "aria-label": "Job" });
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = jobs.filter((a) => !q || `${jobLabel(a)} ${a.company || ""}`.toLowerCase().includes(q));
+    list.replaceChildren(
+      ...(shown.length
+        ? shown.map((a) => {
+            const on = a.url === pick.value;
+            const people = (a.contacts || []).length;
+            return h("button", {
+              type: "button",
+              class: "jp-row" + (on ? " on" : ""),
+              role: "option",
+              "aria-selected": String(on),
+              "data-url": a.url,
+              onclick: () => ((pick.value = a.url), draw()),
+            },
+              companyLogo(a.company || jobLabel(a), "sm", { url: a.url, logo: !!a.company }),
+              h("span", { class: "jp-text" },
+                h("strong", {}, jobLabel(a)),
+                h("span", { class: "muted small" }, [a.company, people ? `${people} ${people === 1 ? "person" : "people"}` : ""].filter(Boolean).join(" · "))
+              ),
+              h("span", { class: "jp-stage" }, h("span", { class: "stage-dot s-" + slug(a.status), "aria-hidden": "true" }), a.status),
+              on ? icon("check", "sm") : null
+            );
+          })
+        : [h("div", { class: "muted small jp-empty" }, "No jobs match.")])
+    );
+  };
+  search.oninput = draw;
+  draw();
+  pick.el = h("div", { class: "jp" }, search, list);
+  return pick;
+}
 
 function findDialog(btn, ctx) {
   if (!store.tracker.length) return toast("Track a job first: save one from Jobs or Matches, or add it in the Tracker.", "err");
-  const pick = h("select", { "aria-label": "Job" }, jobOptions());
+  const pick = jobPicker();
   const body = h("div", { class: "stack" },
     h("p", { class: "muted" }, "Your AI searches the web for a recruiter, the likely hiring manager, someone on the team, and alumni of your school. Each person comes with the page they were found on. Emails are a best guess until you confirm them."),
-    field("Job", pick)
+    h("div", { class: "field" }, h("span", {}, "Job"), pick.el)
   );
   modal("Find people for a job", body, [
     {
@@ -275,7 +303,7 @@ function findDialog(btn, ctx) {
           const added = (next?.contacts || []).length - before;
           toast(added ? `Found ${added} ${added === 1 ? "person" : "people"}.` : "No new people found for that job. Try adding someone you know.", added ? "ok" : "");
           const first = next?.contacts?.[before];
-          if (first) Object.assign(state, { url, id: first.id, mode: "first", picked: false });
+          if (first) Object.assign(state, { url, id: first.id, mode: "first" });
           ctx.refresh();
         });
       },
@@ -285,12 +313,12 @@ function findDialog(btn, ctx) {
 
 function addDialog(btn, ctx) {
   if (!store.tracker.length) return toast("Track a job first: save one from Jobs or Matches, or add it in the Tracker.", "err");
-  const pick = h("select", { "aria-label": "Job" }, jobOptions());
+  const pick = jobPicker();
   const name = h("input", { name: "name", placeholder: "Full name", "aria-label": "Name" });
   const link = h("input", { name: "link", type: "url", placeholder: "https://… (optional)", "aria-label": "Profile link" });
   const body = h("div", { class: "stack" },
     h("p", { class: "muted" }, "Someone you already know of at the company. Your AI looks up their role; a profile link helps."),
-    field("Job", pick),
+    h("div", { class: "field" }, h("span", {}, "Job"), pick.el),
     field("Name", name),
     field("Profile link", link)
   );
@@ -308,7 +336,7 @@ function addDialog(btn, ctx) {
           const before = (store.tracker.find((a) => a.url === url)?.contacts || []).length;
           const next = await send("outreachAdd", { url, name: name.value.trim(), profileUrl: link.value.trim() });
           const first = next?.contacts?.[before];
-          if (first) Object.assign(state, { url, id: first.id, mode: "first", picked: false });
+          if (first) Object.assign(state, { url, id: first.id, mode: "first" });
           else toast("They're already on your list for that job.");
           ctx.refresh();
         });
