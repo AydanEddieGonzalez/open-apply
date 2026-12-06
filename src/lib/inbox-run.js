@@ -4,7 +4,7 @@
 
 import { parseFeed, printViewToText, matchEntry, decideMove, aiMovePatch } from "./inbox.js";
 import { inboxReplyPrompt } from "./prompts.js";
-import { contactReplies, withContactStatus } from "./outreach.js";
+import { contactReplies, withContactStatus, repliedFromEntry } from "./outreach.js";
 import { complete, parseJSONLoose, LLMError } from "./llm.js";
 import { getSettings, getTracker, applyTrackerChange, withLock, getInboxState, updateInboxState } from "./storage.js";
 
@@ -106,9 +106,9 @@ export function runInboxCheck({ fetchFn = fetch, now = Date.now() } = {}) {
       for (const r of contactReplies(entry, await getTracker())) {
         const changed = await applyTrackerChange(r.url, (app) => {
           const i = (app.contacts || []).findIndex((c) => c.id === r.contactId);
-          if (i < 0 || app.contacts[i].status === "Replied") return null;
+          if (i < 0 || app.contacts[i].status === "Replied" || repliedFromEntry(app.contacts[i], entry.id)) return null;
           const contacts = [...app.contacts];
-          contacts[i] = { ...withContactStatus(contacts[i], "Replied", now, { ai: true }), repliedBy: { from: entry.fromEmail, subject: entry.subject, at: now, id: entry.id } };
+          contacts[i] = { ...withContactStatus(contacts[i], "Replied", now, { ai: true, entryId: entry.id }), repliedBy: { from: entry.fromEmail, subject: entry.subject, at: now, id: entry.id } };
           return { contacts };
         }, now);
         if (changed) replies++;

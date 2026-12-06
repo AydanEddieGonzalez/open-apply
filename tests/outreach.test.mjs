@@ -16,6 +16,7 @@ const {
   contactReplies,
   undoContactReply,
 } = await import("../src/lib/outreach.js");
+const OUT = await import("../src/lib/outreach.js");
 
 const DAY = 86400000;
 const T0 = Date.UTC(2026, 11, 1);
@@ -125,4 +126,42 @@ test("email prompt: only the job, the resume, and what the source says", () => {
   const f = outreachEmailPrompt({ job: JOB, profile: { resumeText: "x" }, contact, followUp: true });
   assert.match(f.prompt, /follow-up/i);
   assert.match(f.prompt, /70 words/);
+});
+
+// ---------- Final review fixes ----------
+test("final #2: Gmail link fits for accented, CJK, and emoji bodies, never splitting a character", () => {
+  for (const body of ["é".repeat(2000), "a😀".repeat(900), "你好，我对这个职位很感兴趣。".repeat(30), "x".repeat(1700) + "😀".repeat(40)]) {
+    const url = gmailComposeUrl({ to: "a@b.co", subject: "Hi", body });
+    assert.ok(url.length <= 1800, String(url.length));
+    const sent = decodeURIComponent(url.split("&body=")[1]);
+    assert.ok(sent.length > 100, `kept most of the body (${sent.length})`);
+    assert.ok(body.startsWith(sent), "a prefix of the body, cut on a whole character");
+  }
+});
+
+test("final #5: two different people on the same team page are both kept", () => {
+  const out = mergeFound([], [
+    { name: "Ana Ruiz", source: "https://acme.com/team" },
+    { name: "Ben Ito", source: "https://acme.com/team" },
+    { name: "Ana  Ruiz", source: "https://acme.com/other" },
+    { name: "A. Ruiz", source: "https://www.linkedin.com/in/anaruiz" },
+    { name: "Ana R.", source: "https://www.linkedin.com/in/anaruiz/" },
+  ], 1);
+  assert.deepEqual(out.map((c) => c.name), ["Ana Ruiz", "Ben Ito", "A. Ruiz"], "same name or same profile page is one person; a shared team page isn't");
+});
+
+test("final #7: after a save, only what was sent is cleared", () => {
+  const { afterSave } = OUT;
+  assert.deepEqual(afterSave({ subject: "New sub", body: "Body v2" }, { body: "Body v1" }), { subject: "New sub", body: "Body v2" }, "typed after sending: kept");
+  assert.equal(afterSave({ body: "Body v1" }, { body: "Body v1" }), null, "nothing new: cleared");
+  assert.deepEqual(afterSave({ body: "Body v1", email: "x@y.z" }, { body: "Body v1" }), { email: "x@y.z" });
+});
+
+test("final #10, #11: the follow-up sees the first email; a shared school only when the page says so", () => {
+  const contact = { name: "Maya Chen", kind: "alum", sourceNote: "Engineer on the ranking team.", draft: { subject: "First subject", body: "First email body here." } };
+  const f = outreachEmailPrompt({ job: JOB, profile: { school: "UC Berkeley", resumeText: "x" }, contact, followUp: true });
+  assert.match(f.prompt, /First email body here\./);
+  assert.match(f.prompt, /Re: First subject/);
+  const e = outreachEmailPrompt({ job: JOB, profile: { school: "UC Berkeley", resumeText: "x" }, contact });
+  assert.match(e.prompt, /only if the page above says/i);
 });

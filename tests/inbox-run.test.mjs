@@ -318,3 +318,17 @@ test("a contact's reply still goes through the job step, and is counted once", a
   await run();
   assert.equal((await getTracker())[0].contacts[0].history.filter((h) => h.status === "Replied").length, 1, "no second entry");
 });
+
+test("final #3: an Inbox reply you undid isn't marked again on the next check", async () => {
+  delete store.settings.keys; // no key: the email stays unprocessed, so it's read again every check
+  store.tracker[0].contacts = [priya()];
+  feeds[0] = feedOf([{ id: "18c2f0a1b2c3d4fd", fromName: "Priya Shah", fromEmail: "priya.shah@acme.com", subject: "Your application to Acme & Co", snippet: "Let's talk" }]);
+  await run();
+  const { undoContactReply } = await import("../src/lib/outreach.js");
+  const t = await getTracker();
+  t[0].contacts[0] = undoContactReply(t[0].contacts[0]);
+  store.tracker = t;
+  const last = await run();
+  assert.equal(last.replies, 0);
+  assert.equal((await getTracker())[0].contacts[0].status, "Emailed", "the undo sticks");
+});

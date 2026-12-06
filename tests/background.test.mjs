@@ -618,3 +618,22 @@ test("outreach: adding someone needs a tracked job", async () => {
   store.tracker = [];
   await assert.rejects(send({ type: "outreachAdd", url: "https://jobs.lever.co/acme/11", name: "Priya Shah" }), /Pick one of your tracked jobs/);
 });
+
+test("final #4: Add someone keeps the person on the user's profile link when the search cites nothing usable", async () => {
+  store.settings = SETTINGS;
+  const url = "https://jobs.lever.co/acme/12";
+  store.tracker = [{ url, title: "ML Intern", company: "Acme", status: "Applied", history: [] }];
+  reply(JSON.stringify({ people: [{ name: "Dan Ortiz", title: "Engineering Manager", kind: "hiring-manager", source: "" }] }));
+  const app = await send({ type: "outreachAdd", url, name: "Dan Ortiz", profileUrl: "https://www.linkedin.com/in/danortiz" });
+  assert.deepEqual(app.contacts.map((c) => [c.name, c.title, c.source]), [["Dan Ortiz", "Engineering Manager", "https://www.linkedin.com/in/danortiz"]]);
+});
+
+test("final #11: an 'alum' label without a school on the profile is dropped", async () => {
+  store.settings = SETTINGS;
+  store.profile = { firstName: "Ay", resumeText: "x" }; // no school
+  const url = "https://jobs.lever.co/acme/13";
+  store.tracker = [{ url, title: "ML Intern", company: "Acme", status: "Applied", history: [] }];
+  reply(JSON.stringify({ people: [{ name: "Maya Chen", title: "ML Engineer", kind: "alum", source: "https://acme.example/maya" }] }));
+  const app = await send({ type: "outreachFind", url, job: { title: "ML Intern", company: "Acme" } });
+  assert.equal(app.contacts[0].kind, "other");
+});

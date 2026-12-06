@@ -81,13 +81,18 @@ const normName = (s) => namePart(String(s || "").replace(/\s+/g, " ").split(" ")
 const isWebUrl = (u) => /^https?:\/\/\S+$/i.test(String(u || "").trim());
 const normUrl = (u) => String(u || "").trim().replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase();
 
+// A page about one person (a profile), as opposed to a team page or article naming several.
+const isProfileUrl = (u) => /linkedin\.com\/in\/[^/?#]+/i.test(String(u || ""));
+
 // Search results added to the contacts a job already has. A person without a web source is never
-// kept (no invented people); one already there (same name, or same source page) isn't added twice.
+// kept (no invented people); one already there (same name, or the same profile page) isn't added
+// twice. Two people cited from one team page or article are two people.
 export function mergeFound(existing = [], people = [], now = Date.now()) {
   const out = [...existing];
   for (const p of people || []) {
     if (!p || !String(p.name || "").trim() || !isWebUrl(p.source)) continue;
-    const dup = out.some((c) => normName(c.name) === normName(p.name) || normUrl(c.source) === normUrl(p.source));
+    const samePage = (a, b) => isProfileUrl(a) && normUrl(a) === normUrl(b);
+    const dup = out.some((c) => normName(c.name) === normName(p.name) || samePage(c.source, p.source) || (c.profileUrl && samePage(c.profileUrl, p.source)));
     if (dup) continue;
     out.push(newContact({ ...p, source: String(p.source).trim() }, now));
   }
@@ -114,27 +119,43 @@ export function groupContacts(tracker = [], now = Date.now()) {
 
 // A Gmail compose window, filled in, for the user to send. Gmail drops links much longer than
 // ~2000 characters, so the body is trimmed to fit (Copy has the full text).
+// The cut is measured on the encoded text (an accented letter, CJK, or emoji takes 6-12 encoded
+// characters) and falls between whole characters (never inside an emoji's surrogate pair).
 const MAX_URL = 1800;
 export function gmailComposeUrl({ to = "", subject = "", body = "", accountIndex = 0 } = {}) {
   const head = `https://mail.google.com/mail/u/${Number(accountIndex) || 0}/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=`;
-  let text = String(body);
-  let url = head + encodeURIComponent(text);
-  while (url.length > MAX_URL && text.length) {
-    text = text.slice(0, Math.max(0, text.length - Math.ceil((url.length - MAX_URL) / 3) - 1));
-    url = head + encodeURIComponent(text);
+  const chars = Array.from(String(body));
+  const fits = (n) => head.length + encodeURIComponent(chars.slice(0, n).join("")).length <= MAX_URL;
+  if (fits(chars.length)) return head + encodeURIComponent(chars.join(""));
+  let lo = 0;
+  let hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
   }
-  return url;
+  return head + encodeURIComponent(chars.slice(0, lo).join(""));
+}
+
+// What's still unsaved after a save: keys typed since what was sent (blur-save is async, and the
+// user may already be typing in the next box). null when nothing is left.
+export function afterSave(typedNow = {}, sent = {}) {
+  const left = Object.fromEntries(Object.entries(typedNow || {}).filter(([k, v]) => sent[k] !== v));
+  return Object.keys(left).length ? left : null;
 }
 
 // Contacts an Inbox email came from (its sender is their address). Ones already Replied are left
-// alone, so a second email doesn't add a second entry.
+// alone, so a second email doesn't add a second entry, and so is a contact this same email already
+// marked once (history entryId), even if the user undid it: an email left unprocessed for the job
+// step is read again every check, and the undo must stick.
+export const repliedFromEntry = (c, entryId) => !!entryId && (c.history || []).some((h) => h.entryId === entryId);
 export function contactReplies(entry, tracker = []) {
   const from = String(entry?.fromEmail || "").trim().toLowerCase();
   if (!from) return [];
   const out = [];
   for (const app of tracker) {
     for (const c of app.contacts || []) {
-      if (c.status !== "Replied" && String(c.email || "").trim().toLowerCase() === from) out.push({ url: app.url, contactId: c.id });
+      if (c.status !== "Replied" && !repliedFromEntry(c, entry.id) && String(c.email || "").trim().toLowerCase() === from) out.push({ url: app.url, contactId: c.id });
     }
   }
   return out;

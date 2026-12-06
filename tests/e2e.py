@@ -118,6 +118,7 @@ llm_calls = []
 llm_models = []
 saved_hints = []  # (question, savedAnswer, options) the AI was asked to map to an option
 outreach_searches = []  # per people search: whether the request carried a web search tool
+outreach_broken_drafts = []  # one per draft request for "Broken Draft" (always fails)
 
 PARSED_RESUME = {
     "firstName": "Aydan", "lastName": "Gonzalez", "email": "aydan@example.com",
@@ -168,8 +169,13 @@ def mock_anthropic(route):
             {"name": "Maya Chen", "title": "ML Engineer", "kind": "alum", "source": "https://acme.example/blog/ranking", "sourceNote": "Wrote about Acme's ranking models."},
             {"name": "Made Up", "title": "Manager", "kind": "hiring-manager"},
         ], "emailPattern": "first.last"})
+    elif prompt.startswith("Look up Broken Draft"):
+        text = json.dumps({"people": [{"name": "Broken Draft", "title": "Recruiter", "kind": "recruiter", "source": "https://acme.example/broken"}]})
     elif prompt.startswith("Look up "):
         text = json.dumps({"people": [{"name": "Dan Ortiz", "title": "Engineering Manager", "kind": "hiring-manager", "source": "https://acme.example/dan", "sourceNote": "Runs the ML platform team."}]})
+    elif prompt.startswith("Write a cold email to Broken Draft"):
+        outreach_broken_drafts.append(1)
+        text = "Sorry, I can't help with that."  # not the JSON asked for: the draft fails
     elif prompt.startswith("Write a cold email") or prompt.startswith("Write a short follow-up"):
         text = json.dumps({"subject": "Fellow Bear interested in Acme's ML Intern role", "body": "Hi there,\n\nI build ML ranking systems in Python and PyTorch.\n\nThanks,\nAydan"})
     elif "Score how well this candidate fits" in prompt:
@@ -1147,12 +1153,34 @@ def main():
         app.wait_for_selector(".out-row:has-text('Dan Ortiz')", timeout=15000)
         check("Engineering Manager" in app.inner_text(".out-row:has-text('Dan Ortiz')"), "Add someone you know looks the person up")
         app.screenshot(path="/tmp/oa-app-outreach.png")
+        # Final review #1/#14: the tab never writes an email nobody asked for, and a failed draft
+        # isn't retried on its own (it looped, with paid AI calls).
+        app.goto(base + "#home"); app.goto(base + "#outreach"); app.wait_for_selector(".out-pane")
+        n_calls = len(llm_calls)
+        app.wait_for_timeout(1500)
+        check(len(llm_calls) == n_calls, f"opening the tab starts no AI call ({llm_calls[n_calls:]})")
+        app.click(".page-title-actions button:has-text('Add someone')")
+        app.wait_for_selector("dialog.modal input[name=name]")
+        app.select_option("dialog.modal select", ou_url)
+        app.fill("dialog.modal input[name=name]", "Broken Draft")
+        app.click("dialog.modal .modal-actions button:has-text('Add')")
+        app.wait_for_selector(".out-row:has-text('Broken Draft')", timeout=15000)
+        app.click(".out-row:has-text('Broken Draft')")
+        app.wait_for_timeout(4000)
+        check(len(outreach_broken_drafts) == 1, f"a draft that fails is tried once, not in a loop ({len(outreach_broken_drafts)} tries)")
+        check(app.locator(".out-pane button:has-text('Write email')").count() == 1, "and the pane offers Write email to try again")
+        # Final review #6: a reply that came some other way can be recorded by hand.
+        app.click(".out-row:has-text('Priya Shah')")
+        app.wait_for_selector(".out-pane button:has-text('Mark replied')")
+        app.click(".out-pane button:has-text('Mark replied')")
+        app.wait_for_selector(".out-group[data-group='replied'] .out-row:has-text('Priya Shah')", timeout=5000)
+        check(True, "Mark replied moves a person to Replied")
         # The tracker drawer lists the same people.
         app.goto(base + "#tracker"); app.wait_for_selector(".board")
         app.locator(".board-card", has_text="ML Intern").filter(has_text="Acme").first.click()
         app.wait_for_selector(".drawer:not(.entering)")
         people = app.inner_text(".drawer .people-section")
-        check("People" in people and "Priya Shah" in people and "Emailed" in people and "Dan Ortiz" in people, f"the tracker drawer lists the job's people ({people[:90]!r})")
+        check("People" in people and "Priya Shah" in people and "Replied" in people and "Dan Ortiz" in people, f"the tracker drawer lists the job's people ({people[:90]!r})")
         app.keyboard.press("Escape"); app.wait_for_timeout(400)
         # The job page shows them under People to reach, linked into Outreach. (Jobs page: Matches
         # leaves out tracked jobs, and a job with people is tracked.)

@@ -510,7 +510,7 @@ const handlers = {
     const school = profile.school || profile.education?.[0]?.school || "";
     const { system, prompt } = findPeoplePrompt({ job: full, school, want: 5 });
     const found = await completeJSON({ settings, system, prompt, maxTokens: 3000, webSearch: true });
-    return saveFoundPeople(url, found);
+    return saveFoundPeople(url, found, { school });
   },
   // "Add someone you know": one named person, looked up the same way. Without web search (or when
   // nothing turns up) a profile link the user gave stands as the source, on their word.
@@ -529,11 +529,18 @@ const handlers = {
       if (!profileUrl) throw e;
     }
     const people = peopleOf(found).slice(0, 1);
+    const webLink = /^https?:\/\//i.test(profileUrl);
+    // Found, but without a page to show for it: the user's own link stands as the source, on their word.
+    if (people.length && !/^https?:\/\//i.test(String(people[0].source || "").trim())) {
+      if (!webLink) throw new Error(`Couldn't find a page that shows ${name} at ${app.company || "that company"}. Add a link to their profile and try again.`);
+      people[0].source = profileUrl;
+    }
     if (!people.length) {
-      if (!/^https?:\/\//i.test(profileUrl)) throw new Error(`Couldn't find ${name} at ${app.company || "that company"}. Add a link to their profile and try again.`);
+      if (!webLink) throw new Error(`Couldn't find ${name} at ${app.company || "that company"}. Add a link to their profile and try again.`);
       people.push({ name, title: "", kind: "other", source: profileUrl, profileUrl });
     } else if (profileUrl) people[0].profileUrl = profileUrl;
-    return saveFoundPeople(url, { people, emailPattern: found?.emailPattern });
+    const profile = await getProfile();
+    return saveFoundPeople(url, { people, emailPattern: found?.emailPattern }, { school: profile.school || profile.education?.[0]?.school || "" });
   },
   async outreachDraft({ url, contactId, followUp = false }) {
     const app = await trackedApp(url);
@@ -1136,7 +1143,7 @@ const peopleOf = (found) => (Array.isArray(found?.people) ? found.people : Array
 
 // Search results onto the job's contacts: a guessed address (marked as a guess) for anyone the
 // pages didn't give one for, people without a source dropped (mergeFound), at most 5 per search.
-async function saveFoundPeople(url, found) {
+async function saveFoundPeople(url, found, { school = "" } = {}) {
   const app = await trackedApp(url);
   const domain = companyDomain(app?.company || "", app?.url || url);
   const pattern = typeof found?.emailPattern === "string" ? found.emailPattern : "";
@@ -1145,7 +1152,8 @@ async function saveFoundPeople(url, found) {
     return {
       name: String(p.name || "").trim(),
       title: String(p.title || "").trim(),
-      kind: PEOPLE_KINDS.has(p.kind) ? p.kind : "other",
+      // "alum" only means something next to the user's own school; without one it can't be claimed.
+      kind: PEOPLE_KINDS.has(p.kind) && (p.kind !== "alum" || school) ? p.kind : "other",
       source: String(p.source || "").trim(),
       sourceNote: String(p.sourceNote || "").slice(0, 600),
       profileUrl: p.profileUrl || "",

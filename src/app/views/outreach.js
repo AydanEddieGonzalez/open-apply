@@ -7,7 +7,7 @@
 import { h, icon, send, toast, modal, field, pageTitle, timeAgo, busy } from "../ui.js";
 import { store } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
-import { groupContacts, gmailComposeUrl, settleNoReply } from "../../lib/outreach.js";
+import { groupContacts, gmailComposeUrl, settleNoReply, afterSave } from "../../lib/outreach.js";
 
 const GROUPS = [
   ["due", "Follow up today"],
@@ -19,7 +19,12 @@ const GROUPS = [
 
 // The selected person, and what's typed but not saved yet (kept across re-renders: the page redraws
 // whenever the tracker changes, and a redraw mustn't eat a half-written email).
-const state = { url: null, id: null, mode: "first" };
+// picked: the user chose this person (a click, or a link from the job page or tracker). Only then is
+// an email written on its own: opening the tab auto-selects someone, and that's not a request.
+const state = { url: null, id: null, mode: "first", picked: false };
+// A draft that failed (no key, no resume, an unusable answer) isn't retried on its own: each retry
+// would redraw the page and try again, in a loop of paid AI calls. Write email tries again.
+const failed = new Set(); // contactIds (+ ":f" for a follow-up)
 const typed = new Map(); // contactId -> { email?, subject?, body? }
 const drafting = new Set(); // contactIds with a draft being written
 
@@ -38,15 +43,18 @@ function statusLine(c, due) {
 export async function render(ctx, params = []) {
   const now = Date.now();
   if (params[0] && params[1]) {
-    state.url = store.tracker.find((a) => jobKey(a.url) === params[0])?.url || state.url;
-    state.id = params[1];
+    const url = store.tracker.find((a) => jobKey(a.url) === params[0])?.url;
+    if (url && (state.url !== url || state.id !== params[1])) Object.assign(state, { url, id: params[1], mode: "first", picked: true });
   }
   settleAll(now);
   const groups = groupContacts(store.tracker, now);
   const total = GROUPS.reduce((n, [k]) => n + groups[k].length, 0);
   const all = GROUPS.flatMap(([k]) => groups[k].map((r) => ({ ...r, due: k === "due" })));
   let sel = all.find((r) => r.contact.id === state.id && r.app.url === state.url) || null;
-  if (!sel && all.length && !state.id) sel = all[0];
+  if (!sel && all.length && (!state.id || !all.some((r) => r.contact.id === state.id))) {
+    sel = all[0];
+    state.picked = false; // chosen by the page, not the user
+  }
   if (sel) {
     state.url = sel.app.url;
     state.id = sel.contact.id;
@@ -93,9 +101,7 @@ function row(app, c, due, ctx) {
     class: "out-row" + (on ? " on" : ""),
     "aria-current": on ? "true" : null,
     onclick: () => {
-      state.url = app.url;
-      state.id = c.id;
-      state.mode = "first";
+      Object.assign(state, { url: app.url, id: c.id, mode: "first", picked: true });
       ctx.refresh();
     },
   },
@@ -123,8 +129,14 @@ function pane(app, c, due, ctx) {
     if (now.subject !== undefined) text.subject = now.subject;
     if (now.body !== undefined) text.body = now.body;
     if (Object.keys(text).length) patch.draft = followUp ? { followUp: { ...(c.draft?.followUp || {}), ...text } } : text;
+    const sent = { ...now };
     send("outreachUpdate", { url: app.url, contactId: c.id, action: "edit", patch })
-      .then(() => typed.delete(c.id))
+      .then(() => {
+        // Only what was sent is saved; anything typed meanwhile (the next box) stays.
+        const left = afterSave(typed.get(c.id), sent);
+        if (left) typed.set(c.id, left);
+        else typed.delete(c.id);
+      })
       .catch((e) => toast(e.message, "err"));
   };
 
@@ -138,8 +150,13 @@ function pane(app, c, due, ctx) {
   body.oninput = () => keep("body", body.value);
   body.onblur = save;
 
-  // No email yet for this person (or this follow-up): write one now.
-  if (!d.body && !drafting.has(c.id) && c.status !== "Replied") draft(app, c, followUp, ctx);
+  // No email yet for this person (or this follow-up): write one, if the user picked them and no
+  // earlier try failed. Otherwise Write email does it.
+  const failKey = c.id + (followUp ? ":f" : "");
+  const needsDraft = !d.body && !drafting.has(c.id) && c.status !== "Replied";
+  if (needsDraft && state.picked && !failed.has(failKey)) draft(app, c, followUp, ctx);
+  const writeBtn = !d.body && !drafting.has(c.id) ? h("button", { class: "btn primary" }, icon("sparkle", "sm"), "Write email") : null;
+  if (writeBtn) writeBtn.onclick = () => (failed.delete(failKey), draft(app, c, followUp, ctx));
 
   const current = () => ({ to: email.value.trim(), subject: subject.value.trim(), body: body.value });
   const compose = h("button", { class: "btn primary" }, icon("mail", "sm"), "Compose in Gmail");
@@ -147,7 +164,10 @@ function pane(app, c, due, ctx) {
     const m = current();
     if (!m.body.trim()) return toast("Write the email first.", "err");
     save();
-    window.open(gmailComposeUrl({ ...m, accountIndex: store.settings.inboxAccount?.index || 0 }), "_blank");
+    const url = gmailComposeUrl({ ...m, accountIndex: store.settings.inboxAccount?.index || 0 });
+    window.open(url, "_blank");
+    // Gmail drops very long links, so a long email is shortened in the link.
+    if (decodeURIComponent(url.split("&body=")[1] || "").length < m.body.length) toast("The email was too long for a Gmail link, so it was shortened. Use Copy for the full text.", "", 7000);
     send("outreachUpdate", { url: app.url, contactId: c.id, action: "composed" }).catch(() => {});
   };
   const copy = h("button", { class: "btn" }, "Copy");
@@ -180,6 +200,10 @@ function pane(app, c, due, ctx) {
     c.status === "Found" ? act("emailed", "Mark as emailed")
     : followUp && c.status === "Emailed" ? act("followedUp", "Mark followed up")
     : null;
+  // A reply that came another way (a call, LinkedIn, Inbox check off): recorded by hand, so the
+  // person doesn't drift to No reply.
+  const replied = ["Emailed", "Followed up", "No reply"].includes(c.status) ? h("button", { class: "btn" }, "Mark replied") : null;
+  if (replied) replied.onclick = () => busy(replied, "Saving…", () => send("outreachUpdate", { url: app.url, contactId: c.id, action: "status", patch: { status: "Replied" } }));
   const writeFollowUp = c.status === "Emailed" && !followUp ? h("button", { class: "btn" }, "Write follow-up") : null;
   if (writeFollowUp) writeFollowUp.onclick = () => ((state.mode = "followUp"), ctx.refresh());
   const last = (c.history || []).at(-1);
@@ -210,14 +234,17 @@ function pane(app, c, due, ctx) {
     field("To", h("div", { class: "out-to" }, email, c.emailGuessed ? h("span", { class: "muted small" }, "unverified guess") : null)),
     field("Subject", subject),
     field("Email", body),
-    h("div", { class: "out-actions" }, compose, copy, rewrite, main, writeFollowUp, undo, h("span", { class: "grow" }), remove)
+    h("div", { class: "out-actions" }, writeBtn || compose, writeBtn ? null : copy, writeBtn ? null : rewrite, main, replied, writeFollowUp, undo, h("span", { class: "grow" }), remove)
   );
 }
 
 function draft(app, c, followUp, ctx) {
   drafting.add(c.id);
   send("outreachDraft", { url: app.url, contactId: c.id, followUp: !!followUp })
-    .catch((e) => toast(e.message, "err"))
+    .catch((e) => {
+      failed.add(c.id + (followUp ? ":f" : ""));
+      toast(e.message, "err");
+    })
     .finally(() => {
       drafting.delete(c.id);
       ctx.refresh();
@@ -248,7 +275,7 @@ function findDialog(btn, ctx) {
           const added = (next?.contacts || []).length - before;
           toast(added ? `Found ${added} ${added === 1 ? "person" : "people"}.` : "No new people found for that job. Try adding someone you know.", added ? "ok" : "");
           const first = next?.contacts?.[before];
-          if (first) Object.assign(state, { url, id: first.id, mode: "first" });
+          if (first) Object.assign(state, { url, id: first.id, mode: "first", picked: false });
           ctx.refresh();
         });
       },
@@ -281,7 +308,7 @@ function addDialog(btn, ctx) {
           const before = (store.tracker.find((a) => a.url === url)?.contacts || []).length;
           const next = await send("outreachAdd", { url, name: name.value.trim(), profileUrl: link.value.trim() });
           const first = next?.contacts?.[before];
-          if (first) Object.assign(state, { url, id: first.id, mode: "first" });
+          if (first) Object.assign(state, { url, id: first.id, mode: "first", picked: false });
           else toast("They're already on your list for that job.");
           ctx.refresh();
         });
