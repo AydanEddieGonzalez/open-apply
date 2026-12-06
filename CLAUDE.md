@@ -56,6 +56,8 @@ src/lib/csv.js             tracker CSV export (shared by dashboard + side panel;
 src/lib/answers.js         Common questions (profile.answers): built-in list, question matching, merging answers learned on submit
 src/lib/guide.js           walkthrough + reminders (pure): setupSteps (Home checklist), TOUR steps, tourStep, reminders(), panelTip()
 src/app/guide-ui.js        dashboard walkthrough (welcome, pop-over on [data-tour] anchors), corner reminder card, reminderCard for Home
+src/lib/outreach.js        Outreach rules (pure): contact stages, follow-up timing, email guesses, mergeFound, groupContacts, gmailComposeUrl, contactReplies, undoContactReply
+src/app/views/outreach.js  the inbox-style Outreach tab (people left, email right)
 src/lib/tracker.js         tracker stages (Saved -> Applied -> Screen -> Interviewing -> Offer -> Accepted, Rejected, Archived), status history, job paths, Sankey flow data, pipeline stats
 tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
 tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scripts into a fake window
@@ -129,6 +131,25 @@ The queue lives in `chrome.storage.local.queue`. `advanceQueue()` creates the ta
 
 ### Inbox check
 Opt-in (Settings -> Inbox check, `settings.inboxCheck`). It reads Gmail through the browser's own login: `fetch` with `credentials: "include"` from the service worker to `mail.google.com/mail/u/N/feed/atom` (unread list) and, only for entries matched to a tracked company, the print view (`?ui=2&view=pt&th=ID`). It needs the optional host permission `https://mail.google.com/*`; `checkInbox()` in `background.js` verifies it before every run (no permission means `lastCheck` says "Allow Gmail access in Settings."). An hourly `inboxCheck` alarm runs it, with a catch-up on startup. Home and Tracker have a **Check email** button (`checkEmailButton` in ui.js) that runs it now (`inboxCheckNow`) and toasts what it found. With Inbox check off, the button goes to `#profile/settings/inbox` instead, since the Gmail permission can only be granted from Settings' toggle. Only matched emails reach the AI: an ATS sender plus the company name, or a sender on the company's domain plus a hiring signal in the subject, snippet, or sender address (`hasHiringSignal`). The print view must name the entry's subject or sender (else it's a sign-in page and is skipped); the newest 4000 chars plus the feed snippet go via `inboxReplyPrompt` (fast model; the email is untrusted data). The AI must name the job's exact url. The move is decided again on the fresh entry inside the tracker lock (`applyTrackerChange`). Network/HTTP AI errors leave the email unprocessed for the next check; a bad answer marks it processed. Moves are only forward or to Rejected, only on `confidence: "high"`, never from Accepted, Archived, or Rejected. Each move adds an `aiChecks` entry and an `ai: true` history entry; `inboxUndo` pops it and marks that history entry `undone: true`, which `jobPath` skips. These Gmail endpoints are unofficial and for personal accounts, so every failure is soft (a `lastCheck` message, never a crash). Read-only: nothing is written to Gmail and no email bodies are stored. Gmail uses Trusted Types, so never parse its HTML with `DOMParser` or `innerHTML`. e2e loads a temp copy of the extension with the permission in `host_permissions`, since a headless run can't click the grant.
+
+### Outreach
+Design and plan: `docs/superpowers/specs/2026-12-05-outreach-design.md`, `docs/superpowers/plans/2026-12-05-outreach.md`.
+
+**Data.** People live on the job's tracker entry as `app.contacts`. Each has a source URL (required), an email or a guess (`emailGuessed`), a draft, a status (Found -> Emailed -> Followed up -> Replied, or No reply), and a history. Handlers `outreachFind` / `outreachAdd` / `outreachDraft` / `outreachUpdate` change them only through `applyTrackerChange` patching `contacts`, so the job's stage and `aiChecks` are never touched. Finding people for an untracked job saves it as Saved.
+
+**Search.** `complete({ webSearch: true })` (llm.js) uses each provider's own search tool:
+- Anthropic `web_search_20250305` (a `pause_turn` answer is continued);
+- OpenAI Responses API `web_search`;
+- Gemini `google_search` (no JSON mode).
+
+Prompts (`findPeoplePrompt`, `lookupPersonPrompt`, `outreachEmailPrompt`) include `TRUTH_RULE`, and a person without a source is dropped (`mergeFound`). LinkedIn URLs may be sources when the provider's search returns them or the user pastes one, but OpenApply never fetches linkedin.com.
+
+**Sending.** Nothing is sent by OpenApply. Compose in Gmail opens `mail.google.com/mail/u/N/?view=cm` and the user presses Mark as emailed.
+
+**Timing.**
+- A follow-up is due 7 days after Emailed (shown in the tab, plus a weekly Home reminder `outreach-follow-up:<week>`).
+- No reply comes 7 days after Followed up, settled when the tab loads.
+- The Inbox check marks a contact Replied by plain sender-address match. It needs no AI and runs without a key. It's recorded with `ai: true`, undone via `outreachUpdate` `undoReply`, and the email still goes on to the job-move AI step.
 
 ### Walkthrough and reminders
 State lives in `chrome.storage.local.guide` (`getGuide`/`updateGuide`, own lock): `tour` (null -> "new" -> "active" -> "done"), `step`, `replay`, `dismissed` (reminder id -> time), `used` (tailor, coverLetter, autopilot), `keyError`.

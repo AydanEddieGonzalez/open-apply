@@ -10,6 +10,7 @@
 - **Auto-apply queue**: paste a list of job links, and it opens, tailors, and fills each one in turn
 - **Review gate**: it **stops before submit** by default. Nothing gets sent until you click Submit on the page, or press **Submit application** in the side panel and confirm
 - **Tracker** with statuses and CSV export
+- **Outreach**: finds people to write to about a job (a recruiter, the likely hiring manager, someone on the team, alumni of your school) with your AI's web search, each with the page they were found on. It drafts a short email to each, opens it in Gmail for you to send, and tracks who you emailed, follow-ups, and replies
 - **Inbox check** (opt-in): once an hour, your AI reads replies from companies you applied to and moves the job in your tracker (Screen, Interviewing, Offer, or Rejected). Every move is flagged "Checked by AI" and can be undone
 - **Dashboard** with Matches, Jobs, Autopilot, Tracker, Documents, and Profile, plus a daily streak and keyword match on every job
 

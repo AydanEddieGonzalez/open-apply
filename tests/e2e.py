@@ -1147,6 +1147,38 @@ def main():
         app.wait_for_selector(".out-row:has-text('Dan Ortiz')", timeout=15000)
         check("Engineering Manager" in app.inner_text(".out-row:has-text('Dan Ortiz')"), "Add someone you know looks the person up")
         app.screenshot(path="/tmp/oa-app-outreach.png")
+        # The tracker drawer lists the same people.
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+        app.locator(".board-card", has_text="ML Intern").filter(has_text="Acme").first.click()
+        app.wait_for_selector(".drawer:not(.entering)")
+        people = app.inner_text(".drawer .people-section")
+        check("People" in people and "Priya Shah" in people and "Emailed" in people and "Dan Ortiz" in people, f"the tracker drawer lists the job's people ({people[:90]!r})")
+        app.keyboard.press("Escape"); app.wait_for_timeout(400)
+        # The job page shows them under People to reach, linked into Outreach. (Jobs page: Matches
+        # leaves out tracked jobs, and a job with people is tracked.)
+        made = sw.evaluate("""async () => {
+            const { jobsCache, tracker } = await chrome.storage.local.get(['jobsCache', 'tracker']);
+            const job = (jobsCache?.jobs || [])[0];
+            const c = { id: 'jp1', name: 'Rita Gomez', title: 'Recruiter', kind: 'recruiter', source: 'https://x.example/r', email: '', status: 'Found', history: [{ status: 'Found', at: Date.now() }] };
+            const key = (u) => u.replace(/^https?:\\/\\/(job-)?/, '').replace(/[?#].*$/, '').replace(/\\/$/, '');
+            const i = (tracker || []).findIndex((a) => key(a.url) === key(job.url));
+            const next = [...(tracker || [])];
+            if (i >= 0) next[i] = { ...next[i], contacts: [c] };
+            else next.unshift({ url: job.url, title: job.title, company: job.company, status: 'Saved', createdAt: Date.now(), history: [], contacts: [c] });
+            await chrome.storage.local.set({ tracker: next });
+            return { url: job.url, created: i < 0, title: job.title, company: job.company };
+        }""")
+        app.goto(base + "#jobs"); app.wait_for_selector(".jobs-page .job-row", timeout=15000)
+        app.fill(".jobs-page input[type=search]", made["title"])
+        app.wait_for_timeout(400)
+        app.locator(".jobs-page .job-row", has_text=made["company"]).first.click()
+        app.wait_for_selector(".out-mini", timeout=10000)
+        mini = app.inner_text(".out-mini")
+        href = app.get_attribute(".out-mini a.btn", "href") or ""
+        check("People to reach" in mini and "Rita Gomez" in mini and href.startswith("#outreach/") and href.endswith("/jp1"),
+              f"the job page lists People to reach with a link into Outreach ({mini[:80]!r}, {href})")
+        sw.evaluate("""async ({ url, created }) => { const { tracker } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: created ? tracker.filter((t) => t.url !== url) : tracker.map((t) => (t.url === url ? (({ contacts, ...rest }) => rest)(t) : t)) }); }""", made)
         sw.evaluate("""async (u) => { const { tracker } = await chrome.storage.local.get('tracker');
             await chrome.storage.local.set({ tracker: tracker.filter((t) => t.url !== u) }); }""", ou_url)
         app.goto(base + "#tracker"); app.wait_for_selector(".board")

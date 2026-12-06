@@ -81,6 +81,32 @@ function chip(ic, text) {
 }
 
 // ---------- Main ----------
+// "People to reach": the people you're writing to about this job (the Outreach tab), or a button to
+// find some. Finding people saves the job to the tracker, since contacts live on its entry.
+function outreachMini(job) {
+  const people = entryFor(job.url)?.contacts || [];
+  const link = (c) => `#outreach/${encodeURIComponent(jobKey(job.url))}/${c.id}`;
+  const find = h("button", { class: "btn" }, icon("outreach", "sm"), people.length ? "Find more people" : "Find people");
+  find.onclick = () =>
+    busy(find, "Finding people…", async () => {
+      const app = await send("outreachFind", { url: job.url, job: { title: job.title, company: job.company } });
+      const fresh = (app?.contacts || [])[people.length];
+      if (!fresh) return toast("No new people found for this job. You can add someone you know in Outreach.");
+      location.hash = link(fresh);
+    });
+  const emailed = people.filter((c) => c.status !== "Found").length;
+  return h("section", { class: "out-mini" },
+    h("div", { class: "out-mini-head" },
+      h("h2", {}, "People to reach"),
+      h("span", { class: "muted small" }, people.length ? `${people.length} found · ${emailed} emailed` : "A recruiter, the likely hiring manager, someone on the team, and alumni of your school")
+    ),
+    people.length
+      ? h("ul", { class: "people-list" }, people.slice(0, 5).map((c) => h("li", {}, h("strong", {}, c.name), c.title ? h("span", { class: "muted" }, ` · ${c.title}`) : null, h("span", { class: "people-status" }, c.status))))
+      : null,
+    h("div", { class: "out-mini-actions" }, find, people.length ? h("a", { class: "btn", href: link(people[0]) }, "Write in Outreach") : null)
+  );
+}
+
 export function renderJobDetail(job, { onHide } = {}) {
   const entry = entryFor(job.url);
   const applied = entry && APPLIED_STAGES.has(entry.status) && entry.status !== "Rejected";
@@ -163,6 +189,7 @@ export function renderJobDetail(job, { onHide } = {}) {
           h("div", {}, h("strong", {}, "Let Autopilot fill this one"), h("div", { class: "muted" }, "Queue it and OpenApply opens it, tailors your resume, and fills the form for your review.")),
           h("button", { class: "btn", onclick: () => addToAutopilot(job) }, "Add to Autopilot")
         ),
+        outreachMini(job),
         h("div", { class: "about-head" }, h("h2", {}, "About the job"), seg),
         about
       ),

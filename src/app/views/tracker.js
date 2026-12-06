@@ -127,6 +127,33 @@ function boardColumn(stage, apps, ctx) {
   return col;
 }
 
+// ---------- Outreach people ----------
+// The people you're writing to about this job (Outreach tab), with where each one stands. A reply
+// the Inbox check noticed can be undone here too.
+function peopleSection(a) {
+  const people = a.contacts || [];
+  if (!people.length) return null;
+  const open = (c) => `#outreach/${encodeURIComponent(jobKey(a.url))}/${c.id}`;
+  return h("section", { class: "people-section" },
+    h("div", { class: "drawer-sec-head" }, h("h3", {}, "People"), h("a", { class: "link", href: open(people[0]) }, "Open in Outreach")),
+    h("ul", { class: "people-list" },
+      people.map((c) => {
+        const last = (c.history || []).at(-1);
+        const byInbox = last?.ai && !last.undone;
+        const undo = byInbox ? h("button", { class: "link" }, "Undo") : null;
+        if (undo) undo.onclick = () => send("outreachUpdate", { url: a.url, contactId: c.id, action: "undoReply" }).then(() => toast("Moved back.")).catch((e) => toast(e.message, "err"));
+        return h("li", {},
+          h("a", { href: open(c) }, h("strong", {}, c.name)),
+          c.title ? h("span", { class: "muted" }, ` · ${c.title}`) : null,
+          h("span", { class: "people-status" }, c.status + (byInbox ? " (checked by your inbox)" : "")),
+          last?.at ? h("span", { class: "muted small" }, fmtDate(last.at)) : null,
+          undo
+        );
+      })
+    )
+  );
+}
+
 // ---------- Checked by AI ----------
 // When the inbox check moved a job, the card shows a small flag. Everything in it comes from an
 // email, so it is only ever set as text.
@@ -546,6 +573,7 @@ function drawer(a, ctx, { animate }) {
       h("dt", {}, "Last update"), h("dd", {}, fmtDate(a.updatedAt) || "–")
     ),
     lastCheck(a) ? h("section", { class: "ai-section" }, h("h3", {}, "Checked by AI"), aiDetails(a, ctx)) : null,
+    peopleSection(a),
     h("section", {}, h("div", { class: "drawer-sec-head" }, h("h3", {}, "Notes"), saved), notes),
     h("section", {}, h("h3", {}, "Timeline"),
       timeline.length
