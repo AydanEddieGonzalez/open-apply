@@ -1067,3 +1067,5 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   .out-side { position: static; max-height: none; }
   .out-side .out-list { max-height: 50vh; }
 }
+.out-filters { display: grid; gap: 10px; }
+.out-filters select { width: 100%; }

@@ -1240,6 +1240,23 @@ def main():
         check(app.get_attribute(".out-filter .filter-pill >> nth=1", "aria-pressed") == "true" and 0 < app.locator(".out-row").count() <= before_rows, "picking a job type shows only its people")
         app.locator(".out-filter .filter-pill").first.click(); app.wait_for_timeout(200)
         check(app.locator(".out-row").count() == before_rows, "All shows everyone again")
+        # The job filter: with people on a second job, a dropdown picks one job.
+        check(app.locator("#out-job").count() == 0, "no job dropdown with only one job")
+        sw.evaluate("""async () => { const { tracker = [] } = await chrome.storage.local.get('tracker');
+            tracker.push({ url: 'https://jobs.lever.co/globex/e2e-filter', title: 'Data Analyst Intern', company: 'Globex', status: 'Saved', history: [],
+              contacts: [{ id: 'e2e-lee', name: 'Lee Park', kind: 'recruiter', status: 'Found', source: 'https://globex.example/team', history: [] }] });
+            await chrome.storage.local.set({ tracker }); }""")
+        app.wait_for_selector("#out-job", timeout=5000)
+        opts = app.locator("#out-job option").all_inner_texts()
+        check(len(opts) == 3 and opts[0].startswith("All jobs") and any("Globex" in o for o in opts), f"the job dropdown lists each job with people ({opts})")
+        app.select_option("#out-job", label=next(o for o in opts if "Globex" in o)); app.wait_for_timeout(300)
+        check(app.locator(".out-row").count() == 1 and "Lee Park" in app.inner_text(".out-list"), "picking a job shows only its people")
+        app.select_option("#out-job", "all"); app.wait_for_timeout(300)
+        check(app.locator(".out-row").count() == before_rows + 1, "All jobs shows everyone again")
+        app.screenshot(path="/tmp/oa-app-outreach-jobs.png")
+        sw.evaluate("""async () => { const { tracker = [] } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: tracker.filter((a) => !a.url.includes('e2e-filter')) }); }""")
+        app.wait_for_function("() => !document.querySelector('#out-job')", timeout=5000)
         check(app.evaluate("() => getComputedStyle(document.querySelector('.out-list')).overflowY") == "auto", "the people list scrolls on its own")
         n_calls = len(llm_calls)
         app.click(".out-row:has-text('Priya Shah')")
