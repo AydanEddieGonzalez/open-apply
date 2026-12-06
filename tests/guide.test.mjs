@@ -159,3 +159,17 @@ test("panel copy never promises OpenApply won't submit (Autopilot can, when turn
     assert.doesNotMatch(t.body, /—/);
   }
 });
+
+test("outreach follow-ups: one reminder for everyone due", async () => {
+  const { reminders } = await import("../src/lib/guide.js");
+  const now = Date.UTC(2026, 11, 10);
+  const emailed = (name, daysAgo) => ({ id: name, name, status: "Emailed", history: [{ status: "Found", at: 0 }, { status: "Emailed", at: now - daysAgo * 86400000 }] });
+  const state = (contacts) => ({ settings: { keys: { anthropic: "k" }, provider: "anthropic" }, guide: { tour: "done", used: { tailor: true, coverLetter: true, autopilot: true } }, tracker: [{ url: "https://jobs.lever.co/acme/1", status: "Applied", contacts }] });
+  const find = (list) => list.find((r) => r.id.startsWith("outreach-follow-up:"));
+  const one = find(reminders(state([emailed("Priya Shah", 7), emailed("Dan Ortiz", 3)]), now));
+  assert.equal(one.title, "Follow up with Priya Shah?");
+  assert.equal(one.action.href, "#outreach");
+  assert.equal(one.kind, "follow-up");
+  assert.equal(find(reminders(state([emailed("Priya Shah", 7), emailed("Dan Ortiz", 9)]), now)).title, "2 people are due a follow-up");
+  assert.equal(find(reminders(state([emailed("Dan Ortiz", 3)]), now)), undefined);
+});

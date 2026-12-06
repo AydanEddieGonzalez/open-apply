@@ -4,6 +4,7 @@
 
 import { parseFeed, printViewToText, matchEntry, decideMove, aiMovePatch } from "./inbox.js";
 import { inboxReplyPrompt } from "./prompts.js";
+import { contactReplies, withContactStatus } from "./outreach.js";
 import { complete, parseJSONLoose, LLMError } from "./llm.js";
 import { getSettings, getTracker, applyTrackerChange, withLock, getInboxState, updateInboxState } from "./storage.js";
 
@@ -90,6 +91,7 @@ export function runInboxCheck({ fetchFn = fetch, now = Date.now() } = {}) {
     const done = []; // ids to mark processed
     let found = 0;
     let moved = 0;
+    let replies = 0; // Outreach contacts who wrote back
     let error;
     let detail;
     const note = (msg, e) => {
@@ -98,6 +100,19 @@ export function runInboxCheck({ fetchFn = fetch, now = Date.now() } = {}) {
     };
 
     for (const entry of fresh) {
+      // Outreach: an email from someone the user wrote to marks them Replied. A plain address match
+      // (no AI, so it works without a key), recorded like the inbox's other moves (ai: true, undoable).
+      // The email still goes on to the job step below: "let's set up a call" can move the job too.
+      for (const r of contactReplies(entry, await getTracker())) {
+        const changed = await applyTrackerChange(r.url, (app) => {
+          const i = (app.contacts || []).findIndex((c) => c.id === r.contactId);
+          if (i < 0 || app.contacts[i].status === "Replied") return null;
+          const contacts = [...app.contacts];
+          contacts[i] = { ...withContactStatus(contacts[i], "Replied", now, { ai: true }), repliedBy: { from: entry.fromEmail, subject: entry.subject, at: now, id: entry.id } };
+          return { contacts };
+        }, now);
+        if (changed) replies++;
+      }
       const candidates = matchEntry(entry, await getTracker());
       if (!candidates.length) {
         done.push(entry.id);
@@ -169,7 +184,7 @@ export function runInboxCheck({ fetchFn = fetch, now = Date.now() } = {}) {
       done.push(entry.id);
     }
 
-    const lastCheck = { at: now, ok: !error, found, moved, ...(error ? { error } : {}), ...(detail ? { detail } : {}) };
+    const lastCheck = { at: now, ok: !error, found, moved, replies, ...(error ? { error } : {}), ...(detail ? { detail } : {}) };
     await updateInboxState((s) => ({
       ...s,
       processed: [...s.processed, ...done].slice(-PROCESSED_CAP),

@@ -82,7 +82,7 @@ async function checkInbox() {
     return result;
   }
   result = await runInboxCheck();
-  if (result.moved) {
+  if (result.moved || result.replies) {
     broadcast({ type: "trackerChanged" });
     broadcast({ type: "inboxChanged" });
   }

@@ -7,6 +7,7 @@
 import { hasStructuredResume } from "./resume.js";
 import { computeStreak, dayStr, STREAK_VIEWS } from "./storage.js";
 import { normalizeStatus } from "./tracker.js";
+import { followUpDue } from "./outreach.js";
 
 const DAY = 86400000;
 export const FOLLOW_UP_DAYS = 14;
@@ -96,6 +97,18 @@ export function reminders(state, now = Date.now()) {
       title: one ? `Heard back from ${one}?` : `${stale.length} applications haven't moved in 2 weeks`,
       body: one ? "It's been two weeks. Update it in the tracker if anything changed." : "Heard back from any of them? Update them in the tracker.",
       action: { label: "Open tracker", href: "#tracker" },
+    });
+  }
+
+  // Outreach: people emailed a week ago with no answer yet. One reminder for all, back each week.
+  const due = tracker.flatMap((a) => (a.contacts || []).filter((c) => followUpDue(c, now)));
+  if (due.length) {
+    out.push({
+      id: `outreach-follow-up:${week}`,
+      kind: "follow-up",
+      title: due.length === 1 ? `Follow up with ${due[0].name}?` : `${due.length} people are due a follow-up`,
+      body: due.length === 1 ? "You emailed a week ago. A short follow-up often gets the reply." : "You emailed them a week ago. A short follow-up often gets the reply.",
+      action: { label: "Open Outreach", href: "#outreach" },
     });
   }
 
