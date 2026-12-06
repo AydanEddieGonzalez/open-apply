@@ -1918,6 +1918,25 @@ def main():
         check(len(parts) == 3 and signed == f"aydan@example.com|{parts[1]}", f"account: the saved password signs in on the same employer's site ({signed!r})")
         again.close()
         sw.evaluate("() => chrome.storage.local.remove('vault')")
+        # The dashboard's Apply (and the shortcut) never make or sign into an account: only Autopilot
+        # and the side panel's Autofill button do.
+        apply_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Acct_R7/apply"
+        tab_id = sw.evaluate("async () => (await chrome.tabs.create({ url: 'about:blank' })).id")
+        ext.evaluate("([id, u]) => chrome.runtime.sendMessage({ type: 'applyTab', tabId: id, url: u })", [tab_id, apply_url])
+        applied = None
+        for _ in range(40):
+            applied = next((pg for pg in ctx.pages if "Acct_R7" in pg.url), None)
+            if applied: break
+            ext.wait_for_timeout(250)
+        if applied:
+            applied.wait_for_selector("[data-automation-id=password]", timeout=10000)
+            applied.wait_for_timeout(6000)  # long enough for an Apply fill to have run
+            empty = applied.eval_on_selector("[data-automation-id=password]", "e => e.value === ''")
+            vault_now = sw.evaluate("async () => (await chrome.storage.local.get('vault')).vault || []")
+            check(empty and not vault_now, "account: the dashboard's Apply leaves the account form to the user")
+            applied.close()
+        else:
+            check(False, "account: Apply opened the sign-in page")
 
         # Side panel on a supported page whose content script is gone (extension reloaded): it re-injects.
         sw.evaluate("() => chrome.storage.local.set({'job:boards.greenhouse.io/acme/jobs/5': {tailoredText: 'Aydan Gonzalez\\n## Skills\\nGo'}})")

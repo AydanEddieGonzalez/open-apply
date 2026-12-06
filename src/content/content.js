@@ -665,7 +665,9 @@
   // A verification email's link opens in a new tab; once signed in there, reloading this tab picks
   // the job up (it's still running).
   async function waitForSignIn(mode = "queue") {
-    const said = await handleAccount(mode).catch(() => "");
+    // Accounts are made or signed into only in an Autopilot run (here) or when the user presses the
+    // side panel's Autofill (oa:fill). The dashboard's Apply and the shortcut leave it to the user.
+    const said = mode === "queue" ? await handleAccount(mode).catch(() => "") : "";
     progress(said ? `${said} If the site emails you a verification link, open it, then come back and reload this tab.` : "Sign in or create an account on this site. OpenApply continues once you're on the application form. If the site emails you a verification link, open it, then come back and reload this tab.");
     OA.send("queueNote", { note: said || "Waiting for you to sign in or create an account. Verified in another tab? Reload this one." }).catch(() => {});
     const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 30 * 60 * 1000, interval: 1500 });

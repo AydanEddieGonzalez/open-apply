@@ -164,7 +164,7 @@ Workday asks for an account per employer. On a sign-in page, `handleAccount` in 
   - The password comes from `vaultCreate`: generated and **saved (encrypted) before it's typed anywhere**. If saving fails, no account is made.
   - It's offered to Chrome's password manager with `navigator.credentials.store(new PasswordCredential(...))`. That's feature-detected and never awaited; a headless run can't show Chrome's prompt, so check it by hand once.
   - The terms box follows `autoConsent`.
-  - Create Account is pressed only in an Autopilot run with nothing left to agree to. Apply and Autofill fill the form and stop.
+  - Create Account is pressed only in an Autopilot run with nothing left to agree to. The side panel's Autofill fills the account form and stops. The dashboard's Apply and the shortcut never touch it (`waitForSignIn` runs `handleAccount` only in "queue" mode).
 
 Background checks the sender:
 - `vaultCreate` and `vaultFind` serve only the content script's own site (`contentUrl(sender)`, https only).
