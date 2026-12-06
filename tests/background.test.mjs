@@ -775,3 +775,16 @@ test("final #3: a job from a community list isn't called an internship list", as
   assert.match(prompts[0], /a community job list/);
   assert.ok(!/internship list/.test(prompts[0]));
 });
+
+// ---------- Passwords: who may ask ----------
+test("passwords: a page only gets its own site's account; reveal, list, and delete are for OpenApply's pages", async () => {
+  const page = { tab: { id: 1, url: "https://acme.wd5.myworkdayjobs.com/x/apply" }, url: "https://acme.wd5.myworkdayjobs.com/x/apply" };
+  assert.equal(bg.contentUrl(page), "https://acme.wd5.myworkdayjobs.com/x/apply");
+  assert.equal(bg.contentUrl({ url: "chrome-extension://x/src/app/app.html" }), "", "OpenApply's own pages aren't a job site");
+  assert.equal(bg.contentUrl({ tab: { id: 1, url: "http://insecure.example/" }, url: "http://insecure.example/" }), "", "only https pages");
+  for (const type of ["vaultReveal", "vaultList", "vaultDelete"]) {
+    await assert.rejects(send({ type, id: "x" }, page), /Not allowed/, `${type} refused from a web page`);
+  }
+  assert.ok(Array.isArray(await send({ type: "vaultList" }, { url: "chrome-extension://x/src/app/app.html" })), "the dashboard may list them");
+  await assert.rejects(send({ type: "vaultCreate", email: "" }, page), /email/, "no account without an email");
+});

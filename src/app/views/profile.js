@@ -631,10 +631,10 @@ function modelPicker(id, provider, current, { quick = false } = {}) {
 const rowGroup = (title, ...rows) => h("div", { class: "set-group" }, h("h3", {}, title), ...rows);
 
 function settingsSection(ctx) {
-  const index = [["ai", "AI provider"], ["applying", "Applying"], ["letters", "Cover letters"], ["jobs", "Jobs"], ["inbox-check", "Inbox check"], ["data", "Data"]];
+  const index = [["ai", "AI provider"], ["applying", "Applying"], ["letters", "Cover letters"], ["jobs", "Jobs"], ["inbox-check", "Inbox check"], ["passwords", "Passwords"], ["data", "Data"]];
   const jump = h("nav", { class: "set-index", "aria-label": "Settings sections" },
     index.map(([id, label]) => h("button", { type: "button", class: "filter-pill", onclick: () => document.getElementById(id === "inbox-check" ? id : "set-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label)));
-  return [jump, aiSettingsCard(ctx), applyingCard(ctx), lettersCard(), jobsCard(), inboxCard(), dataCard(ctx)];
+  return [jump, aiSettingsCard(ctx), applyingCard(ctx), lettersCard(), jobsCard(), inboxCard(), passwordsCard(), dataCard(ctx)];
 }
 
 // The AI provider: pick one of three, then its key. Every provider's fields stay in the form (only
@@ -792,6 +792,56 @@ function jobsCard() {
       ),
       h("div", { class: "row" }, saveLists, refresh))
   );
+}
+
+// Accounts OpenApply made on job sites (Workday asks for one per employer), with the password it
+// generated: encrypted on this device, never exported. Reveal shows it for 20 seconds.
+function passwordsCard() {
+  const list = h("div", { class: "pw-list" }, h("p", { class: "muted small" }, "Loading…"));
+  const draw = (entries) => {
+    if (!entries.length) {
+      list.replaceChildren(h("p", { class: "muted small pw-empty" }, "None yet. When Autopilot or Apply creates an account on a job site, its password is saved here, and Chrome offers to save it too."));
+      return;
+    }
+    list.replaceChildren(...entries.map((e) => {
+      const value = h("code", { class: "pw-value", "aria-live": "polite" }, "••••••••••••");
+      let hideTimer = 0;
+      const reveal = h("button", { class: "btn small" }, "Reveal");
+      reveal.onclick = () => busy(reveal, "…", async () => {
+        if (value.dataset.shown) return hide();
+        value.textContent = await send("vaultReveal", { id: e.id });
+        value.dataset.shown = "1";
+        reveal.textContent = "Hide";
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(hide, 20000);
+      });
+      function hide() {
+        value.textContent = "••••••••••••";
+        delete value.dataset.shown;
+        reveal.textContent = "Reveal";
+      }
+      const copy = h("button", { class: "btn small" }, "Copy");
+      copy.onclick = () => busy(copy, "…", async () => {
+        await navigator.clipboard.writeText(await send("vaultReveal", { id: e.id }));
+        toast("Password copied.", "ok");
+      });
+      const del = h("button", { class: "icon-btn", "aria-label": `Delete the password for ${e.site}`, title: "Delete" }, icon("trash"));
+      del.onclick = () =>
+        modal("Delete this password?", h("p", {}, `The account on ${e.site} stays. Make sure the password is saved somewhere else first (like Chrome's password manager), or you'll need to reset it.`), [
+          { label: "Cancel" },
+          { label: "Delete", kind: "danger", onClick: async () => { await send("vaultDelete", { id: e.id }); load(); } },
+        ]);
+      return h("div", { class: "setting-row pw-row" },
+        h("div", { class: "grow" },
+          h("strong", {}, e.site),
+          h("div", { class: "muted small" }, `${e.email} · saved ${fmtDate(e.createdAt)}`),
+          value),
+        h("div", { class: "row" }, reveal, copy, del));
+    }));
+  };
+  const load = () => send("vaultList").then(draw).catch((err) => list.replaceChildren(h("p", { class: "muted small" }, err.message)));
+  load();
+  return settingsCard("passwords", "key", "Passwords", "Accounts OpenApply created on job sites. Encrypted on this device and never exported. Chrome's password manager is offered each one too.", list);
 }
 
 // Opt-in Gmail reply check. Nothing is fetched from Gmail while the toggle is off.

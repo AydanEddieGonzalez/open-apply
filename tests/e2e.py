@@ -338,6 +338,49 @@ WD_SPA = """<!doctype html><html><head><title>Workday</title></head><body>
   };">Apply</a>
 </body></html>"""
 
+# Workday's sign-in panel, which switches to Create Account. Submitting records what was typed in
+# data attributes, then shows the first application step. TERMS: whether Create Account has a terms box.
+def _wd_account(terms):
+    box = ('<div><input type="checkbox" data-automation-id="createAccountCheckbox" id="agree">'
+           '<label for="agree">I agree to the terms and the privacy notice</label></div>') if terms else ""
+    return ("""<!doctype html><html><head><title>Workday</title></head><body><div id="root"></div>
+<script>
+const root = document.getElementById("root");
+const btn = (id, text) => '<div style="position:relative"><button data-automation-id="' + id + '" type="button">' + text
+  + '</button><div data-automation-id="click_filter" data-for="' + id + '" style="position:absolute;inset:0"></div></div>';
+const form = () => { root.innerHTML = '<div data-automation-id="applyFlowPage"><div data-automation-id="progressBarActiveStep">My Information</div>'
+  + '<div data-automation-id="formField-firstName"><label for="fn">First Name *</label><input id="fn" required></div></div>'; };
+const val = (id) => document.querySelector('[data-automation-id="' + id + '"]').value;
+function signIn() {
+  root.innerHTML = '<div data-automation-id="signInContent"><h2>Sign In</h2>'
+    + '<label>Email Address<input data-automation-id="email" type="email"></label>'
+    + '<label>Password<input data-automation-id="password" type="password"></label>'
+    + btn("signInSubmitButton", "Sign In") + '<button data-automation-id="createAccountLink" type="button">Create Account</button></div>';
+}
+function create() {
+  root.innerHTML = '<div data-automation-id="createAccountContent"><h2>Create Account</h2>'
+    + '<label>Email Address<input data-automation-id="email" type="email"></label>'
+    + '<label>Password<input data-automation-id="password" type="password"></label>'
+    + '<label>Verify New Password<input data-automation-id="verifyPassword" type="password"></label>"""
+        + box.replace("'", "\\'") + """' + btn("createAccountSubmitButton", "Create Account") + '</div>';
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-automation-id]");
+  if (!t) return;
+  const id = t.dataset.for || t.dataset.automationId;
+  if (id === "createAccountLink") return create();
+  if (id === "signInSubmitButton") { document.body.dataset.signedIn = val("email") + "|" + val("password"); return form(); }
+  if (id === "createAccountSubmitButton") {
+    document.body.dataset.created = val("email") + "|" + val("password") + "|" + val("verifyPassword");
+    return form();
+  }
+});
+signIn();
+</script></body></html>""")
+
+WD_ACCOUNT_TERMS = _wd_account(True)
+WD_ACCOUNT_PLAIN = _wd_account(False)
+
 # A company careers page (generic) with its own newsletter form, embedding a Greenhouse form in an iframe.
 COMPANY_PAGE = """<!doctype html><html><head><title>Careers at Acme</title></head><body>
 <h1>Careers</h1>
@@ -640,6 +683,9 @@ PAGES = {
     "/External/job/Remote/Spa_R2": WD_SPA,
     "/External/job/Remote/Info_R3/apply": WD_INFO,
     "/External/job/Remote/Exp_R4/apply": WD_EXP,
+    "/External/job/Remote/Acct_R7/apply": WD_ACCOUNT_TERMS,
+    "/External/job/Remote/Acct_R8/apply": WD_ACCOUNT_PLAIN,
+    "/External/job/Remote/Acct_R9/apply": WD_ACCOUNT_PLAIN,
     "/acme/plat-1/application": ASHBY_APP,
     "/acme/jobs/2": GH_SECTIONS_PAGE,
     "/acme/jobs/4": GH_SECTIONS_PREFILLED,
@@ -1153,6 +1199,8 @@ def main():
         app.select_option("#letter-template", "story"); app.wait_for_timeout(300)
         st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
         check(st.get("letter", {}).get("template") == "story" and st["keys"]["anthropic"] == "sk-ant-test", "settings: the default letter template saves")
+        app.wait_for_selector("#set-passwords .pw-empty, #set-passwords .pw-row", timeout=5000)
+        check(app.locator("#set-passwords").count() == 1 and "Passwords" in app.inner_text("#set-passwords"), "settings: a Passwords card lists saved job-site accounts")
         shot("settings")
         app.evaluate("() => document.getElementById('set-applying').scrollIntoView()"); shot("settings-2")
         # Toggle a behavior, then save the AI card: the toggle must survive.
@@ -1811,6 +1859,63 @@ def main():
             spa.close()
         else:
             check(False, "#14 queue opened the Workday SPA posting")
+
+        # Job-site accounts. Autofill on a sign-in page (Apply mode): Create Account is opened and filled
+        # with a new password saved in OpenApply first, the terms box left alone, Create not pressed.
+        sw.evaluate("() => chrome.storage.local.remove('vault')")
+        acct, res = fill("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Acct_R7/apply")
+        acct.wait_for_timeout(800)
+        a_pw = acct.eval_on_selector("[data-automation-id=password]", "e => e.value")
+        a_ver = acct.eval_on_selector("[data-automation-id=verifyPassword]", "e => e.value")
+        check(len(a_pw) == 20 and a_pw == a_ver, "account: a new 20-character password fills both password boxes")
+        check(acct.eval_on_selector("[data-automation-id=email]", "e => e.value") == "aydan@example.com", "account: the profile's email is used")
+        check(not acct.eval_on_selector("#agree", "e => e.checked"), "account: the terms box is left for the user (autoConsent off)")
+        check(acct.evaluate("() => !document.body.dataset.created"), "account: Apply mode never presses Create Account")
+        check("Create Account" in (res or {}).get("error", ""), f"account: the panel says to press Create Account ({(res or {}).get('error')})")
+        vault = sw.evaluate("async () => (await chrome.storage.local.get('vault')).vault || []")
+        check(len(vault) == 1 and vault[0]["site"] == "acme.wd5.myworkdayjobs.com" and a_pw not in json.dumps(vault), "account: the password is saved, encrypted, before anything is submitted")
+        check(acct.evaluate("() => document.documentElement.dataset.oaCredentialOffered === '1'"), "account: the password is offered to Chrome's password manager")
+        acct.close()
+
+        # Autopilot on a sign-in page with no terms box: the account is created, and the run fills the form.
+        sw.evaluate("() => chrome.storage.local.remove('vault')")  # a new employer: nothing saved yet
+        acct_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Acct_R8/apply"
+        sw.evaluate("""async (u) => { await chrome.storage.local.set({queue: {items: [{url: u, status: "pending"}], running: false, currentIndex: -1, tabId: null}}); }""", acct_url)
+        ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStart'})")
+        made = None
+        for _ in range(80):
+            made = next((pg for pg in ctx.pages if "Acct_R8" in pg.url), None)
+            if made: break
+            ext.wait_for_timeout(250)
+        created = ""
+        if made:
+            try:
+                made.wait_for_function("() => document.body.dataset.created", timeout=20000)
+                created = made.evaluate("() => document.body.dataset.created")
+            except Exception:
+                created = ""
+        parts = created.split("|")
+        check(len(parts) == 3 and parts[0] == "aydan@example.com" and parts[1] == parts[2] and len(parts[1]) == 20, f"account: Autopilot creates the account ({created!r})")
+        if made:
+            try:
+                made.wait_for_function("() => document.querySelector('#fn')?.value === 'Aydan'", timeout=25000)
+                went_on = True
+            except Exception:
+                went_on = False
+            check(went_on, "account: the run goes on to fill the application after creating it")
+        sw.evaluate("() => chrome.storage.local.set({queue: {items: [], running: false, currentIndex: -1, tabId: null}})")
+        if made: made.close()
+
+        # Next time on the same employer's site: signed in with the saved password, once.
+        again, res = fill("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Acct_R9/apply")
+        try:
+            again.wait_for_function("() => document.body.dataset.signedIn", timeout=8000)
+            signed = again.evaluate("() => document.body.dataset.signedIn")
+        except Exception:
+            signed = ""
+        check(len(parts) == 3 and signed == f"aydan@example.com|{parts[1]}", f"account: the saved password signs in on the same employer's site ({signed!r})")
+        again.close()
+        sw.evaluate("() => chrome.storage.local.remove('vault')")
 
         # Side panel on a supported page whose content script is gone (extension reloaded): it re-injects.
         sw.evaluate("() => chrome.storage.local.set({'job:boards.greenhouse.io/acme/jobs/5': {tailoredText: 'Aydan Gonzalez\\n## Skills\\nGo'}})")

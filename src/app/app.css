@@ -1069,3 +1069,9 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
 }
 .out-filters { display: grid; gap: 10px; }
 .out-filters select { width: 100%; }
+
+/* Settings, Passwords. */
+.pw-list .setting-row:first-child { border-top: 0; }
+.pw-value { display: inline-block; margin-top: 6px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.8125rem; padding: 3px 8px; border-radius: 6px; background: var(--sunken); color: var(--ink-2); word-break: break-all; }
+.pw-row .row .btn { padding: 6px 12px; }
+.pw-empty { margin: 0; }

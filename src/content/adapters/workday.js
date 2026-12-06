@@ -17,6 +17,46 @@ OA.registerAdapter({
     return !!document.querySelector("[data-automation-id='signInContent'], [data-automation-id='createAccountLink'], input[type='password']");
   },
 
+  // The sign-in or create-account form, for content.js handleAccount: mode "create" when there's a
+  // password and a verify box, "signin" with one password box. Workday's own automation ids first,
+  // then labels and button text. Its buttons sit under a "click_filter" div that takes the click.
+  accountForm() {
+    const shown = (sel) => [...document.querySelectorAll(sel)].filter(OA.isVisible);
+    const byText = (re) => shown("button, a, [role='button']").find((b) => re.test(OA.text(b)));
+    const passwords = shown("input[type='password']");
+    const password = shown("[data-automation-id='password']")[0] || passwords[0] || null;
+    const verify = shown("[data-automation-id='verifyPassword']")[0] || passwords.find((p) => p !== password) || null;
+    if (!password) return null;
+    const email = shown("[data-automation-id='email'], input[type='email'], input[autocomplete='email'], input[autocomplete='username']")[0] || null;
+    const mode = verify ? "create" : "signin";
+    // A button's own click_filter: a sibling in a wrapper that holds only this button (a filter found
+    // higher up belongs to another button: Create Account would press Sign In).
+    const target = (b) => {
+      if (!b) return null;
+      const wrap = b.parentElement;
+      const own = wrap && wrap.querySelectorAll("button, a, [role='button']").length === 1
+        ? [...wrap.children].find((c) => c !== b && c.dataset?.automationId === "click_filter")
+        : null;
+      return own || b;
+    };
+    const submit = mode === "create"
+      ? shown("[data-automation-id='createAccountSubmitButton']")[0] || byText(/^create account$/i)
+      : shown("[data-automation-id='signInSubmitButton']")[0] || byText(/^sign in$/i);
+    const consent = mode === "create"
+      ? shown("[data-automation-id='createAccountCheckbox']")[0] || shown("input[type='checkbox']").find((c) => OA.CONSENT_RE.test(OA.labelFor(c) || OA.text(c.closest("label, div")))) || null
+      : null;
+    return {
+      mode,
+      email,
+      password,
+      verify: mode === "create" ? verify : null,
+      consent,
+      submit: target(submit),
+      toCreate: mode === "signin" ? target(shown("[data-automation-id='createAccountLink']")[0] || byText(/create account/i)) : null,
+      toSignIn: mode === "create" ? target(shown("[data-automation-id='signInLink']")[0] || byText(/^(already have an account\?\s*)?sign in$/i)) : null,
+    };
+  },
+
   // On the application steps the only h1 is the careers site's banner ("T-MOBILE CAREERS") and there's
   // no description: the title is left empty there, and the background fills title, company, and
   // description from Workday's job endpoint (saveJob). The host's tenant id is only a fallback name.

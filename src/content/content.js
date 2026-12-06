@@ -580,14 +580,86 @@
 
   // ---------------- Auto-run (queue) ----------------
 
-  // The site wants an account first. Waits (up to 10 minutes) for the user to sign in and reach the
-  // form. The side panel is usually closed during Autopilot, so the queue shows a note too.
+  // ---------------- Job-site accounts ----------------
+  // On a sign-in page (Workday asks for an account per employer):
+  // - a password OpenApply saved for this site: sign in with it, once per page load (a wrong
+  //   password tried again and again can lock the account);
+  // - none saved: open Create Account, fill the profile's email and a new password, which is saved
+  //   in OpenApply's password list (encrypted on this device) before it's typed anywhere, and
+  //   offered to Chrome's password manager. Terms boxes follow autoConsent. Create Account is
+  //   pressed only in an Autopilot run with nothing left to agree to; otherwise the user presses it.
+  // Returns a line for the user, or "" when there's no account form here.
+  let accountTried = false;
+  async function handleAccount(mode) {
+    const form = adapter.accountForm?.();
+    if (!form || accountTried) return "";
+    accountTried = true;
+    let f = form;
+    const saved = await OA.send("vaultFind").catch(() => null);
+    if (saved?.password) {
+      if (f.mode !== "signin" && f.toSignIn) {
+        OA.press(f.toSignIn);
+        await OA.waitFor(() => adapter.accountForm?.()?.mode === "signin", { timeout: 6000 });
+        f = adapter.accountForm?.() || f;
+      }
+      if (f.mode !== "signin" || !f.email || !f.password) return "Sign in with the account OpenApply saved for this site (Settings, Passwords).";
+      OA.setNativeValue(f.email, saved.email);
+      OA.setNativeValue(f.password, saved.password);
+      OA.press(f.submit);
+      return "Signing in with the account OpenApply saved for this site.";
+    }
+    const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile")]);
+    const email = String(profile?.email || "").trim();
+    if (!email.includes("@")) return "Add your email to your OpenApply profile, and it can create this account for you. Or sign in yourself.";
+    if (f.mode !== "create" && f.toCreate) {
+      OA.press(f.toCreate);
+      await OA.waitFor(() => adapter.accountForm?.()?.mode === "create", { timeout: 6000 });
+      f = adapter.accountForm?.() || f;
+    }
+    if (f.mode !== "create" || !f.email || !f.password || !f.verify) return "";
+    // Saved first: if this fails, nothing is typed and no account is made.
+    let made;
+    try {
+      made = await OA.send("vaultCreate", { email });
+    } catch (e) {
+      return `Couldn't save a password for this site (${e.message}), so no account was made. Create it yourself.`;
+    }
+    OA.setNativeValue(f.email, made.email);
+    OA.setNativeValue(f.password, made.password);
+    OA.setNativeValue(f.verify, made.password);
+    [f.email, f.password, f.verify].forEach((el) => OA.mark(el, "filled"));
+    offerToChrome(made.email, made.password);
+    const open = f.consent && !f.consent.checked;
+    if (open && settings.autoConsent) OA.setChecked(f.consent, true);
+    else if (open) OA.mark(f.consent, "need");
+    const saidYes = !f.consent || f.consent.checked;
+    if (mode === "queue" && saidYes && f.submit) {
+      OA.press(f.submit);
+      return "Creating your account. The password is saved in OpenApply (Settings, Passwords), and Chrome may offer to save it too.";
+    }
+    return `Account details filled, with a new password saved in OpenApply (Settings, Passwords).${open && !settings.autoConsent ? " Check the terms box, then press" : " Press"} Create Account to finish. Chrome may offer to save the password too.`;
+  }
+
+  // Chrome's own password manager: shows its "Save password?" prompt for this site. Not every
+  // setup allows it from an extension, so it never holds anything up.
+  function offerToChrome(id, password) {
+    try {
+      if (!window.PasswordCredential || !navigator.credentials?.store) return;
+      navigator.credentials.store(new PasswordCredential({ id, password, name: id })).catch(() => {});
+      document.documentElement.dataset.oaCredentialOffered = "1"; // for tests: the offer was made
+    } catch {}
+  }
+
+  // The site wants an account first. Waits (up to 30 minutes) for the user to sign in and reach the
+  // form, after OpenApply signs in or creates the account where it can (handleAccount). The side
+  // panel is usually closed during Autopilot, so the queue shows a note too.
   // Returns false if they didn't, and the queue job is marked as an error.
-  // OpenApply never creates accounts or handles passwords. A verification email's link opens in a
-  // new tab; once signed in there, reloading this tab picks the job up (it's still running).
-  async function waitForSignIn() {
-    progress("Sign in or create an account on this site. OpenApply continues once you're on the application form. If the site emails you a verification link, open it, then come back and reload this tab.");
-    OA.send("queueNote", { note: "Waiting for you to sign in or create an account. Verified in another tab? Reload this one." }).catch(() => {});
+  // A verification email's link opens in a new tab; once signed in there, reloading this tab picks
+  // the job up (it's still running).
+  async function waitForSignIn(mode = "queue") {
+    const said = await handleAccount(mode).catch(() => "");
+    progress(said ? `${said} If the site emails you a verification link, open it, then come back and reload this tab.` : "Sign in or create an account on this site. OpenApply continues once you're on the application form. If the site emails you a verification link, open it, then come back and reload this tab.");
+    OA.send("queueNote", { note: said || "Waiting for you to sign in or create an account. Verified in another tab? Reload this one." }).catch(() => {});
     const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 30 * 60 * 1000, interval: 1500 });
     if (!ok) {
       OA.send("autoRunError", { error: "Waited 30 minutes for you to sign in. Sign in, then start Autopilot again." }).catch(() => {});
@@ -605,13 +677,13 @@
     if (adapter.isConfirmation()) return;
     if (mode === "apply" && running) return; // the shortcut's fill is already going on this page
     await currentJob();
-    if (adapter.needsSignIn?.() && !(await waitForSignIn())) return;
+    if (adapter.needsSignIn?.() && !(await waitForSignIn(mode))) return;
     if (!adapter.isApplicationPage()) {
       const r = await reachForm();
       // Workday's Apply opens its sign-in panel without a page load, so no new page would pick
       // this up: wait for the sign-in right here, then fill.
       if (r !== "here" && adapter.needsSignIn?.()) {
-        if (!(await waitForSignIn())) return;
+        if (!(await waitForSignIn(mode))) return;
       } else if (r === "navigating") return; // the next page load picks up from here
       else if (r === "missing") {
         const error = "Couldn't find the application form on this page. It may have opened in a new tab.";
@@ -759,9 +831,14 @@
     }
     if (msg.type === "oa:fill") {
       (async () => {
-        // Workday's sign-in / create-account page sits under /apply too. Filling it would put profile
-        // answers into the account form and send its password boxes to the AI as questions.
-        if (adapter.needsSignIn?.()) return sendResponse({ ok: false, error: SIGN_IN_FIRST });
+        // Workday's sign-in / create-account page sits under /apply too. Filling it like a form would
+        // put profile answers into the account form and send its password boxes to the AI as
+        // questions; the account helper fills only the account fields, and never presses Create here.
+        if (adapter.needsSignIn?.()) {
+          accountTried = false; // the user asked again
+          const said = await handleAccount("apply").catch(() => "");
+          return sendResponse({ ok: false, error: said || SIGN_IN_FIRST });
+        }
         if (!adapter.isApplicationPage()) {
           const r = await reachForm();
           if (r === "navigating") return sendResponse({ ok: true, navigating: true });

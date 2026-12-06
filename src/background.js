@@ -37,6 +37,7 @@ import { cleanTailoredResume, resumeHead, withResumeHead, hasStructuredResume } 
 import { tailorEntries, lockedResume, cvEntries, cvResume, cvHash } from "./lib/tailor.js";
 import { assembleLetter, letterBody } from "./lib/letter.js";
 import { letterOptions, savedLetterOptions, sidebarSkills } from "./lib/letter-templates.js";
+import { createEntry, findForSite, listEntries, revealEntry, deleteEntry } from "./lib/vault.js";
 import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
 import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
@@ -716,6 +717,34 @@ const handlers = {
   // ---------- "Application sent" pop-up actions ----------
   // Closes the tab the application was in. The last tab of a window shows the tracker instead,
   // since closing it would close the whole window.
+  // ---------- Passwords (vault.js) ----------
+  // A page's content script only ever gets the account for its own site; listing, revealing, and
+  // deleting are for OpenApply's own pages (Settings).
+  async vaultCreate({ email }, sender) {
+    const url = contentUrl(sender);
+    if (!url) throw new Error("Passwords are only made for job sites.");
+    if (!String(email || "").includes("@")) throw new Error("Add your email to your profile first.");
+    const { entry, password } = await createEntry({ url, email });
+    return { password, email: entry.email, site: entry.site };
+  },
+  async vaultFind(_msg, sender) {
+    const url = contentUrl(sender);
+    return url ? findForSite(url) : null;
+  },
+  async vaultList(_msg, sender) {
+    extensionPageOnly(sender);
+    return listEntries();
+  },
+  async vaultReveal({ id }, sender) {
+    extensionPageOnly(sender);
+    return revealEntry(id);
+  },
+  async vaultDelete({ id }, sender) {
+    extensionPageOnly(sender);
+    await deleteEntry(id);
+    return { ok: true };
+  },
+
   async closeSubmittedTab(_msg, sender) {
     const tab = sender.tab;
     if (!tab) return { ok: false };
@@ -1250,6 +1279,17 @@ async function resumeFont(profile) {
   if (!base64) return "helvetica";
   if (fontCache.base64 !== base64) fontCache = { base64, family: (await detectResumeFont(base64)).family };
   return fontCache.family;
+}
+
+// The web page a content script is running on (its frame's URL), or "" for anything else.
+export function contentUrl(sender = {}) {
+  const url = sender.url || sender.tab?.url || "";
+  return sender.tab && /^https:\/\//.test(url) ? url : "";
+}
+// Throws unless the message comes from one of OpenApply's own pages (the dashboard, side panel).
+export function extensionPageOnly(sender = {}) {
+  const origin = chrome.runtime.getURL("");
+  if (!String(sender.url || "").startsWith(origin)) throw new Error("Not allowed here.");
 }
 
 // A letter's PDF (base64) in its template's look: the template's font, or the resume's.
