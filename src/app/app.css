@@ -1039,3 +1039,31 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   .provider-tiles, .form-grid.three { grid-template-columns: 1fr; }
   .set-card .setting-row { flex-wrap: wrap; }
 }
+.model-picker { display: grid; gap: 8px; }
+.model-picker [hidden] { display: none; }
+.field-note { font-weight: 400; }
+
+/* Common questions: Your answers / Learned tabs. */
+.qa-tabs { display: inline-flex; gap: 4px; padding: 3px; margin-top: 4px; border-radius: 10px; background: var(--sunken); border: 1px solid var(--line); }
+.qa-tab { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 8px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.qa-tab[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(16, 24, 32, 0.08); }
+.qa-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.qa-tab .count { font-size: 0.75rem; padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--ink-2); }
+.qa-tab[aria-selected="true"] .count { background: var(--brand-soft); color: var(--brand-ink); }
+.qa-intro { margin: 14px 0 0; }
+.qa-learned { grid-template-columns: minmax(0, 1fr) 240px auto; }
+.qa-meta { font-weight: 400; }
+.qa-actions { display: flex; align-items: center; gap: 6px; }
+.qa-actions .btn { padding: 6px 12px; }
+.qa-empty { padding: 28px 0; text-align: center; }
+@media (max-width: 900px) { .qa-learned { grid-template-columns: minmax(0, 1fr); } }
+
+/* Outreach: the job type filter above the people list; the column stays in view as one. */
+.out-side { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - 200px); min-width: 0; }
+.out-side .out-list { position: static; max-height: none; flex: 1; min-height: 0; }
+.out-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.out-filter .filter-pill { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 860px) {
+  .out-side { position: static; max-height: none; }
+  .out-side .out-list { max-height: 50vh; }
+}

@@ -92,7 +92,7 @@ async function openai({ key, model, system, prompt, maxTokens, json, files, fast
       { role: "user", content },
     ],
     // Reasoning models spend completion tokens on reasoning first, so leave room for the answer.
-    max_completion_tokens: /^(gpt-5|o\d)/.test(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
+    max_completion_tokens: isOpenaiReasoning(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
   };
   if (json) body.response_format = { type: "json_object" };
   // GPT-5 models reason before answering by default; for quick calls that's most of the wait.
@@ -129,7 +129,7 @@ async function openaiSearch({ key, model, system, prompt, maxTokens }) {
       instructions: system,
       input: prompt,
       tools: [{ type: "web_search" }],
-      max_output_tokens: /^(gpt-5|o\d)/.test(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
+      max_output_tokens: isOpenaiReasoning(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
     }),
   });
   const data = await readJSON(res, "OpenAI");
@@ -183,13 +183,18 @@ async function gemini({ key, model, system, prompt, maxTokens, json, files, fast
 }
 
 // Lowest reasoning setting each OpenAI model family accepts: original GPT-5 models take "minimal",
-// GPT-5.1 takes "none", later ones start at "low". null = not a reasoning model.
+// GPT-5.1 takes "none", later ones start at "low". GPT-6 Luna and Terra go down to "none"; Sol and
+// Astra start at "low". null = not a reasoning model.
 export function openaiFastEffort(model) {
   if (/^gpt-5(-mini|-nano)?(-\d{4}-\d{2}-\d{2})?$/.test(model)) return "minimal";
   if (/^gpt-5\.1/.test(model)) return "none";
-  if (/^(gpt-5|o\d)/.test(model)) return "low";
+  if (/^gpt-6(\.\d+)?-(luna|terra)/.test(model)) return "none";
+  if (isOpenaiReasoning(model)) return "low";
   return null;
 }
+
+// GPT-5 and later, and the o-series, reason before answering.
+export const isOpenaiReasoning = (model) => /^(gpt-([5-9]|\d{2})|o\d)/.test(model);
 
 // Gemini 2.5 Flash turns thinking off with a zero budget; Gemini 3+ uses levels instead
 // (Flash goes down to "minimal", Pro to "low"). 2.5 Pro can't turn it down at all.

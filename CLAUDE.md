@@ -25,6 +25,7 @@ It autofills job applications from a saved profile. It also tailors the resume p
 manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/Ashby/Workday hosts
 src/background.js          service worker (ES module). Message router `handlers` + queue runner
 src/lib/llm.js             complete()/completeJSON() for anthropic | openai | gemini; parseJSONLoose()
+src/lib/models.js          the model dropdowns' lists per provider (MODELS), retired IDs -> replacements (RETIRED, applied by getSettings)
 src/lib/prompts.js         tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt
 src/lib/pdf.js             dependency-free PDF writer (Helvetica, Times, or Courier; WinAnsi). resumeToPdf(), letterToPdf() take { font }
 src/lib/fonts.js           detectResumeFont(): the uploaded resume's font (incl. compressed object streams) -> closest standard family
@@ -72,6 +73,7 @@ tests/fonts.test.mjs       resume font detection and per-font PDF output
 tests/guide.test.mjs       tour steps, reminders (follow-ups, streak, features, problems), side panel tips
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
+tests/models.test.mjs      model lists, retired-model migration, GPT-6 / Gemini 4 request settings
 tests/letters.test.mjs     cover letter templates: options, prompts, assembly, header detection, every template's PDF
 tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
@@ -221,7 +223,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
      - Text typed into a react-select is not a value; only the picked `single-value` is.
    - Ashby's class names are hashed (`_yesno_abc12`), so the adapter matches `[class*='yesno' i]`. Checked live on a real Ashby form (Netic, Dec 2026): the yes/no match works. Ashby also has stable `ashby-application-form-*` classes. The form is `.ashby-application-form-container`. Ashby's own "Autofill from resume" box (`ashby-application-form-autofill-pane`) sits above it and must be skipped. Checkbox groups name each box after its own option, so they're grouped by their fieldset (`choiceGroup` in core.js).
    - Workday's `data-automation-id` selectors and the step flow are the most fragile.
-2. **Verify model IDs.** The defaults in `storage.js` (`claude-sonnet-5-5`, `gpt-5-mini`, `gemini-2.5-flash`) are editable in settings, but check that they're current.
+2. **Keep model IDs current.** The defaults (`claude-sonnet-5-5` / `claude-haiku-4-5`, `gpt-6.2-sol` / `gpt-6-luna`, `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) and the dropdown lists in `models.js` were checked against the provider pages on 2026-12-06. When a provider retires a model, add it to `RETIRED` with the listed replacement, and update the name checks in `llm.js` (`isOpenaiReasoning`, `openaiFastEffort`, `geminiFastThinking`) for new families. GPT-6's JSON mode over Chat Completions (`response_format: json_object`) isn't confirmed in OpenAI's docs; check it with a real key.
 3. Workday dates (`typeDate` in sections.js): a month part is entered together with its year, each part is focused right before its keys (no click; a scripted click moved focus to the year and "09" became 2009), old digits are cleared with Backspace, and the date is marked filled only if the box then shows it. The e2e mock routes keys by focus like the live widget appears to; confirm on a live form.
 4. Verify the `sections` configs live: Workday "My Experience" (Add / Add Another, MM/YYYY date spinbuttons, school and field-of-study prompts) and Greenhouse employment/education ids. They're written from known DOM patterns and tested only against a mock Greenhouse form.
 5. The side panel `oa:detect` takes the first frame response. Pages with several frames can be ambiguous, so consider `chrome.webNavigation` and per-frame targeting.

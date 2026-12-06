@@ -5,11 +5,12 @@ import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, 
 import { store, go } from "../app.js";
 import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
-import { withCommonQuestions, answersAfterEdit } from "../../lib/answers.js";
+import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
 import { startTour } from "../guide-ui.js";
 import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
+import { modelChoices } from "../../lib/models.js";
 
 const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
@@ -393,41 +394,87 @@ function personalSection(ctx) {
 
 // ---------- Common questions ----------
 // Questions applications often ask that aren't in the profile ("Are you willing to travel?").
-// Answers here, and ones learned when you submit an application, fill those questions before
-// the AI is asked. A blank answer is skipped.
+// Two tabs: Your answers (the built-in questions and your own) and Learned (answers saved when you
+// submitted an application, with when). Keep moves a learned answer to Your answers; removing one
+// means it isn't learned again. Answers fill those questions before the AI is asked; a blank one is
+// skipped. Edits on both tabs are saved together.
+const answersTab = { on: "yours" };
+
 function answersSection(ctx) {
   const shown = store.profile.answers || [];
   const rows = withCommonQuestions(shown).map((x) => ({ ...x }));
   const deleted = []; // learned rows the user removed: not learned again
   const list = h("div", { class: "qa-list" });
+  const intro = h("p", { class: "muted qa-intro" });
+  const addBtn = h("button", { class: "btn ghost", onclick: () => {
+    rows.push({ q: "", a: "", kind: "text", custom: true });
+    draw();
+    list.querySelector(".qa-row:last-child input")?.focus();
+  } }, icon("plus", "sm"), "Add a question");
+  const tabs = h("div", { class: "qa-tabs", role: "tablist", "aria-label": "Common questions" });
 
-  const draw = () =>
-    list.replaceChildren(
-      ...rows.map((r, i) => {
-        const input =
-          r.kind === "yesno"
-            ? h("select", { "aria-label": r.q || "Answer", value: r.a, onchange: (e) => (r.a = e.target.value) }, ["", "Yes", "No"].map((o) => h("option", { value: o }, o || "No answer")))
-            : h("input", { "aria-label": r.q || "Answer", value: r.a, placeholder: "Your answer", oninput: (e) => (r.a = e.target.value) });
-        const question = r.custom
-          ? h("input", { class: "qa-q-input", value: r.q, placeholder: "The question, as applications ask it", "aria-label": "Question", oninput: (e) => (r.q = e.target.value) })
-          : h("div", { class: "qa-q" }, r.q, r.learned ? h("span", { class: "tag" }, "Learned") : null);
-        return h("div", { class: "qa-row" },
-          question,
-          input,
-          r.learned || r.custom
-            ? h("button", { class: "icon-btn", "aria-label": `Remove ${r.q || "question"}`, title: "Remove", onclick: () => (deleted.push(...rows.splice(i, 1)), draw()) }, icon("trash"))
-            : h("span", { class: "qa-spacer", "aria-hidden": "true" })
-        );
-      })
-    );
+  const answerInput = (r) =>
+    r.kind === "yesno"
+      ? h("select", { "aria-label": r.q || "Answer", value: r.a, onchange: (e) => (r.a = e.target.value) }, ["", "Yes", "No"].map((o) => h("option", { value: o }, o || "No answer")))
+      : h("input", { "aria-label": r.q || "Answer", value: r.a, placeholder: "Your answer", oninput: (e) => (r.a = e.target.value) });
+  const remove = (r) => {
+    deleted.push(...rows.splice(rows.indexOf(r), 1));
+    draw();
+  };
+
+  function yourRow(r) {
+    const question = r.custom
+      ? h("input", { class: "qa-q-input", value: r.q, placeholder: "The question, as applications ask it", "aria-label": "Question", oninput: (e) => (r.q = e.target.value) })
+      : h("div", { class: "qa-q" }, r.q, r.kept ? h("span", { class: "tag" }, "From an application") : null);
+    return h("div", { class: "qa-row" },
+      question,
+      answerInput(r),
+      r.custom || r.kept || !COMMON_QUESTIONS.some((c) => c.q === r.q) // built-in questions stay listed
+        ? h("button", { class: "icon-btn", "aria-label": `Remove ${r.q || "question"}`, title: "Remove", onclick: () => remove(r) }, icon("trash"))
+        : h("span", { class: "qa-spacer", "aria-hidden": "true" }));
+  }
+
+  function learnedRow(r) {
+    return h("div", { class: "qa-row qa-learned" },
+      h("div", { class: "qa-q" }, r.q, h("span", { class: "qa-meta muted small" }, r.updatedAt ? `Learned ${fmtDate(r.updatedAt)}` : "Learned from an application")),
+      answerInput(r),
+      h("div", { class: "qa-actions" },
+        h("button", { class: "btn small", title: "Move to Your answers", onclick: () => {
+          r.learned = false;
+          r.kept = true;
+          draw();
+          toast("Moved to Your answers. Save to keep it.");
+        } }, "Keep"),
+        h("button", { class: "icon-btn", "aria-label": `Remove ${r.q}`, title: "Remove, and don't learn it again", onclick: () => remove(r) }, icon("trash"))));
+  }
+
+  function draw() {
+    const learned = rows.filter((r) => r.learned);
+    const yours = rows.filter((r) => !r.learned);
+    tabs.replaceChildren(
+      ...[["yours", "Your answers", yours.length], ["learned", "Learned", learned.length]].map(([id, label, n]) =>
+        h("button", { type: "button", role: "tab", class: "qa-tab", id: "qa-tab-" + id, "aria-selected": String(answersTab.on === id), onclick: () => ((answersTab.on = id), draw()) },
+          label, h("span", { class: "count" }, n))));
+    if (answersTab.on === "learned") {
+      intro.textContent = "Answers OpenApply saved from applications you submitted. Check them, keep the good ones, and remove any you don't want reused. Removed ones aren't learned again.";
+      list.replaceChildren(...(learned.length
+        ? learned.map(learnedRow)
+        : [h("div", { class: "qa-empty muted" }, "Nothing learned yet. When you answer a new question on an application and submit it, your answer shows up here.")]));
+      addBtn.hidden = true;
+    } else {
+      intro.textContent = "Answer the questions applications keep asking. Autofill uses these before asking the AI.";
+      list.replaceChildren(...yours.map(yourRow));
+      addBtn.hidden = false;
+    }
+  }
   draw();
 
   const save = async () => {
     // Keep answered questions and the user's own (even blank, so they stay listed); built-in
     // questions left blank come back from the defaults anyway.
     const answers = rows
-      .filter((r) => r.q.trim() && (String(r.a).trim() || r.learned || r.custom))
-      .map(({ q, a, kind, learned }) => ({ q: q.trim(), a: String(a).trim(), kind, ...(learned ? { learned } : {}) }));
+      .filter((r) => r.q.trim() && (String(r.a).trim() || r.learned || r.custom || r.kept))
+      .map(({ q, a, kind, learned, updatedAt }) => ({ q: q.trim(), a: String(a).trim(), kind, ...(learned ? { learned, ...(updatedAt ? { updatedAt } : {}) } : {}) }));
     // Answers learned while this page was open aren't in the rows; keep them.
     const before = new Set(shown.map((x) => x.q));
     store.profile = await saveProfilePatch((latest) => {
@@ -442,13 +489,10 @@ function answersSection(ctx) {
   return [
     h("div", { class: "card" },
       h("h2", {}, "Common questions"),
-      h("p", { class: "muted" }, "Answer the questions applications keep asking. Autofill uses these before asking the AI, and saves new ones when you submit an application. Remove a learned one and it won't be saved again."),
+      tabs,
+      intro,
       list,
-      h("div", { class: "row" },
-        h("button", { class: "btn ghost", onclick: () => (rows.push({ q: "", a: "", kind: "text", custom: true }), draw(), list.querySelector(".qa-row:last-child input")?.focus()) }, icon("plus", "sm"), "Add a question"),
-        h("div", { class: "grow" }),
-        h("button", { class: "btn primary", onclick: save }, "Save answers")
-      )
+      h("div", { class: "row" }, addBtn, h("div", { class: "grow" }), h("button", { class: "btn primary", onclick: save }, "Save answers"))
     ),
   ];
 }
@@ -564,6 +608,26 @@ function settingRow(k, title, desc, { onChange, warn } = {}) {
     }, title));
 }
 
+// A model dropdown (models.js) with "Custom model ID" for anything else; quick pickers also offer
+// "Same as the main model" (saved as ""). value() is what gets saved.
+function modelPicker(id, provider, current, { quick = false } = {}) {
+  const list = modelChoices(provider, { quick });
+  const known = list.some((m) => m.id === current);
+  const custom = h("input", { id: id + "-custom", value: known ? "" : current, placeholder: "Model ID", spellcheck: false, "aria-label": "Custom model ID", hidden: known || (quick && !current) });
+  const select = h("select", { id, value: known ? current : quick && !current ? "" : "custom" },
+    quick ? h("option", { value: "" }, "Same as the main model") : null,
+    list.map((m) => h("option", { value: m.id }, m.note ? `${m.name} (${m.note})` : m.name)),
+    h("option", { value: "custom" }, "Custom model ID…"));
+  select.addEventListener("change", () => {
+    custom.hidden = select.value !== "custom";
+    if (!custom.hidden) custom.focus();
+  });
+  return {
+    el: h("div", { class: "model-picker" }, select, custom),
+    value: () => (select.value === "custom" ? custom.value.trim() : select.value),
+  };
+}
+
 const rowGroup = (title, ...rows) => h("div", { class: "set-group" }, h("h3", {}, title), ...rows);
 
 function settingsSection(ctx) {
@@ -584,8 +648,8 @@ function aiSettingsCard(ctx) {
 
   const panes = PROVIDERS.map((p) => {
     keyInputs[p.id] = h("input", { id: "key-" + p.id, type: "password", placeholder: p.ph, autocomplete: "off", spellcheck: false, value: s.keys[p.id] || "" });
-    modelInputs[p.id] = h("input", { id: "model-" + p.id, value: s.models[p.id] || "", spellcheck: false });
-    fastInputs[p.id] = h("input", { id: "fast-model-" + p.id, value: s.fastModels?.[p.id] || "", placeholder: "Same as the main model", spellcheck: false });
+    modelInputs[p.id] = modelPicker("model-" + p.id, p.id, s.models[p.id] || "");
+    fastInputs[p.id] = modelPicker("fast-model-" + p.id, p.id, s.fastModels?.[p.id] || "", { quick: true });
     const reveal = h("button", { type: "button", class: "btn small key-reveal", "aria-label": `Show ${p.name} key` }, "Show");
     reveal.onclick = () => {
       const shown = keyInputs[p.id].type === "text";
@@ -601,8 +665,8 @@ function aiSettingsCard(ctx) {
       h("details", { class: "key-advanced" },
         h("summary", {}, "Models"),
         h("div", { class: "form-grid" },
-          field("Main model", modelInputs[p.id]),
-          field("Quick model (fit scores)", fastInputs[p.id])))
+          h("div", { class: "field" }, h("label", { for: "model-" + p.id }, "Main model"), modelInputs[p.id].el, h("span", { class: "muted small field-note" }, "Tailoring, cover letters, and answers.")),
+          h("div", { class: "field" }, h("label", { for: "fast-model-" + p.id }, "Quick model"), fastInputs[p.id].el, h("span", { class: "muted small field-note" }, "Fit scores and other short jobs."))))
     );
   });
 
@@ -638,8 +702,8 @@ function aiSettingsCard(ctx) {
     next.provider = picked;
     for (const { id } of PROVIDERS) {
       next.keys = { ...next.keys, [id]: keyInputs[id].value.trim() };
-      next.models = { ...next.models, [id]: modelInputs[id].value.trim() };
-      next.fastModels = { ...next.fastModels, [id]: fastInputs[id].value.trim() };
+      next.models = { ...next.models, [id]: modelInputs[id].value() || DEFAULT_SETTINGS.models[id] };
+      next.fastModels = { ...next.fastModels, [id]: fastInputs[id].value() };
     }
     store.settings = next;
     await saveSettings(next);

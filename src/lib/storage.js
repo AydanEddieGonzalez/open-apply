@@ -2,19 +2,20 @@
 
 import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
 import { LETTER_DEFAULTS } from "./letter-templates.js";
+import { withCurrentModels } from "./models.js";
 
 export const DEFAULT_SETTINGS = {
   provider: "anthropic", // anthropic | openai | gemini
   models: {
     anthropic: "claude-sonnet-5-5",
-    openai: "gpt-5-mini",
-    gemini: "gemini-2.5-flash",
+    openai: "gpt-6.2-sol",
+    gemini: "gemini-4-hydrogen", // free tier
   },
   // Small, quick models for short jobs like the fit score. Empty = use the main model.
   fastModels: {
-    anthropic: "claude-haiku-4-5-20251001",
-    openai: "gpt-5-nano",
-    gemini: "gemini-2.5-flash-lite",
+    anthropic: "claude-haiku-4-5",
+    openai: "gpt-6-luna",
+    gemini: "gemini-3.5-flash-lite", // free tier
   },
   keys: { anthropic: "", openai: "", gemini: "" },
   showLogos: true, // company icons from DuckDuckGo's icon service (it sees company names); off = initials
@@ -108,7 +109,8 @@ export const DEFAULT_PROFILE = {
 
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get("settings");
-  return deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {});
+  // A model its provider has retired is read as the replacement (models.js).
+  return withCurrentModels(deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {}));
 }
 
 export async function saveSettings(settings) {
