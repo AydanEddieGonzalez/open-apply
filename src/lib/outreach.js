@@ -117,6 +117,27 @@ export function groupContacts(tracker = [], now = Date.now()) {
   return groups;
 }
 
+// A job's name for a picker. Some tracker rows hold the posting's link as their title (saved before
+// the page's title could be read); the link's last path part is the title in slug form
+// ("XMLNAME-2027-Software-Engineering-Intern---Chandler_R1021"), so it's turned back into words.
+// No title at all: the site's host, as the tracker shows it.
+export function jobLabel(app = {}) {
+  const t = String(app.title || "").trim();
+  if (t && !/^https?:\/\//i.test(t)) return t;
+  try {
+    const u = new URL(t || app.url);
+    if (t) {
+      const skip = /^(apply|applymanually|application|job|jobs|[a-z]{2}-[a-z]{2})$/i;
+      const seg = u.pathname.split("/").filter((s) => s && !skip.test(s)).pop() || "";
+      const words = decodeURIComponent(seg).replace(/^XMLNAME-/i, "").replace(/_(JR|REQ|R)?\d{3,}[^/]*$/i, "").replace(/[-_]+/g, " ").trim();
+      if (words) return words;
+    }
+    return u.host.replace(/^www\./, "");
+  } catch {
+    return "Untitled job";
+  }
+}
+
 // A Gmail compose window, filled in, for the user to send. Gmail drops links much longer than
 // ~2000 characters, so the body is trimmed to fit (Copy has the full text).
 // The cut is measured on the encoded text (an accented letter, CJK, or emoji takes 6-12 encoded
