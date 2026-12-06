@@ -82,6 +82,7 @@ const P = {
   dollar: '<path d="M12 3v18M16.5 7.5c-.6-1.5-2.3-2.5-4.5-2.5-2.6 0-4.3 1.3-4.3 3.2 0 4.4 9 2.5 9 7 0 2-1.9 3.4-4.7 3.4-2.4 0-4.2-1.1-4.8-2.9"/>',
   shield: '<path d="M12 3.5 5 6v5.5c0 4.4 3 8 7 9.5 4-1.5 7-5.1 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5"/>',
+  mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>',
   logo: "",
 };
 
@@ -188,6 +189,28 @@ export async function busy(btn, label, fn) {
     btn.disabled = false;
     btn.replaceChildren(...old);
   }
+}
+
+// "Check email" (Home, Tracker): runs the Inbox check now, the same as Settings' "Check now", and
+// says what it found. With Inbox check off it goes to Settings to turn it on (that needs Gmail
+// access, which Chrome only grants from a click in Settings).
+export function checkEmailButton(ctx) {
+  const btn = h("button", { class: "btn", title: "Look for replies from companies you applied to" }, icon("mail", "sm"), "Check email");
+  btn.onclick = () => {
+    if (!ctx.store.settings.inboxCheck) {
+      toast("Turn on Inbox check first. It reads replies from companies you applied to and updates your tracker.", "", 6000);
+      return ctx.go("#profile/settings/inbox");
+    }
+    return busy(btn, "Checking…", async () => {
+      const r = await send("inboxCheckNow");
+      if (r?.error) return toast(r.error, "err");
+      const found = r?.found || 0;
+      const moved = r?.moved || 0;
+      if (!found) return toast("No new replies from companies you applied to.", "ok");
+      toast(`${found} ${found === 1 ? "reply" : "replies"} found` + (moved ? `. ${moved} ${moved === 1 ? "job" : "jobs"} moved in your tracker.` : ". Nothing to move."), "ok", 5000);
+    });
+  };
+  return btn;
 }
 
 // Popover menu anchored to a button. items: [{ label, onClick, danger }]

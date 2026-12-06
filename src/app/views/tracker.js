@@ -1,7 +1,7 @@
 // Tracker: every job you saved or applied to. Three views of the same list (Board by stage, List,
 // and Flow: where applications went), a pipeline summary on top, and a drawer per job with notes.
 
-import { h, icon, companyLogo, fmtDate, timeAgo, send, toast, modal, field, tempObjectUrl, pageTitle, downloadBase64 } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, timeAgo, send, toast, modal, field, tempObjectUrl, pageTitle, downloadBase64, checkEmailButton } from "../ui.js";
 import { trackerCsv } from "../../lib/csv.js";
 import { store } from "../app.js";
 import { slug } from "./home.js";
@@ -54,6 +54,7 @@ export async function render(ctx, params = []) {
   const page = h("div", { class: "page wide tracker-page" },
     pageTitle("Tracker", "Every job you saved or applied to, and where each one stands.",
       seg,
+      checkEmailButton(ctx),
       h("button", { class: "btn", onclick: exportCsv }, "Export CSV"),
       h("button", { class: "btn primary", onclick: () => addJob() }, icon("plus", "sm"), "Add job")
     ),

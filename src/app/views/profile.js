@@ -56,6 +56,9 @@ export async function render(ctx, params) {
   );
 
   const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, answers: answersSection, settings: settingsSection }[section](ctx);
+  // #profile/settings/inbox (the "Check email" button with Inbox check off): straight to that card,
+  // once the page is drawn (the router scrolls to the top first).
+  if (section === "settings" && params[1] === "inbox") setTimeout(() => document.getElementById("inbox-check")?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
   return h("div", { class: "page wide profile-page" },
     pageTitle("Profile", "What OpenApply fills your applications with. Edit anything here."),
     h("div", { class: "profile-grid" }, left, h("div", { class: "stack", "data-tour": section === "profile" ? "profile" : null }, right))
@@ -700,7 +703,7 @@ function inboxCard() {
 
   if (store.settings.inboxCheck) showEnabled();
 
-  return h("div", { class: "card" },
+  return h("div", { class: "card", id: "inbox-check" },
     h("h2", {}, "Inbox check"),
     h("div", { class: "setting-row" },
       h("div", { class: "grow" },

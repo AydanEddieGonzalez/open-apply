@@ -1649,10 +1649,14 @@ def main():
         sw.evaluate("""async (u) => { const { tracker } = await chrome.storage.local.get('tracker');
             await chrome.storage.local.set({ tracker: tracker.map((t) => t.url === u ? { ...t, status: 'Applied', aiChecks: [] } : t) }); }""", acme_url)
 
-        # Home: While you were away.
-        r = recheck()
-        check(r.get("ok") and r.get("moved") == 1, "inbox: a third check moves it for Home")
-        app.goto(base + "#home"); app.wait_for_selector(".away-card")
+        # Home: While you were away. This check runs from Home's own "Check email" button.
+        sw.evaluate("() => chrome.storage.local.remove('inbox')")
+        app.goto(base + "#home"); app.wait_for_selector(".home-band")
+        app.click(".page-title-actions button:has-text('Check email')")
+        app.wait_for_function("() => /found|No new replies|Couldn't|Allow/.test(document.getElementById('toast')?.textContent || '')", timeout=15000)
+        msg = app.inner_text("#toast")
+        check("1 reply found" in msg and "1 job moved" in msg, f"inbox: Home's Check email runs the check and says what it did ({msg!r})")
+        app.reload(); app.wait_for_selector(".away-card")
         away = app.inner_text(".away-card")
         check("While you were away" in away and "Acme & Co" in away and "Rejected" in away, f"inbox: Home shows While you were away ({away[:80]!r})")
         app.locator(".away-card li button:has-text('Undo')").click()
@@ -1673,6 +1677,12 @@ def main():
         n = len(MAIL_REQUESTS)
         r = send({"type": "inboxCheckNow"})
         check(len(MAIL_REQUESTS) == n and not r.get("ok"), f"inbox: off means no Gmail requests ({r})")
+        # With it off, the Tracker's Check email takes you to Settings to turn it on (nothing fetched).
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+        app.click(".page-title-actions button:has-text('Check email')")
+        app.wait_for_function("() => location.hash === '#profile/settings/inbox'", timeout=5000)
+        app.wait_for_selector("#inbox-check")
+        check(len(MAIL_REQUESTS) == n and "Turn on Inbox check" in app.inner_text("#toast"), "inbox: Check email with Inbox check off goes to its Settings card, nothing fetched")
         sw.evaluate("""async ([t, s]) => { await chrome.storage.local.remove('inbox'); await chrome.storage.local.set({ tracker: t, settings: s }); }""", [real_tracker, SETTINGS])
 
         # ---------- Walkthrough and reminders ----------

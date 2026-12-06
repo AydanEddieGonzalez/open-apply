@@ -1,7 +1,7 @@
 // Home: welcome band with the daily streak, a get-started checklist, your pipeline in numbers,
 // what to do next (the same reminders the corner card shows elsewhere), and shortcuts.
 
-import { h, icon, companyLogo, fmtDate, pageTitle, send, toast } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, pageTitle, send, toast, checkEmailButton } from "../ui.js";
 import { store, streak } from "../app.js";
 import { STREAK_VIEWS } from "../../lib/storage.js";
 import { setupSteps } from "../../lib/guide.js";
@@ -104,7 +104,7 @@ export async function render(ctx) {
   const queued = (store.queue?.items || []).filter((i) => i.status === "pending").length;
 
   return h("div", { class: "home" },
-    h("div", { class: "home-band" }, h("div", { class: "home-band-inner" }, pageTitle(p.firstName ? `Welcome, ${p.firstName}` : "Welcome to OpenApply", "Here's where your job search stands today."), streakCard)),
+    h("div", { class: "home-band" }, h("div", { class: "home-band-inner" }, pageTitle(p.firstName ? `Welcome, ${p.firstName}` : "Welcome to OpenApply", "Here's where your job search stands today.", checkEmailButton(ctx)), streakCard)),
     h("div", { class: "home-body" },
       awayNode,
       doneCount < list.length
