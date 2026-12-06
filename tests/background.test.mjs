@@ -566,3 +566,55 @@ test("a new phone number updates the tailored resume without re-tailoring it", a
   store.profile = { resumeText: "Aydan\na@b.co | 555-0199\n## Skills\nPython, Rust" };
   assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "a new skill still re-tailors");
 });
+
+// ---------- Outreach ----------
+test("outreach: find people for an untracked job saves it, keeps only cited people, guesses emails", async () => {
+  store.settings = SETTINGS;
+  store.profile = { firstName: "Ay", school: "UC Berkeley", resumeText: "Ay\n## Skills\nPython" };
+  const bodies = [];
+  globalThis.fetch = async (_u, init) => {
+    bodies.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({
+      people: [
+        { name: "Priya Shah", title: "Recruiter", kind: "recruiter", source: "https://acme.com/team", sourceNote: "Leads campus hiring." },
+        { name: "Ghost Person", title: "Manager", kind: "hiring-manager" },
+      ],
+      emailPattern: "first.last",
+    }) }] }) };
+  };
+  const url = "https://jobs.lever.co/acme/9";
+  const app = await send({ type: "outreachFind", url, job: { title: "ML Intern", company: "Acme", description: "Build models" } });
+  assert.ok(bodies[0].tools?.[0]?.type.startsWith("web_search"), "searched the web");
+  assert.equal(app.status, "Saved", "the job is tracked now");
+  assert.deepEqual(app.contacts.map((c) => [c.name, c.status, c.emailGuessed]), [["Priya Shah", "Found", true]]);
+  assert.match(app.contacts[0].email, /^priya\.shah@/);
+  const again = await send({ type: "outreachFind", url, job: { title: "ML Intern", company: "Acme" } });
+  assert.equal(again.contacts.length, 1, "a second search doesn't add the same person twice");
+});
+
+test("outreach: stages, drafts, and the job left alone", async () => {
+  store.settings = SETTINGS;
+  store.profile = { firstName: "Ay", resumeText: "Ay\n## Skills\nPython" };
+  const url = "https://jobs.lever.co/acme/10";
+  store.tracker = [{ url, title: "ML Intern", company: "Acme", status: "Applied", aiChecks: [{ at: 1 }], history: [], contacts: [
+    { id: "c1", name: "Priya Shah", title: "Recruiter", kind: "recruiter", source: "https://acme.com/team", sourceNote: "x", email: "priya@acme.com", emailGuessed: true, status: "Found", history: [{ status: "Found", at: 1 }] },
+  ] }];
+  reply(JSON.stringify({ subject: "Hi Priya", body: "Hello!" }));
+  let app = await send({ type: "outreachDraft", url, contactId: "c1" });
+  assert.deepEqual(app.contacts[0].draft, { subject: "Hi Priya", body: "Hello!" });
+  app = await send({ type: "outreachUpdate", url, contactId: "c1", action: "emailed" });
+  app = await send({ type: "outreachUpdate", url, contactId: "c1", action: "followedUp" });
+  assert.deepEqual(app.contacts[0].history.map((h) => h.status), ["Found", "Emailed", "Followed up"]);
+  assert.equal(app.status, "Applied", "contact changes never move the job");
+  assert.deepEqual(app.aiChecks, [{ at: 1 }], "or touch its Checked by AI record");
+  app = await send({ type: "outreachUpdate", url, contactId: "c1", action: "edit", patch: { email: "p.shah@acme.com", draft: { subject: "S", body: "B" } } });
+  assert.deepEqual([app.contacts[0].email, app.contacts[0].emailGuessed, app.contacts[0].draft.body], ["p.shah@acme.com", false, "B"], "an address the user typed isn't a guess");
+  app = await send({ type: "outreachUpdate", url, contactId: "c1", action: "delete" });
+  assert.deepEqual(app.contacts, []);
+});
+
+test("outreach: adding someone needs a tracked job", async () => {
+  store.settings = SETTINGS;
+  store.tracker = [];
+  await assert.rejects(send({ type: "outreachAdd", url: "https://jobs.lever.co/acme/11", name: "Priya Shah" }), /Pick one of your tracked jobs/);
+});

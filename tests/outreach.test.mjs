@@ -97,3 +97,32 @@ test("replies from the Inbox check: matched by address, once; undo restores", ()
   assert.equal(back.history.at(-1).undone, true);
   assert.equal(undoContactReply(c), null, "nothing from the Inbox check to undo");
 });
+
+// ---------- Prompts ----------
+const { findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } = await import("../src/lib/prompts.js");
+const JOB = { title: "ML Intern", company: "Acme", description: "Build models." };
+
+test("people search prompts: never invented people, a citable source for everyone", () => {
+  const f = findPeoplePrompt({ job: JOB, school: "UC Berkeley", want: 5 });
+  assert.match(f.system, /Never invent employers/);
+  assert.match(f.prompt, /source/);
+  assert.match(f.prompt, /UC Berkeley/);
+  assert.match(f.prompt, /\b5\b/);
+  assert.match(f.prompt, /recruiter/);
+  const l = lookupPersonPrompt({ job: JOB, name: "Priya Shah", profileUrl: "https://www.linkedin.com/in/priya" });
+  assert.match(l.system, /Never invent employers/);
+  assert.match(l.prompt, /Priya Shah/);
+  assert.match(l.prompt, /linkedin\.com\/in\/priya/);
+});
+
+test("email prompt: only the job, the resume, and what the source says", () => {
+  const contact = { name: "Maya Chen", title: "ML Engineer", kind: "alum", sourceNote: "Spoke at PyData about ranking." };
+  const e = outreachEmailPrompt({ job: JOB, profile: { firstName: "Ay", school: "UC Berkeley", resumeText: "## Skills\nPython" }, contact });
+  assert.match(e.system, /Never invent employers/);
+  assert.match(e.prompt, /Spoke at PyData about ranking/);
+  assert.match(e.prompt, /<source_page>/);
+  assert.match(e.prompt, /120 words/);
+  const f = outreachEmailPrompt({ job: JOB, profile: { resumeText: "x" }, contact, followUp: true });
+  assert.match(f.prompt, /follow-up/i);
+  assert.match(f.prompt, /70 words/);
+});
