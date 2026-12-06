@@ -235,18 +235,83 @@ export function resumeLayoutInfo(text, { font = "helvetica", base = 10.5 } = {})
  */
 export function letterToPdf(text, { title = "Cover Letter", font = "helvetica" } = {}) {
   const parts = String(text || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-  const blocks = [];
+  const blocks = []; // the header: [name, ...contact lines]
   const head = parts[0]?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) || [];
   if (head.length >= 2 && /@| \| /.test(head[1])) {
-    blocks.push({ type: "name", text: head[0] }, ...head.slice(1).map((l) => ({ type: "contact", text: l })));
+    blocks.push(...head.map((text) => ({ text })));
     parts.shift();
   }
-  for (const p of parts) {
-    const lines = p.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (lines.every((l) => /^[-•]\s+/.test(l))) blocks.push(...lines.map((l) => ({ type: "bullet", text: l.replace(/^[-•]\s+/, "") })), { type: "gap" });
-    else blocks.push({ type: "para", text: lines.join(" ") });
+  return buildPdf(layoutLetter(blocks[0] ? { name: blocks[0].text, contact: blocks.slice(1).map((b) => b.text) } : null, parts, font), title, font);
+}
+
+// A business letter's layout: the name large on the left with "Cover Letter" under it, a light rule,
+// the contact line in gray, then each block left-aligned with its own line breaks kept (the date,
+// the person and company, "Best," and the name each on their own lines). "- " lines are bullets.
+const LETTER_X = 72;
+const SIGN_OFF_RE = /^(best|sincerely|regards|best regards|kind regards|thanks|thank you|warmly|cheers),$/i;
+function layoutLetter(header, parts, font) {
+  const size = 11;
+  const lh = size * 1.3;
+  const maxW = PAGE_W - LETTER_X * 2;
+  const pages = [[]];
+  let y = PAGE_H - 72;
+  const page = () => pages[pages.length - 1];
+  const ensure = (h) => {
+    if (y - h < 60) {
+      pages.push([]);
+      y = PAGE_H - 72;
+    }
+  };
+  const text = (s, sz, { x = LETTER_X, gray, spacing } = {}) => page().push({ kind: "text", x, y: y - sz, size: sz, bold: false, s, gray, spacing });
+  const lines = (s, sz, w = maxW) => wrapIn(toWinAnsi(s), sz, w, false, font);
+
+  if (header) {
+    const nameSize = 22;
+    for (const l of lines(header.name, nameSize)) {
+      ensure(nameSize);
+      text(l, nameSize, { spacing: 1 });
+      y -= nameSize * 1.2;
+    }
+    text("Cover Letter", 10, { gray: 0.45 });
+    y -= 10 * 1.3 + 12;
+    page().push({ kind: "line", x1: LETTER_X, x2: PAGE_W - LETTER_X, y, gray: 0.78 });
+    y -= 13;
+    for (const c of header.contact) {
+      for (const l of lines(c, 9.5)) {
+        ensure(12);
+        text(l, 9.5, { gray: 0.35 });
+        y -= 9.5 * 1.35;
+      }
+    }
+    y -= 16;
   }
-  return buildPdf(layout(blocks, 11, font), title, font);
+
+  let signed = false;
+  for (const p of parts) {
+    const rows = p.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (signed) y -= lh; // room to sign between "Best," and the name
+    if (rows.every((l) => /^[-•]\s+/.test(l))) {
+      for (const row of rows) {
+        lines(row.replace(/^[-•]\s+/, ""), size, maxW - 14).forEach((l, i) => {
+          ensure(lh);
+          if (i === 0) text("\x95", size, { x: LETTER_X + 2 });
+          text(l, size, { x: LETTER_X + 14 });
+          y -= lh;
+        });
+      }
+    } else {
+      for (const row of rows) {
+        for (const l of lines(row, size)) {
+          ensure(lh);
+          text(l, size);
+          y -= lh;
+        }
+      }
+    }
+    y -= lh * 0.6;
+    signed = rows.length === 1 && SIGN_OFF_RE.test(rows[0]);
+  }
+  return pages;
 }
 
 const PAGE_W = 612;
@@ -390,9 +455,12 @@ function buildPdf(pages, title, font) {
             ? `/${cjkFonts.get(cjkFamily(run, hasKana)).res} ${op.size.toFixed(2)} Tf <${utf16Hex(run)}> Tj `
             : `/${op.bold ? "F2" : "F1"} ${op.size.toFixed(2)} Tf (${esc(run)}) Tj `;
         }
-        stream += `BT ${op.x.toFixed(2)} ${op.y.toFixed(2)} Td ${shown}ET\n`;
+        // Optional gray text (0 black .. 1 white) and letter spacing, reset at the end of the object.
+        const pre = (op.gray != null ? `${op.gray} g ` : "") + (op.spacing ? `${op.spacing} Tc ` : "");
+        const post = (op.spacing ? "0 Tc " : "") + (op.gray != null ? "0 g " : "");
+        stream += `BT ${pre}${op.x.toFixed(2)} ${op.y.toFixed(2)} Td ${shown}${post}ET\n`;
       } else if (op.kind === "line") {
-        stream += `0.6 w 0.3 G ${op.x1} ${op.y.toFixed(2)} m ${op.x2} ${op.y.toFixed(2)} l S 0 G\n`;
+        stream += `0.6 w ${op.gray ?? 0.3} G ${op.x1} ${op.y.toFixed(2)} m ${op.x2} ${op.y.toFixed(2)} l S 0 G\n`;
       }
     }
     const contentId = add(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);

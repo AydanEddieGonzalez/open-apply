@@ -719,9 +719,10 @@ test("cover letters: the resume's header, a salutation, and Best with the name",
   assert.ok(art.coverLetter.startsWith("Ann Lee\nann@example.com | 555-0100"), art.coverLetter.slice(0, 60));
   assert.match(art.coverLetter, /\n\nDear Jordan Lee,\n\nOpening\./);
   assert.match(art.coverLetter, /- Cut time 40%/);
-  assert.ok(art.coverLetter.endsWith("Best,\nAnn Lee"));
+  assert.ok(art.coverLetter.endsWith("Best,\n\nAnn Lee"));
+  assert.match(art.coverLetter, /\n\nJordan Lee\nAcme\n\nDear Jordan Lee,/, "the person and company above the greeting");
   const file = await send({ type: "getCoverLetterFile", url });
-  assert.ok(file.body.startsWith("Dear Jordan Lee,"), "the text box version has no header");
+  assert.ok(!file.body.includes("ann@example.com") && file.body.includes("Dear Jordan Lee,"), "the text box version has no header");
 });
 
 test("final #3: a job from a community list isn't called an internship list", async () => {

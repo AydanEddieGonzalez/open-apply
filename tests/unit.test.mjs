@@ -96,3 +96,17 @@ test("letterToPdf: the resume's header on top, and bullets", () => {
   assert.match(s, /\225|\x95/, "bullet marks");
   assert.ok(!/- First point/.test(s), "the dash became a bullet");
 });
+
+test("letterToPdf: laid out like a letter, not a resume banner", () => {
+  const s = Buffer.from(letterToPdf("Ann Lee\na@b.co | 555-0100\n\nSeptember 29, 2026\n\nJordan Lee\nAcme\n\nDear Jordan Lee,\n\nPara one.\n\nBest,\n\nAnn Lee")).toString("latin1");
+  const at = (text) => {
+    const m = s.match(new RegExp(`BT (?:[\\d.]+ (?:g|Tc) )*([\\d.]+) ([\\d.]+) Td [^\\n]*\\(${text.replace(/[|.()]/g, "\\$&")}\\) Tj`));
+    return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
+  };
+  assert.equal(at("Ann Lee")?.x, 72, "the name on the left margin, not centered");
+  assert.ok(at("Cover Letter"), "a Cover Letter line under the name");
+  assert.match(s, /0\.\d+ g [^\n]*\(a@b\.co \| 555-0100\)/, "the contact line in gray");
+  assert.match(s, / l S/, "a rule between the name and the contact line");
+  assert.ok(at("Jordan Lee") && at("Acme") && at("Jordan Lee").y > at("Acme").y, "the person above the company, on their own lines");
+  assert.ok(at("Best,") && !/\(Best, Ann Lee\)/.test(s), "Best, and the name on separate lines");
+});
