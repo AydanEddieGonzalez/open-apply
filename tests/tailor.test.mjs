@@ -113,10 +113,14 @@ test("salutation: a known person, a name from the posting, the team, or the hiri
 
 test("the letter: the resume's header, the salutation, paragraphs, bullets, Best and the name", () => {
   const profile = { firstName: "Ann", lastName: "Lee", resumeText: "Ann Lee\nann@example.com | 555-0100 | linkedin.com/in/ann\n## Skills\nPython" };
-  const { text, body } = assembleLetter({ profile, job: JOB, contacts: [], out: { paragraphs: ["Opening.", "Value one.", "Value two.", "Closing."], bullets: ["Cut time 40%", "Shipped X"] } });
-  assert.ok(text.startsWith("Ann Lee\nann@example.com | 555-0100 | linkedin.com/in/ann\n\nDear Acme Hiring Team,\n\nOpening.\n\nValue one.\n\n- Cut time 40%\n- Shipped X\n\nValue two."), text);
-  assert.ok(text.endsWith("Closing.\n\nBest,\nAnn Lee"));
-  assert.ok(body.startsWith("Dear Acme Hiring Team,"), "no header in the form's text box");
+  const now = new Date(2026, 8, 29).getTime();
+  const { text, body } = assembleLetter({ profile, job: JOB, contacts: [], out: { paragraphs: ["Opening.", "Value one.", "Value two.", "Closing."], bullets: ["Cut time 40%", "Shipped X"] }, now });
+  assert.ok(text.startsWith("Ann Lee\nann@example.com | 555-0100 | linkedin.com/in/ann\n\nSeptember 29, 2026\n\nAcme\n\nDear Acme Hiring Team,\n\nOpening.\n\nValue one.\n\n- Cut time 40%\n- Shipped X\n\nValue two."), text);
+  assert.ok(text.endsWith("Closing.\n\nBest,\n\nAnn Lee"), "the name on its own line under Best,");
+  assert.ok(body.startsWith("September 29, 2026"), "no header in the form's text box");
+  // A known person: their name above the company, and in the greeting.
+  const named = assembleLetter({ profile, job: JOB, contacts: [{ name: "Jordan Lee", kind: "hiring-manager" }], out: { paragraphs: ["Hi."] }, now }).text;
+  assert.match(named, /\n\nJordan Lee\nAcme\n\nDear Jordan Lee,/);
 });
 
 test("prompts: truth rule and the shapes the code reads", () => {
@@ -154,5 +158,5 @@ test("final #8: a greeting or sign-off the AI wrote anyway isn't doubled", () =>
   const { text } = assembleLetter({ profile, job: { company: "Acme" }, contacts: [], out: { paragraphs: ["Dear Hiring Team,", "Opening.", "Closing.", "Best,\nAnn Lee"] } });
   assert.equal((text.match(/^Dear /gm) || []).length, 1);
   assert.equal((text.match(/^Best,/gm) || []).length, 1);
-  assert.ok(text.startsWith("Dear Acme Hiring Team,\n\nOpening."));
+  assert.ok(text.includes("\n\nDear Acme Hiring Team,\n\nOpening."));
 });
