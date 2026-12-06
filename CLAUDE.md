@@ -12,7 +12,7 @@ It autofills job applications from a saved profile. It also tailors the resume p
 
 ## Non-negotiable product rules
 
-1. **Review gate.** Never submit an application unless the user has explicitly enabled `settings.autoSubmit`. Even then, only submit in queue mode and only when no required field is empty. The default is to stop at the submit button.
+1. **Review gate.** Never submit an application unless the user has explicitly enabled `settings.autoSubmit`. Even then, only submit in queue mode and only when no required field is empty. The default is to stop at the submit button. The one other way to submit is the user's own press of the side panel's **Submit application**, which needs a second press within 8s to confirm (`submitFlow` in sidepanel.js, `oa:submit` in content.js). It refuses while a required field is empty, before a multi-step form's last step, or on a sign-in page, and clicks the site's Submit once.
 2. **Never auto-check consent or legal attestations** ("I agree", "I certify", terms, signatures) unless `settings.autoConsent` is on. The check is `OA.isConsentField` (with `OA.CONSENT_RE`) in `src/content/core.js`.
 3. **No fabrication.** Every prompt in `src/lib/prompts.js` includes `TRUTH_RULE`. The AI may reorder, rephrase, and trim, but it must never invent employers, dates, skills, tools, or metrics. If a question can't be answered truthfully, leave it empty for the user. Don't weaken this.
 4. **No LinkedIn Easy Apply automation.** Automating it violates LinkedIn's terms and risks account bans. This is a deliberate exclusion.

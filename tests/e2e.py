@@ -753,9 +753,21 @@ def main():
         check(page.evaluate("() => sessionStorage.getItem('oaPendingSubmit')") is None, "a search form's submit isn't an application submit")
         page.evaluate("() => document.getElementById('site-search').remove()")
 
-        # user reviews + submits
+        # The user reviews, then submits with the side panel's Submit application (the message it sends).
+        submit = lambda confirm: sw.evaluate("""async (confirm) => {
+            const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:submit", confirm});
+        }""", confirm)
+        r = submit(True)
+        check(not r.get("ok") and any("certify" in m for m in r.get("missing", [])) and page.url.endswith("/jobs/1"),
+              f"Submit application refuses while a required field (consent) is empty ({r.get('error')!r})")
         page.check("#consent")
-        page.click("#submit_app")
+        r = submit(False)
+        page.wait_for_timeout(300)
+        check(r.get("ok") and r.get("ready") and page.url.endswith("/jobs/1") and page.evaluate("() => sessionStorage.getItem('oaPendingSubmit')") is None,
+              f"first press only checks the form and asks to confirm, nothing sent ({r})")
+        r = submit(True)
+        check(r.get("ok") and r.get("submitted"), f"second press submits ({r})")
         page.wait_for_timeout(2500)
         tracker = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker")
         gh = [t for t in tracker if "greenhouse" in t["url"]]
@@ -1387,7 +1399,7 @@ def main():
         panel.reload(); panel.wait_for_selector("#checklist:not([hidden])", timeout=10000)
         panel.wait_for_selector("#guide-tip:not([hidden])", timeout=5000)
         tip = panel.inner_text("#guide-tip")
-        check("Here's what OpenApply filled" in tip and "Answered by AI" in tip and "Submit on the page yourself" in tip, f"panel tour: first fill explains the colors ({tip[:90]!r})")
+        check("Here's what OpenApply filled" in tip and "Answered by AI" in tip and "Submit application" in tip, f"panel tour: first fill explains the colors ({tip[:90]!r})")
         panel.click("#guide-ok")
         panel.wait_for_timeout(400)
         g = sw.evaluate("async () => (await chrome.storage.local.get('guide')).guide")

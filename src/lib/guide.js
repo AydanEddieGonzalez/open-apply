@@ -127,7 +127,7 @@ export function panelTip({ guide = {}, onJobPage, hasFill, queueRun, experienced
   const used = guide.used || {};
   const tips = [];
   if (!experienced) {
-    if (hasFill) tips.push({ id: "panel-colors", title: "Here's what OpenApply filled", body: "Green fields came from your profile. Purple ones were answered by AI, so read those. Yellow ones need you. Check everything, then click Submit on the page yourself." });
+    if (hasFill) tips.push({ id: "panel-colors", title: "Here's what OpenApply filled", body: "Green fields came from your profile. Purple ones were answered by AI, so read those. Yellow ones need you. Check everything, then press Submit application below, or Submit on the page." });
     else tips.push({ id: "panel-fill", title: "Fill this application", body: "Click the button at the bottom. OpenApply fills what it can and stops at the submit button so you can review." });
   }
   if (hasFill && !used.tailor) tips.push({ id: "panel-tailor", title: "Tip: tailor your resume", body: "Tailor resume rewrites your resume for this job, using only what's true, and puts it in the form." });

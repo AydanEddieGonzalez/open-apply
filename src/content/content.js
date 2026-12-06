@@ -694,8 +694,36 @@
       sendResponse({ ok: true });
       return false;
     }
+    // Side panel's "Submit application", pressed by the user after reviewing the page. Asked twice:
+    // first (confirm: false) it only checks the form is ready and shows the Submit button; the
+    // second press (confirm: true) clicks the site's own Submit once. Never while a required field
+    // is empty, before a multi-step form's last step, or on a sign-in page. The click is caught by
+    // watchForSubmit like the user's own: answers learned, then the confirmation, tracker, and pop-up.
+    if (msg.type === "oa:submit") {
+      (async () => {
+        if (adapter.needsSignIn?.()) return sendResponse({ ok: false, error: SIGN_IN_FIRST });
+        if (!adapter.isApplicationPage()) return sendResponse({ ok: false, error: "This isn't the application form. Autofill it first." });
+        if (running) return sendResponse({ ok: false, error: "Still filling this page. Try again in a moment." });
+        if (adapter.multiStep && !adapter.isReviewStep()) return sendResponse({ ok: false, error: "This isn't the last step yet. Press Continue application to get to Review." });
+        const missing = collect().filter((f) => OA.needsUser(f));
+        if (missing.length) {
+          for (const f of missing) OA.mark(f.el, "missing");
+          const names = missing.map((f) => f.label?.slice(0, 60) || f.name || "Unlabeled field");
+          return sendResponse({ ok: false, missing: names, error: `Fill these in first: ${names.slice(0, 4).join(", ")}${names.length > 4 ? "…" : ""}` });
+        }
+        const btn = adapter.submitButton();
+        if (!btn || !OA.isVisible(btn) || btn.disabled) return sendResponse({ ok: false, error: "Couldn't find the Submit button on this page. Click Submit on the page yourself." });
+        btn.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (!msg.confirm) return sendResponse({ ok: true, ready: true, company: (lastJob || adapter.getJob())?.company || "" });
+        watchForSubmit(lastJob || adapter.getJob());
+        await OA.sleep(300);
+        btn.click(); // once: a second click could send the application twice
+        sendResponse({ ok: true, submitted: true });
+      })().catch((e) => sendResponse({ ok: false, error: e.message }));
+      return true;
+    }
     // Side panel's "Continue application": multi-step forms save this step, go to the next one,
-    // and fill it. Single-page forms scroll to the submit button (the user always submits).
+    // and fill it. Single-page forms scroll to the submit button.
     if (msg.type === "oa:continue") {
       (async () => {
         if (adapter.needsSignIn?.()) return sendResponse({ ok: false, error: SIGN_IN_FIRST });

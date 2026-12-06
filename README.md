@@ -8,7 +8,7 @@
 - **Cover letters** generated per job, uploaded or pasted into the form
 - **Match score** with strengths, gaps, and an apply/stretch/skip verdict
 - **Auto-apply queue**: paste a list of job links, and it opens, tailors, and fills each one in turn
-- **Review gate**: it **stops before submit** by default. Nothing gets sent until you click Submit
+- **Review gate**: it **stops before submit** by default. Nothing gets sent until you click Submit on the page, or press **Submit application** in the side panel and confirm
 - **Tracker** with statuses and CSV export
 - **Inbox check** (opt-in): once an hour, your AI reads replies from companies you applied to and moves the job in your tracker (Screen, Interviewing, Offer, or Rejected). Every move is flagged "Checked by AI" and can be undone
 - **Dashboard** with Matches, Jobs, Autopilot, Tracker, Documents, and Profile, plus a daily streak and keyword match on every job

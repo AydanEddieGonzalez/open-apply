@@ -201,15 +201,19 @@ $("check-toggle").onclick = () => {
   $("check-body").hidden = !open;
 };
 
-// The bottom button walks through the application: fill this page, then continue to the next
-// step (multi-step forms like Workday) or go to the submit button. Submitting is always yours.
+// The bottom button walks through the application: fill this page, continue to the next step
+// (multi-step forms like Workday), then submit. Submitting only happens on the user's press, and
+// only after a second press to confirm (submitFlow).
+let confirmUntil = 0; // the second press submits until then...
+let confirmTab = null; // ...in this tab only
+let confirmTimer = null;
 function setMode(mode) {
   current.mode = mode;
   const label = {
     goto: "Go to application & autofill",
     fill: "Autofill this page",
     continue: "Continue application ›",
-    review: "Review & submit",
+    review: Date.now() < confirmUntil && confirmTab === current.tabId ? "Click again to submit" : "Submit application",
   }[mode];
   $("btn-fill").querySelector(".label").textContent = label;
   $("btn-refill").hidden = mode === "fill" || mode === "goto";
@@ -449,7 +453,7 @@ async function runFill(type) {
     if (moved()) return;
     if (!res?.ok) throw new Error(res?.error || "Fill failed");
     if (res.navigating) return setStatus("Opening the application form. Click Autofill again once it loads.");
-    if (res.atSubmit) return setStatus("Everything's on this page. Check it over, then click Submit on the page.", "ok");
+    if (res.atSubmit) return setStatus("Everything's on this page. Check it over, then press Submit application.", "ok");
     if (res.summary?.busy) return setStatus("Already filling this page.");
     if (res.step) $("site").textContent = $("site").textContent.replace(/ · .*$/, "") + " · " + res.step;
     renderChecklist(res.summary || {});
@@ -482,10 +486,37 @@ async function attachToForm(what) {
   return `${label} added to the form.`;
 }
 
+// "Submit application": the first press checks the page (nothing required empty, on the last step)
+// and brings the site's Submit button into view; a second press within 8 seconds clicks it. The
+// page's confirmation then logs it (tracker, "Application sent" pop-up, Autopilot's next job).
+function resetConfirm() {
+  confirmUntil = 0;
+  clearTimeout(confirmTimer);
+}
+async function submitFlow() {
+  const tabId = current.tabId;
+  const confirm = Date.now() < confirmUntil && confirmTab === tabId; // confirmed for this tab only
+  resetConfirm();
+  const res = await chrome.tabs.sendMessage(tabId, { type: "oa:submit", confirm });
+  if (current.tabId !== tabId) return;
+  if (!res?.ok) throw new Error(res?.error || "Couldn't submit this application.");
+  if (res.ready) {
+    confirmUntil = Date.now() + 8000;
+    confirmTab = tabId;
+    confirmTimer = setTimeout(() => {
+      confirmUntil = 0;
+      if (current.mode === "review") setMode("review");
+    }, 8000);
+    return setStatus(`Everything required is filled. Click again to send it${res.company ? ` to ${res.company}` : ""}.`, "ok");
+  }
+  setStatus("Submitted. Waiting for the site to confirm it…", "ok");
+}
+
 $("btn-fill").onclick = () => {
-  const working = { goto: "Opening the form…", fill: "Filling… watch the page", continue: "Saving and filling the next step…", review: "Finding Submit…" }[current.mode];
+  const working = { goto: "Opening the form…", fill: "Filling… watch the page", continue: "Saving and filling the next step…", review: Date.now() < confirmUntil && confirmTab === current.tabId ? "Submitting…" : "Checking the form…" }[current.mode];
+  const run = current.mode === "review" ? submitFlow : () => runFill(current.mode === "continue" ? "oa:continue" : "oa:fill");
   // busy() puts the old label back when it finishes; show the label for the new mode instead.
-  busy($("btn-fill"), working, () => runFill(current.mode === "continue" || current.mode === "review" ? "oa:continue" : "oa:fill")).then(() => setMode(current.mode));
+  busy($("btn-fill"), working, run).then(() => setMode(current.mode));
 };
 $("btn-refill").onclick = () => busy($("btn-refill"), "Filling…", () => runFill("oa:fill")).then(() => setMode(current.mode));
 
