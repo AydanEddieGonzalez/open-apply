@@ -218,12 +218,34 @@ export function resumeToPdf(text, { title = "Resume", font = "helvetica" } = {})
   }
 }
 
-/** Render a plain-text letter (cover letter) to PDF. */
+/**
+ * How a resume lays out at one size, without building the PDF: the page count and the points left
+ * on the last page. Tailoring uses it to fill exactly one page.
+ */
+export function resumeLayoutInfo(text, { font = "helvetica", base = 10.5 } = {}) {
+  const pages = layout(parseResume(text), base, font);
+  return { pages: pages.length, remaining: pages.remaining };
+}
+
+/**
+ * Render a plain-text letter (cover letter) to PDF. A first block whose second line is a contact
+ * line (an @ or " | ") is the header, drawn like the resume's (name, contact line). Lines starting
+ * with "- " are bullets; other blocks are paragraphs. Letters saved before the header existed are
+ * just paragraphs.
+ */
 export function letterToPdf(text, { title = "Cover Letter", font = "helvetica" } = {}) {
-  const blocks = text
-    .split(/\n\s*\n/)
-    .map((p) => ({ type: "para", text: p.replace(/\s*\n\s*/g, " ").trim() }))
-    .filter((b) => b.text);
+  const parts = String(text || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const blocks = [];
+  const head = parts[0]?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) || [];
+  if (head.length >= 2 && /@| \| /.test(head[1])) {
+    blocks.push({ type: "name", text: head[0] }, ...head.slice(1).map((l) => ({ type: "contact", text: l })));
+    parts.shift();
+  }
+  for (const p of parts) {
+    const lines = p.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.every((l) => /^[-•]\s+/.test(l))) blocks.push(...lines.map((l) => ({ type: "bullet", text: l.replace(/^[-•]\s+/, "") })), { type: "gap" });
+    else blocks.push({ type: "para", text: lines.join(" ") });
+  }
   return buildPdf(layout(blocks, 11, font), title, font);
 }
 
@@ -313,8 +335,11 @@ function layout(blocks, base, font) {
         y -= lh;
       }
       y -= lh * 0.7;
+    } else if (b.type === "gap") {
+      y -= lh * 0.7;
     }
   }
+  pages.remaining = Math.max(0, y - MARGIN_BOTTOM); // room left on the last page
   return pages;
 }
 

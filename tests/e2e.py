@@ -138,6 +138,16 @@ def mock_anthropic(route):
     llm_models.append((prompt[:40], body.get("model")))
     if "Read the attached resume PDF" in prompt:
         text = json.dumps(PARSED_RESUME) if has_pdf else "{}"
+    elif prompt.startswith("Rewrite the bullets"):
+        ids = re.findall(r'"id": "([^"]+)"', prompt)
+        text = json.dumps({"entries": [], "notes": [f"kept {len(ids)} entries as they are"]})
+        llm_calls[-1] = "Tailor (resume structure kept)"
+    elif prompt.startswith("Below is the candidate's full CV"):
+        ids = re.findall(r'"id": "([^"]+)"', prompt)
+        text = json.dumps({"ranked": [{"id": i, "bullets": []} for i in ids], "skills": ["Python"], "notes": []})
+        llm_calls[-1] = "Tailor (from the CV)"
+    elif prompt.startswith("Write the body of a cover letter"):
+        text = json.dumps({"salutationName": "", "paragraphs": ["I'm applying for the role.", "I built a ranking model in PyTorch.", "Thanks for your time."], "bullets": []})
     elif "Tailor this candidate" in prompt:
         text = "Aydan Gonzalez\naydan@example.com | github.com/AydanEddieGonzalez\n## Experience\n### ML Intern | IPick.AI | 2026\n- Built an LLM portfolio tool in Python and PyTorch\n=== NOTES ===\n- matched Python, PyTorch"
     elif "Answer these application questions" in prompt:
@@ -1001,6 +1011,44 @@ def main():
         docs = sw.evaluate("async () => (await chrome.storage.local.get('documents')).documents")
         check(len(docs) == 1 and docs[0]["isDefault"], "uploaded resume is the default document")
         check(bool(prof.get("resumePdf")) and prof["resumePdf"]["name"] == "Aydan_Resume", "default resume mirrored for autofill uploads")
+        # A CV: its own kind of document, read into profile.cv (the resume's sections stay as they are).
+        app.goto(base + "#documents/cv"); app.wait_for_selector(".doc-card.new")
+        check("CVs" in app.inner_text(".docs-top"), "Documents has a CVs tab")
+        cv_path = os.path.join(udd, "Aydan_CV.pdf")
+        with open(cv_path, "wb") as f:
+            f.write(b"%PDF-1.4\n% cv\n%%EOF\n")
+        with app.expect_file_chooser() as fc:
+            app.click(".doc-card.new")
+        fc.value.set_files(cv_path)
+        app.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('CV read')", timeout=15000)
+        prof = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile")
+        check(prof["cv"]["experience"][0]["company"] == "IPick.AI" and prof["experience"][0]["company"] == "IPick.AI", "the CV is read into its own place on the profile")
+        # The setting, and a tailored resume built from the CV.
+        app.goto(base + "#profile/settings"); app.wait_for_selector(".setting-row:has-text('Pick the best experiences from my CV')")
+        app.click(".setting-row:has-text('Pick the best experiences from my CV') label.switch")
+        app.wait_for_timeout(400)
+        check(sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings.tailorFromCv") is True, "the CV setting turns on from Settings")
+        r = app.evaluate("(m) => chrome.runtime.sendMessage(m)", {"type": "tailor", "url": "https://jobs.lever.co/acme/cv-1", "job": {"title": "ML Intern", "company": "Acme", "description": "PyTorch ranking"}})
+        art = (r or {}).get("data") or {}
+        check(art.get("tailoredMode") == "cv" and "### ML Intern" in (art.get("tailoredText") or ""), f"with it on, the tailored resume is built from the CV ({(r or {}).get('error')})")
+        sw.evaluate("""async () => { const { settings } = await chrome.storage.local.get('settings');
+            await chrome.storage.local.set({ settings: { ...settings, tailorFromCv: false } }); }""")
+        # Deleting the CV in use when the next one can't be read (no AI key): the deleted CV must not
+        # keep driving tailoring.
+        keys = sw.evaluate("""async () => { const { settings, documents } = await chrome.storage.local.get(['settings', 'documents']);
+            await chrome.storage.local.set({ settings: { ...settings, keys: {} },
+              documents: [...documents, { id: 'doc-cv2', kind: 'cv', name: 'Old_CV', base64: btoa('%PDF-1.4'), createdAt: 1, isDefault: false }] });
+            return settings.keys; }""")
+        app.goto(base + "#documents/cv"); app.wait_for_selector(".doc-card .default-star")
+        app.locator(".doc-card", has=app.locator(".default-star")).locator(".icon-btn").click()
+        app.once("dialog", lambda d: d.accept())
+        app.click(".menu button:has-text('Delete')")
+        app.wait_for_timeout(800)
+        cv_now = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.cv")
+        check(not cv_now.get("experience"), f"deleting the CV in use clears it when the next can't be read ({len(cv_now.get('experience') or [])} entries left)")
+        sw.evaluate("""async (keys) => { const { settings, documents } = await chrome.storage.local.get(['settings', 'documents']);
+            await chrome.storage.local.set({ settings: { ...settings, keys }, documents: documents.filter((d) => d.kind !== 'cv') }); }""", keys)
+        app.goto(base + "#documents")
         app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
         check(app.locator(".doc-grid .doc-card").count() == 2, "your resumes: the New card and the upload")
         tailored = app.locator(".tailor-grid .tailor-card")

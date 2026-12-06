@@ -11,6 +11,18 @@ export function hasStructuredResume(p) {
   return !!(p.experience?.length || p.education?.length || p.projects?.length || p.skills?.length);
 }
 
+// One entry's lines in the resume text format: its "### " heading, then its bullets. kind is the
+// section: "education", "experience", or "projects". Shared with the CV-built resume (tailor.js).
+export function entryLines(kind, e) {
+  const bullets = (e.bullets || []).filter((b) => String(b || "").trim()).map((b) => "- " + String(b).trim());
+  if (kind === "education") {
+    const degree = [e.degree, e.major && (e.degree ? `in ${e.major}` : e.major)].filter(Boolean).join(" ");
+    return ["### " + joinParts(degree || e.school, degree ? e.school : "", dates(e)), ...(e.gpa ? [`- GPA: ${e.gpa}`] : []), ...bullets];
+  }
+  if (kind === "projects") return ["### " + joinParts(e.name, e.tech, dates(e)), ...bullets];
+  return ["### " + joinParts(e.title, e.company, dates(e)), ...bullets];
+}
+
 export function profileToResumeText(p) {
   const lines = [];
   const name = [p.firstName, p.lastName].filter(Boolean).join(" ");
@@ -22,26 +34,15 @@ export function profileToResumeText(p) {
 
   if (p.education?.length) {
     lines.push("## Education");
-    for (const e of p.education) {
-      const degree = [e.degree, e.major && (e.degree ? `in ${e.major}` : e.major)].filter(Boolean).join(" ");
-      lines.push("### " + joinParts(degree || e.school, degree ? e.school : "", dates(e)));
-      if (e.gpa) lines.push(`- GPA: ${e.gpa}`);
-      for (const b of e.bullets || []) if (b.trim()) lines.push("- " + b.trim());
-    }
+    for (const e of p.education) lines.push(...entryLines("education", e));
   }
   if (p.experience?.length) {
     lines.push("## Experience");
-    for (const e of p.experience) {
-      lines.push("### " + joinParts(e.title, e.company, dates(e)));
-      for (const b of e.bullets || []) if (b.trim()) lines.push("- " + b.trim());
-    }
+    for (const e of p.experience) lines.push(...entryLines("experience", e));
   }
   if (p.projects?.length) {
     lines.push("## Projects");
-    for (const e of p.projects) {
-      lines.push("### " + joinParts(e.name, e.tech, dates(e)));
-      for (const b of e.bullets || []) if (b.trim()) lines.push("- " + b.trim());
-    }
+    for (const e of p.projects) lines.push(...entryLines("projects", e));
   }
   if (p.skills?.length) {
     lines.push("## Skills");
@@ -130,30 +131,36 @@ export function cleanTailoredResume(out, masterText = "") {
 
 // Merge AI-parsed resume data into a profile. Empty profile fields get filled; resume
 // sections are replaced (the PDF is the source of truth for them).
+// The sections of an AI-read resume or CV, cleaned into the profile's shapes. Shared by the resume
+// import (mergeParsedResume) and the CV import (profile.cv).
+export function sectionsFromParsed(parsed = {}) {
+  const arr = (x) => (Array.isArray(x) ? x : []);
+  const bullets = (x) => arr(x).map(String).filter((s) => s.trim());
+  return {
+    education: arr(parsed.education).map((e) => ({
+      school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: bullets(e.bullets),
+    })),
+    experience: arr(parsed.experience).map((e) => ({
+      title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+    })),
+    projects: arr(parsed.projects).map((e) => ({
+      name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+    })),
+    skills: arr(parsed.skills)
+      .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
+      .filter((g) => g.items.length),
+    other: arr(parsed.other)
+      .map((s) => ({ heading: s.heading || "", items: bullets(s.items) }))
+      .filter((s) => s.heading && s.items.length),
+  };
+}
+
 export function mergeParsedResume(profile, parsed) {
   const p = { ...profile };
   const basics = ["firstName", "lastName", "email", "phone", "city", "state", "country", "linkedin", "github", "website"];
   for (const k of basics) if (!p[k] && parsed[k]) p[k] = String(parsed[k]).trim();
-  const arr = (x) => (Array.isArray(x) ? x : []);
-  const bullets = (x) => arr(x).map(String).filter((s) => s.trim());
-  p.education = arr(parsed.education).map((e) => ({
-    school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: bullets(e.bullets),
-  }));
-  p.experience = arr(parsed.experience).map((e) => ({
-    title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
-  }));
-  p.projects = arr(parsed.projects).map((e) => ({
-    name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
-  }));
-  p.skills = keepOwnSkills(
-    arr(parsed.skills)
-      .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
-      .filter((g) => g.items.length),
-    profile.skills
-  );
-  p.other = arr(parsed.other)
-    .map((s) => ({ heading: s.heading || "", items: bullets(s.items) }))
-    .filter((s) => s.heading && s.items.length);
+  const s = sectionsFromParsed(parsed);
+  Object.assign(p, s, { skills: keepOwnSkills(s.skills, profile.skills) });
   return syncDerived(p);
 }
 

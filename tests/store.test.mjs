@@ -226,3 +226,9 @@ test("privacy page: Outreach says what people searches send and that OpenApply s
   assert.match(part, /web search/i);
   assert.match(part, /never sends/i, "Compose in Gmail: the user sends");
 });
+
+test("privacy page: the CV is stored locally and sent to your AI provider when tailoring", () => {
+  const text = pageText(fs.readFileSync("docs/privacy.html", "utf8"));
+  assert.match(text, /\bCV\b[^.]*(tailor|resume)/i);
+  assert.match(text, /your CV/i);
+});

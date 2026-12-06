@@ -77,3 +77,22 @@ test("jobKey: one job across Greenhouse hosts and Workday locale links", () => {
   );
   assert.notEqual(jobKey("https://acme.com/en-US/jobs/1"), jobKey("https://acme.com/jobs/1"), "other sites keep their paths");
 });
+
+const pdfMod = await import("../src/lib/pdf.js");
+test("resumeLayoutInfo: pages and the space left on the last page", () => {
+  const short = pdfMod.resumeLayoutInfo("A\n## Skills\nPython");
+  assert.equal(short.pages, 1);
+  assert.ok(short.remaining > 500, String(short.remaining));
+  const long = SAMPLE.split("=== NOTES ===")[0] + "\n## More\n" + Array.from({ length: 120 }, (_, i) => `- Bullet number ${i} with enough words to wrap across the line width of the page.`).join("\n");
+  assert.ok(pdfMod.resumeLayoutInfo(long).pages > 1);
+  assert.ok(pdfMod.resumeLayoutInfo(SAMPLE, { base: 8.5 }).remaining > pdfMod.resumeLayoutInfo(SAMPLE).remaining, "a smaller size leaves more room");
+});
+
+test("letterToPdf: the resume's header on top, and bullets", () => {
+  const s = Buffer.from(letterToPdf("Ann Lee\na@b.co | 555-0100\n\nDear Acme Hiring Team,\n\nPara one.\n\n- First point\n- Second point\n\nBest,\nAnn Lee")).toString("latin1");
+  assert.match(s, /\(Ann Lee\)/);
+  assert.match(s, /a@b\.co \| 555-0100/);
+  assert.match(s, /\(First point\)/);
+  assert.match(s, /\225|\x95/, "bullet marks");
+  assert.ok(!/- First point/.test(s), "the dash became a bullet");
+});

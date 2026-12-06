@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = {
   autoFitScore: true, // score fit with AI automatically when a job is opened (once per job, cached)
   autoTailor: true, // tailor resume automatically before filling
   autoCoverLetter: false, // generate a cover letter when a field asks for one
+  tailorFromCv: false, // build each tailored resume from the CV: the strongest entries, one full page
   autoSubmit: false, // review gate: stop at submit unless this is on
   answerCustomQuestions: true, // use AI for questions the rules don't cover
   inboxCheck: false, // opt-in: read Gmail's feed hourly and move tracked jobs when a reply arrives
@@ -88,6 +89,9 @@ export const DEFAULT_PROFILE = {
   projects: [], // [{ name, tech, start, end, bullets[] }]
   skills: [], // [{ label, items[] }]
   other: [], // [{ heading, items[] }] awards, leadership, etc.
+  // The CV: everything the user has done, in the same section shapes, read from an uploaded CV
+  // (Documents). With settings.tailorFromCv on, tailored resumes are built from it (lib/tailor.js).
+  cv: { education: [], experience: [], projects: [], skills: [], other: [] },
   jobSearchStatus: "Actively looking",
   preferences: {
     roles: [], // e.g. ["Software Engineer", "Data Science"]

@@ -637,3 +637,99 @@ test("final #11: an 'alum' label without a school on the profile is dropped", as
   const app = await send({ type: "outreachFind", url, job: { title: "ML Intern", company: "Acme" } });
   assert.equal(app.contacts[0].kind, "other");
 });
+
+// ---------- Tailoring modes and the cover letter format ----------
+const structured = () => {
+  const p = {
+    firstName: "Ann", lastName: "Lee", email: "ann@example.com", phone: "555-0100",
+    education: [{ school: "UC Berkeley", degree: "B.A.", major: "Data Science", start: "2024", end: "2028", bullets: [] }],
+    experience: [
+      { title: "ML Intern", company: "IPick", start: "2025", end: "Present", bullets: ["Built a ranking model", "Wrote data pipelines"] },
+      { title: "Tutor", company: "Kumon", start: "2023", end: "2024", bullets: ["Taught math"] },
+    ],
+    projects: [], skills: [{ label: "", items: ["Python"] }], other: [],
+  };
+  return p;
+};
+const withResumeText = async (p) => ({ ...p, resumeText: (await import("../src/lib/resume.js")).profileToResumeText(p) });
+const captureReply = (text) => {
+  const prompts = [];
+  globalThis.fetch = async (_u, init) => {
+    prompts.push(JSON.parse(init.body).messages[0].content);
+    return { ok: true, status: 200, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text }] }) };
+  };
+  return prompts;
+};
+
+test("tailoring keeps the resume's structure: only the bullets of an entry change", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  const prompts = captureReply(JSON.stringify({ entries: [{ id: "exp:0", bullets: ["Built a ranking model in PyTorch", "Wrote Python data pipelines"] }], notes: ["matched PyTorch"] }));
+  const art = await send({ type: "tailor", url: "https://jobs.lever.co/acme/t1", job: { title: "ML Intern", company: "Acme", description: "PyTorch" } });
+  assert.match(prompts[0], /Rewrite the bullets/);
+  assert.equal(art.tailoredMode, "resume");
+  assert.match(art.tailoredText, /- Built a ranking model in PyTorch/);
+  assert.match(art.tailoredText, /### Tutor \| Kumon/, "every entry stays");
+  assert.match(art.tailoredText, /- Taught math/);
+  assert.deepEqual(art.tailoredNotes, "- matched PyTorch");
+});
+
+test("with the CV setting on, the resume is built from the CV; off or no CV, it isn't", async () => {
+  const p = await withResumeText(structured());
+  p.cv = { ...structured(), experience: [...structured().experience, { title: "Research Assistant", company: "Berkeley Lab", start: "2025", end: "2025", bullets: ["Trained vision models"] }] };
+  store.profile = p;
+  store.settings = { ...SETTINGS, tailorFromCv: true };
+  const prompts = captureReply(JSON.stringify({ ranked: [{ id: "exp:2", bullets: ["Trained vision models"] }, { id: "exp:0", bullets: ["Built a ranking model"] }], skills: ["Python"], notes: [] }));
+  const url = "https://jobs.lever.co/acme/t2";
+  const art = await send({ type: "tailor", url, job: { title: "ML Intern", company: "Acme", description: "vision" } });
+  assert.match(prompts[0], /full CV/);
+  assert.equal(art.tailoredMode, "cv");
+  assert.match(art.tailoredText, /### Research Assistant \| Berkeley Lab/);
+  assert.ok(art.tailoredText.indexOf("Research Assistant") < art.tailoredText.indexOf("ML Intern"), "strongest first");
+  // Stale when the CV changes, or the setting is turned off.
+  assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, undefined);
+  store.profile = { ...p, cv: { ...p.cv, skills: [{ label: "", items: ["Python", "Rust"] }] } };
+  assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "the CV changed");
+  store.profile = p;
+  store.settings = SETTINGS;
+  assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "the setting changed");
+  // Setting on but no CV: the resume's own structure.
+  store.settings = { ...SETTINGS, tailorFromCv: true };
+  store.profile = await withResumeText(structured());
+  captureReply(JSON.stringify({ entries: [], notes: [] }));
+  assert.equal((await send({ type: "tailor", url: "https://jobs.lever.co/acme/t3", job: { title: "X", company: "Acme" } })).tailoredMode, "resume");
+});
+
+test("a resume that's only pasted text keeps the old whole-text tailoring", async () => {
+  store.settings = SETTINGS;
+  store.profile = { firstName: "Jane", resumeText: "Jane Doe\n## Experience\n- Built things" };
+  const prompts = captureReply("Jane Doe\n## Experience\n- Built many things");
+  const art = await send({ type: "tailor", url: "https://jobs.lever.co/acme/t4", job: { title: "E", company: "Acme" } });
+  assert.match(prompts[0], /Tailor this candidate/);
+  assert.match(art.tailoredText, /Built many things/);
+});
+
+test("cover letters: the resume's header, a salutation, and Best with the name", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  const url = "https://jobs.lever.co/acme/c1";
+  store.tracker = [{ url, title: "ML Intern", company: "Acme", status: "Saved", history: [], contacts: [{ id: "x", name: "Jordan Lee", kind: "hiring-manager", status: "Found" }] }];
+  captureReply(JSON.stringify({ salutationName: "", paragraphs: ["Opening.", "Proof.", "Closing."], bullets: ["Cut time 40%"] }));
+  const art = await send({ type: "coverLetter", url, job: { title: "ML Intern", company: "Acme" } });
+  assert.ok(art.coverLetter.startsWith("Ann Lee\nann@example.com | 555-0100"), art.coverLetter.slice(0, 60));
+  assert.match(art.coverLetter, /\n\nDear Jordan Lee,\n\nOpening\./);
+  assert.match(art.coverLetter, /- Cut time 40%/);
+  assert.ok(art.coverLetter.endsWith("Best,\nAnn Lee"));
+  const file = await send({ type: "getCoverLetterFile", url });
+  assert.ok(file.body.startsWith("Dear Jordan Lee,"), "the text box version has no header");
+});
+
+test("final #3: a job from a community list isn't called an internship list", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  store.tracker = [];
+  const prompts = captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."], bullets: [] }));
+  await send({ type: "coverLetter", url: "https://jobs.lever.co/acme/c9", job: { title: "Software Engineer", company: "Acme", source: "list" } });
+  assert.match(prompts[0], /a community job list/);
+  assert.ok(!/internship list/.test(prompts[0]));
+});

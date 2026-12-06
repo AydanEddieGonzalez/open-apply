@@ -77,14 +77,75 @@ ${truncate(profile.resumeText, 12000)}`,
   };
 }
 
-export function coverLetterPrompt({ profile, job, resumeText }) {
+// The letter's paragraphs only: the header, the "Dear ...," line, and "Best, <name>" are added in code
+// (src/lib/letter.js), so the format always holds. contacts: people the user is writing to about this
+// job (Outreach). foundVia: how the user found the job, when known.
+// Tailoring that keeps the resume as it is: new wording for each entry's bullets, nothing else.
+export function tailorBulletsPrompt({ profile, job, entries }) {
   return {
     system:
-      "You write short, specific, human-sounding cover letters for tech roles. No clichés like 'I am writing to express my interest' or 'I am thrilled'. " +
+      "You are an expert technical recruiter and resume writer. You rewrite resume bullets so they match a job posting's language and pass ATS keyword screens, without changing what the candidate did. " +
       TRUTH_RULE,
-    prompt: `Write a cover letter for this job. 180-260 words, 3 short paragraphs, plain text, no placeholders, no date or address block.
-Open with something concrete about why this team or product, then 1-2 specific things the candidate built that map to the role, then a brief close.
-Sign off with the candidate's name.
+    prompt: `Rewrite the bullets of each resume entry below for the job. Rules:
+- Keep exactly the same number of bullets per entry, in any order, and keep each bullet about as long as the original (the resume must stay on its page).
+- Mirror the job's keywords only where the candidate's bullet genuinely shows that skill. Strong verb, what was built, tools, impact: only impact that is in the original.
+- Don't merge, split, add, or drop bullets, and don't touch anything else on the resume.
+Return JSON only: {"entries":[{"id":"","bullets":[""]}],"notes":[""]}
+"notes": 2-5 short lines: which keywords you matched, and any important requirement the candidate does NOT appear to meet.
+
+ENTRIES
+${JSON.stringify(entries.map((e) => ({ id: e.id, entry: e.heading, bullets: e.bullets })), null, 1)}
+
+JOB
+${jobBlock(job, truncate(job.description, 9000))}
+
+CANDIDATE PROFILE
+${profileSummary(profile)}`,
+  };
+}
+
+// Tailoring from the CV: every CV entry the candidate could put on a one-page resume, ranked for
+// this job. The page itself is filled in code (src/lib/tailor.js), in the order given here.
+export function tailorFromCvPrompt({ profile, job, entries, skills = [] }) {
+  return {
+    system:
+      "You are an expert technical recruiter. You choose and order a candidate's experiences to give them the best chance of getting a specific job, and rewrite their bullets for it without changing what the candidate did. " +
+      TRUTH_RULE,
+    prompt: `Below is the candidate's full CV, as entries. Rank them for the job: strongest and most relevant first. A one-page resume is filled from the top of your list, so put first what gives the candidate the highest chance of getting this role, and leave out entries that wouldn't help.
+For each entry you include, give its bullets rewritten for the job, strongest first: mirror the job's keywords only where the bullet genuinely shows that skill, and use only facts, tools, and numbers that are in that entry. You may drop weak bullets. Entries with no bullets (awards, leadership lines) are included or left out as they are.
+"skills": the candidate's skills from the list below that matter most for this job, most relevant first. Only skills from that list.
+Return JSON only: {"ranked":[{"id":"","bullets":[""]}],"skills":[""],"notes":[""]}
+"notes": 2-5 short lines: why the top entries, and any important requirement the candidate does NOT appear to meet.
+
+CV ENTRIES
+${JSON.stringify(entries.map((e) => ({ id: e.id, entry: e.heading, ...(e.text ? { text: e.text } : { bullets: e.bullets }) })), null, 1)}
+
+CV SKILLS
+${skills.join(", ")}
+
+JOB
+${jobBlock(job, truncate(job.description, 9000))}
+
+CANDIDATE PROFILE
+${profileSummary(profile)}`,
+  };
+}
+
+export function coverLetterPrompt({ profile, job, resumeText, contacts = [], foundVia = "" }) {
+  const people = (contacts || []).filter((c) => c?.name).map((c) => `${c.name}${c.title ? `, ${c.title}` : ""}`);
+  return {
+    system:
+      "You write short, specific, human-sounding cover letters. No clichés like 'I am writing to express my interest' or 'I am thrilled'. " +
+      TRUTH_RULE,
+    prompt: `Write the body of a cover letter for this job, 250-350 words in total, plain text, no placeholders. Do not write a greeting, header, date, or sign-off: those are added for you.
+Return JSON only: {"salutationName":"","paragraphs":["",""],"bullets":[]}
+
+- paragraphs[0], the opening: the role (${job.title || "this role"}), ${foundVia ? `how the candidate found it (${foundVia}), ` : ""}and why this specific company or role caught their eye, with something concrete about the company from the posting.
+- paragraphs[1] and optionally paragraphs[2], value and proof: connect the candidate's top skills to what the job asks for, with concrete examples and numbers that are in the resume. Skip generic fluff like "hardworking", "passionate", or "results-driven".
+- the last paragraph, the closing: enthusiasm, one clear next step (like a short chat about how they could help with a specific goal from the posting), and thanks for their time.
+- bullets: optional, 0-4 short lines with the strongest proof points, for a reader who skims. They're placed after the first value paragraph. Use [] if the paragraphs already say it.
+- salutationName: a person named in the posting as the hiring manager or contact, written exactly as in the posting; otherwise "".
+${people.length ? `\nThe candidate may be writing to: ${people.join("; ")}.` : ""}
 
 JOB
 ${jobBlock(job, truncate(job.description, 7000))}

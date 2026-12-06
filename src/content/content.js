@@ -137,7 +137,7 @@
               cl = await OA.send("getCoverLetterFile", { url });
             } catch {}
           }
-          if (cl?.text && (await OA.applyValue(f, cl.text))) {
+          if (cl?.text && (await OA.applyValue(f, cl.body || cl.text))) {
             markAs(f, "ai");
             summary.ai++;
             continue;
@@ -650,7 +650,7 @@
       return { attached: true, field: "cover" };
     }
     const area = collect().find((x) => x.kind === "textarea" && OA.isCoverLetterField(x));
-    if (area && (await OA.applyValue(area, cl.text))) {
+    if (area && (await OA.applyValue(area, cl.body || cl.text))) {
       OA.mark(area.el, "ai");
       return { attached: true, field: "cover" };
     }

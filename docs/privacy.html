@@ -25,7 +25,7 @@
     <p>Everything OpenApply keeps is stored in your browser, in the extension's local storage on your computer:</p>
     <ul>
       <li>Your profile: contact details, links, education, work history, skills, and the answers you give to common application questions (including optional demographic answers, which default to "decline to self-identify").</li>
-      <li>Resumes and cover letters you upload, and the ones OpenApply makes for each job.</li>
+      <li>Resumes, cover letters, and CVs you upload, and the resumes and cover letters OpenApply makes for each job. Your CV is also kept as sections (experience, projects, education, skills) so tailored resumes can be built from it.</li>
       <li>Your job tracker, job preferences, saved jobs, and settings.</li>
       <li>People you find or add in Outreach, on the job they're for: their name and title, the page they were found on, an email address or a best guess at one, the emails you draft, and where each one stands.</li>
       <li>For up to 3 minutes after you click Submit on an application, that job's link, for that tab only. If the tab then goes to a thank-you or confirmation page on the company's own site, OpenApply marks the job Applied. It only looks at that tab's web address, never the page itself. This is forgotten when the tab closes, when it goes to another site without a confirmation, or when the browser restarts.</li>
@@ -36,7 +36,8 @@
     <h2>What goes to your AI provider</h2>
     <p>The AI features (reading your resume, tailoring it to a job, cover letters, answering application questions, fit scores, and Inbox check) send a request to the provider you choose in Settings, using your own key: Anthropic, OpenAI, or Google (Gemini). Depending on the feature, a request contains:</p>
     <ul>
-      <li>your profile and resume text (or, when you import a resume, the PDF itself),</li>
+      <li>your profile and resume text (or, when you import a resume or CV, the PDF itself),</li>
+      <li>your CV's sections, when you've turned on building tailored resumes from your CV,</li>
       <li>the job's title, company, and description,</li>
       <li>the questions on the application form and their answer options,</li>
       <li>for Inbox check, the matched emails described below.</li>
