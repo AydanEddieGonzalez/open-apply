@@ -20,6 +20,14 @@ export function salutation({ job = {}, contacts = [], salutationName = "" } = {}
   return company ? `Dear ${company} Hiring Team,` : "Dear Hiring Manager,";
 }
 
+// A letter without its header (the first block, when its second line is a contact line, the same
+// rule letterToPdf uses). For a form's cover letter text box; works on hand-edited letters too.
+export function letterBody(text = "") {
+  const parts = String(text).split(/\n\s*\n/);
+  const head = (parts[0] || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return head.length >= 2 && /@| \| /.test(head[1]) ? parts.slice(1).join("\n\n").trim() : String(text).trim();
+}
+
 // out: the AI's { salutationName, paragraphs, bullets }. text: the whole letter (what the PDF shows);
 // body: without the header lines, for a form's cover letter text box.
 export function assembleLetter({ profile = {}, job = {}, contacts = [], out = {} }) {

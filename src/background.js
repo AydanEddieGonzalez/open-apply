@@ -27,12 +27,14 @@ import {
 import { relevance, matchesPrefs, fetchWorkdayPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
-import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
+import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
 import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { detectResumeFont } from "./lib/fonts.js";
 import { resumeHash, resumeBodyHash } from "./lib/fit.js";
-import { cleanTailoredResume, resumeHead, withResumeHead } from "./lib/resume.js";
+import { cleanTailoredResume, resumeHead, withResumeHead, hasStructuredResume } from "./lib/resume.js";
+import { tailorEntries, lockedResume, cvEntries, cvResume, cvHash } from "./lib/tailor.js";
+import { assembleLetter, letterBody } from "./lib/letter.js";
 import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
 import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
@@ -291,8 +293,12 @@ const handlers = {
   // Only the sections count (tailoredBody). New contact lines (a new phone number) are put into the
   // tailored resume here, with a new PDF, and no AI call.
   async getArtifacts({ url }) {
-    let [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
+    let [art, profile, settings] = await Promise.all([getJobArtifacts(url), getProfile(), getSettings()]);
     if (!art.tailoredText) return art;
+    // Made the other way (the CV setting changed since), or from a CV that changed: out of date.
+    const made = art.tailoredMode || "resume";
+    if (made !== tailorMode(settings, profile) || (made === "cv" && art.tailoredCvHash !== cvHash(profile))) return { ...art, tailoredStale: true };
+    if (made === "cv") return art; // its header is part of cvHash
     const body = resumeBodyHash(profile);
     // Made before tailoredBody was kept: if the whole resume still matches, so do its sections.
     if (!art.tailoredBody && art.tailoredFrom && art.tailoredFrom === resumeHash(profile)) art = await saveJobArtifacts(url, { tailoredBody: body });
@@ -326,14 +332,39 @@ const handlers = {
     return saveJobArtifacts(url, patch);
   },
 
+  // Three ways, by what the user has:
+  // - CV mode (setting on and a CV): the AI ranks the CV for the job; the resume is filled from it to
+  //   exactly one page (tailor.js cvResume).
+  // - A resume kept as sections: only Experience and Projects bullets are rewritten; the structure,
+  //   entries, and bullet counts stay (lockedResume).
+  // - Only pasted resume text: the AI rewrites the text as before.
   async tailor({ url, job }) {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
     if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
     job = await mergeJob(url, job);
-    const { system, prompt } = tailorResumePrompt({ profile, job });
-    const out = await complete({ settings, system, prompt, maxTokens: 4000 });
-    const { text: tailoredText, notes } = cleanTailoredResume(out, profile.resumeText);
     const font = await resumeFont(profile);
+    const mode = tailorMode(settings, profile);
+    let tailoredText;
+    let notes;
+    const extra = {};
+    if (mode === "cv") {
+      const entries = cvEntries(profile.cv);
+      const skills = (profile.cv.skills || []).flatMap((g) => (typeof g === "string" ? [g] : g.items || []));
+      const out = await completeJSON({ settings, ...tailorFromCvPrompt({ profile, job, entries, skills }), maxTokens: 8000 });
+      const built = cvResume({ profile, cv: profile.cv, ranked: out?.ranked, skills: out?.skills, font });
+      if (!built.used.length) throw new Error("The AI's ranking of your CV came back empty, so your base resume is used instead.");
+      tailoredText = built.text;
+      notes = noteLines(out?.notes);
+      extra.tailoredCvHash = cvHash(profile);
+    } else if (hasStructuredResume(profile)) {
+      const out = await completeJSON({ settings, ...tailorBulletsPrompt({ profile, job, entries: tailorEntries(profile) }), maxTokens: 6000 });
+      tailoredText = lockedResume(profile, out?.entries, { font }).text;
+      notes = noteLines(out?.notes);
+    } else {
+      const { system, prompt } = tailorResumePrompt({ profile, job });
+      const out = await complete({ settings, system, prompt, maxTokens: 4000 });
+      ({ text: tailoredText, notes } = cleanTailoredResume(out, profile.resumeText));
+    }
     const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font });
     return saveJobArtifacts(url, {
       tailoredText,
@@ -342,16 +373,23 @@ const handlers = {
       tailoredFont: font,
       tailoredFrom: resumeHash(profile),
       tailoredBody: resumeBodyHash(profile),
+      tailoredMode: mode,
+      tailoredCvHash: extra.tailoredCvHash || null,
       tailoredEdited: false,
     });
   },
 
+  // The format is put together in code (letter.js): the resume's header, "Dear ...," (an Outreach
+  // contact on this job when there is one), the AI's paragraphs and bullets, "Best," and the name.
   async coverLetter({ url, job }) {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
-    const { system, prompt } = coverLetterPrompt({ profile, job, resumeText: art.tailoredText });
-    const text = (await complete({ settings, system, prompt, maxTokens: 1500 })).trim();
+    const contacts = (await trackedApp(url))?.contacts || [];
+    const foundVia = job.source === "followed" ? "the careers page of a company I follow" : job.source ? "a community internship list" : "";
+    const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia }), maxTokens: 2000 });
+    if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
+    const { text } = assembleLetter({ profile, job, contacts, out });
     const pdf = letterToPdf(text, { font: await resumeFont(profile) });
     return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: bytesToBase64(pdf) });
   },
@@ -444,6 +482,7 @@ const handlers = {
       name: pdfFileName(profile.firstName, profile.lastName, "Cover_Letter"),
       base64: art.coverLetterPdf,
       text: art.coverLetter,
+      body: letterBody(art.coverLetter), // for a cover letter text box: no header
     };
   },
 
@@ -1135,6 +1174,12 @@ async function repairSavedJob(url, { title, company }) {
   if (tracker) broadcast({ type: "trackerChanged" });
   if (queueChanged) broadcast({ type: "queueChanged" });
 }
+
+// ---------- Tailoring helpers ----------
+const hasCv = (profile) => !!(profile.cv && (profile.cv.experience?.length || profile.cv.projects?.length || profile.cv.other?.length));
+// Which way a resume is tailored now: from the CV when the setting is on and there is one.
+const tailorMode = (settings, profile) => (settings.tailorFromCv && hasCv(profile) ? "cv" : "resume");
+const noteLines = (notes) => (Array.isArray(notes) ? notes.map((n) => String(n || "").trim()).filter(Boolean).map((n) => "- " + n.replace(/^[-•]\s*/, "")).join("\n") : "");
 
 // ---------- Outreach helpers ----------
 const trackedApp = async (url) => (await getTracker()).find((a) => jobKey(a.url) === jobKey(url)) || null;
