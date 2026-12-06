@@ -839,6 +839,12 @@
   OA.THANKS_RE = /thank(s| you) for (applying|your application|submitting)|application (has been |was )?(successfully )?(submitted|received|sent)|(we('|’)ve|we have) (successfully )?received your application|successfully (submitted|applied)|your application is (in|complete)/i;
   OA.pageText = () => (document.body?.innerText || "").slice(0, 60000);
   OA.saysThanks = (re = OA.THANKS_RE) => re.test(OA.pageText());
+  // A thank-you in a pop-up over the form (Workday can show "Application Submitted" / "Congratulations"
+  // in a dialog with the review page still behind it, Submit button and all).
+  OA.dialogSaysThanks = () =>
+    [...document.querySelectorAll("[role='dialog'], [role='alertdialog'], [aria-modal='true'], [data-automation-id*='popup' i], [data-automation-id*='dialog' i], [data-automation-id*='congrat' i]")].some(
+      (d) => OA.isVisible(d) && (OA.THANKS_RE.test(OA.text(d)) || /\bcongratulations\b/i.test(OA.text(d)))
+    );
 
   OA.registerAdapter = (a) => OA.adapters.push(a);
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");

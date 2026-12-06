@@ -533,9 +533,11 @@
     // The page reads the whole text for a thank-you now, so the form itself must be gone too: a job
     // description that happens to say "application received" isn't a confirmation.
     // (Supported sites only: on any other site the "submit button" can be a search or newsletter box.)
+    // A thank-you in a pop-up counts even with the form still behind it (Workday's confirmation dialog).
     const btn = supported && adapter.submitButton?.();
-    if (btn && OA.isVisible(btn) && !adapter.confirmationUrl?.()) return;
-    if (adapter.isConfirmation()) {
+    const inDialog = supported && OA.dialogSaysThanks();
+    if (btn && OA.isVisible(btn) && !adapter.confirmationUrl?.() && !inDialog) return;
+    if (inDialog || adapter.isConfirmation()) {
       reported = true;
       sessionStorage.removeItem("oaPendingSubmit");
       const res = await OA.send("submitted", { url: pending.url, job: pending.job }).catch(() => null);
@@ -796,7 +798,13 @@
 
   (async () => {
     if (!isTop && !supported) return;
+    // The page after a Submit: checked now and then every second for a while, not just once. Sites
+    // like Workday draw the page after it loads, so a single check saw an empty page and the submit
+    // was never logged (no pop-up, no tracker, Autopilot stuck).
     checkConfirmation();
+    try {
+      if (sessionStorage.getItem("oaPendingSubmit")) pollConfirmation();
+    } catch {}
     try {
       if (supported) await currentJob();
       // Learn the user's answers and notice a submit even if they never press Autofill. Every page

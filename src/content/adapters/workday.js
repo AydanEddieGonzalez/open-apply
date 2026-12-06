@@ -490,7 +490,18 @@ OA.registerAdapter({
     return b && /submit/i.test(OA.text(b)) ? b : null;
   },
 
+  // After Submit, Workday shows a thank-you (on the page or in a dialog), or takes you to your
+  // candidate home (/userHome), which lists the job as "Application Submitted". Landing there only
+  // counts right after a Submit in this tab: signing in can land there too.
+  confirmationUrl() {
+    if (!/\/(userHome|candidateHome)\b/i.test(location.pathname)) return false;
+    try {
+      return !!sessionStorage.getItem("oaPendingSubmit");
+    } catch {
+      return false;
+    }
+  },
   isConfirmation() {
-    return OA.saysThanks();
+    return this.confirmationUrl() || OA.saysThanks() || OA.dialogSaysThanks();
   },
 });

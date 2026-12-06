@@ -577,7 +577,26 @@ JSON_PAGES = {
     "/v1/boards/globex/jobs/7": GLOBEX_JOB,
 }
 
+# Workday's last step ("Review") and the two ways a live Workday confirms a submit that OpenApply
+# missed: a "Congratulations" dialog over the review page (its Submit button still showing), and a
+# new page that draws its thank-you a moment after it loads.
+def _wd_review(on_submit):
+    return ("""<!doctype html><html><head><title>Workday</title></head><body>
+<div data-automation-id="applyFlowPage">
+<div data-automation-id="progressBarActiveStep">Review</div>
+<h2>Review</h2><p>Machine Learning Intern. Check your answers, then submit.</p>
+<button type="button" data-automation-id="pageFooterNextButton" id="wdsubmit">Submit</button>
+</div><script>document.getElementById("wdsubmit").onclick = () => { %s };</script></body></html>""" % on_submit)
+WD_REVIEW_DIALOG = _wd_review("""setTimeout(() => document.body.insertAdjacentHTML("beforeend",
+  '<div role="dialog" aria-modal="true" data-automation-id="wd-popup"><h2>Congratulations!</h2><p>Your application has been submitted.</p></div>'), 400)""")
+WD_REVIEW_REDIRECT = _wd_review('location.href = "/External/job/Remote/Rev_R6/done";')
+WD_DONE_LATE = """<!doctype html><html><head><title>Workday</title></head><body><div id="root"></div>
+<script>setTimeout(() => (document.getElementById("root").innerHTML = "<h2>Thank you for applying!</h2><p>We'll be in touch.</p>"), 1800);</script></body></html>"""
+
 PAGES = {
+    "/External/job/Remote/Rev_R5/apply": WD_REVIEW_DIALOG,
+    "/External/job/Remote/Rev_R6/apply": WD_REVIEW_REDIRECT,
+    "/External/job/Remote/Rev_R6/done": WD_DONE_LATE,
     "/acme/jobs/3": GH_EDGE_PAGE,
     "/careers": COMPANY_PAGE,
     "/acme/jobs/5": GH_CLASSIC,
@@ -1430,6 +1449,40 @@ def main():
         notes = (res.get("summary") or {}).get("notes", [])
         check(any(n.startswith("Skills: added") for n in notes), f"skills report for the side panel ({notes})")
         exp.close()
+
+        # Submit application on Workday's Review step: the submit is logged (tracker, "Application sent"
+        # pop-up) whether Workday confirms in a dialog over the page or on a page that draws late.
+        def wd_submit(url):
+            pg = ctx.new_page()
+            pg.goto(url)
+            pg.wait_for_timeout(1500)
+            r = None
+            for confirm in (False, True):
+                r = sw.evaluate("""async ([u, confirm]) => {
+                    const [tab] = await chrome.tabs.query({ url: u });
+                    return chrome.tabs.sendMessage(tab.id, { type: "oa:submit", confirm });
+                }""", [url, confirm])
+            return pg, r
+        def logged(key):
+            tr = sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker || []")
+            return [t for t in tr if key in t["url"] and t["status"] == "Applied"]
+        dlg, r = wd_submit("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Rev_R5/apply")
+        check(r and r.get("submitted"), f"workday review step: Submit application submits ({r})")
+        dlg.wait_for_selector("#oa-submitted .card", timeout=8000)
+        check(bool(logged("Rev_R5")), "a Workday confirmation dialog over the review page (Submit still showing) is logged as Applied")
+        check("Application sent" in dlg.inner_text("#oa-submitted .card"), "and shows the Application sent pop-up")
+        if not dlg.is_closed():
+            dlg.close()
+        late, r = wd_submit("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Rev_R6/apply")
+        check(r and r.get("submitted"), f"workday submit that goes to a new page ({r})")
+        late.wait_for_url("**/Rev_R6/done", timeout=8000)
+        late.wait_for_selector("#oa-submitted .card", timeout=10000)
+        check(bool(logged("Rev_R6")), "a thank-you page that draws itself after it loads is still caught (Applied)")
+        if not late.is_closed():
+            late.close()
+        # Leave the tracker as the later tests expect it.
+        sw.evaluate("""async () => { const { tracker } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: (tracker || []).filter((t) => !/Rev_R[56]/.test(t.url)) }); }""")
 
         # Workday queue run on a step whose Next never advances.
         wd_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Intern_R1/apply"
