@@ -131,30 +131,36 @@ export function cleanTailoredResume(out, masterText = "") {
 
 // Merge AI-parsed resume data into a profile. Empty profile fields get filled; resume
 // sections are replaced (the PDF is the source of truth for them).
+// The sections of an AI-read resume or CV, cleaned into the profile's shapes. Shared by the resume
+// import (mergeParsedResume) and the CV import (profile.cv).
+export function sectionsFromParsed(parsed = {}) {
+  const arr = (x) => (Array.isArray(x) ? x : []);
+  const bullets = (x) => arr(x).map(String).filter((s) => s.trim());
+  return {
+    education: arr(parsed.education).map((e) => ({
+      school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: bullets(e.bullets),
+    })),
+    experience: arr(parsed.experience).map((e) => ({
+      title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+    })),
+    projects: arr(parsed.projects).map((e) => ({
+      name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+    })),
+    skills: arr(parsed.skills)
+      .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
+      .filter((g) => g.items.length),
+    other: arr(parsed.other)
+      .map((s) => ({ heading: s.heading || "", items: bullets(s.items) }))
+      .filter((s) => s.heading && s.items.length),
+  };
+}
+
 export function mergeParsedResume(profile, parsed) {
   const p = { ...profile };
   const basics = ["firstName", "lastName", "email", "phone", "city", "state", "country", "linkedin", "github", "website"];
   for (const k of basics) if (!p[k] && parsed[k]) p[k] = String(parsed[k]).trim();
-  const arr = (x) => (Array.isArray(x) ? x : []);
-  const bullets = (x) => arr(x).map(String).filter((s) => s.trim());
-  p.education = arr(parsed.education).map((e) => ({
-    school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: bullets(e.bullets),
-  }));
-  p.experience = arr(parsed.experience).map((e) => ({
-    title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
-  }));
-  p.projects = arr(parsed.projects).map((e) => ({
-    name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
-  }));
-  p.skills = keepOwnSkills(
-    arr(parsed.skills)
-      .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
-      .filter((g) => g.items.length),
-    profile.skills
-  );
-  p.other = arr(parsed.other)
-    .map((s) => ({ heading: s.heading || "", items: bullets(s.items) }))
-    .filter((s) => s.heading && s.items.length);
+  const s = sectionsFromParsed(parsed);
+  Object.assign(p, s, { skills: keepOwnSkills(s.skills, profile.skills) });
   return syncDerived(p);
 }
 

@@ -44,7 +44,9 @@ src/lib/jobs.js            job sources: community listings.json feeds + followed
 src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y keywords found on your resume"
 src/lib/logos.js           company logo tiles: domain from the posting link or a name guess, DuckDuckGo icons, initials fallback
 src/lib/fit.js             quickFit(): instant local fit score (no AI); the AI score (matchScore, fast model, cached per job) replaces it
-src/lib/resume.js          structured resume sections -> resumeText (the ## / ### format pdf.js renders); syncDerived()
+src/lib/resume.js          structured resume sections -> resumeText (the ## / ### format pdf.js renders); syncDerived(); entryLines(); sectionsFromParsed()
+src/lib/tailor.js          tailoring (pure): structure-locked bullets (tailorEntries, applyBullets, lockedResume) and the CV build that fills exactly one page (cvEntries, cvResume, cvHash)
+src/lib/letter.js          cover letter format: salutation(), assembleLetter() (resume header, Dear ..., paragraphs, bullets, "Best," + name), letterBody()
 src/app/                   full-tab dashboard (Simplify-style layout): app.js hash router + store, ui.js helpers,
                            views/ home, matches, jobs, job-detail (shared), autopilot, tracker, documents, profile
 src/sidepanel/             on-page copilot: Apply / Queue / Tracker tabs
@@ -115,6 +117,18 @@ To add a site: write the adapter, add it to `manifest.json` (matches + js), add 
 - Jobs are cached in `jobsCache` for 6 hours (needs `unlimitedStorage`). Community lists are ~13 MB each, so only active postings from the last 120 days are kept, slimmed down.
 - Posting HTML from ATS APIs is rebuilt through an allowlist in `job-detail.js` (`sanitize`). Keep it that way.
 - Streak: a day counts with 5 match views (`activity` in storage) or an application.
+
+### Tailoring and cover letters
+Design and plan: `docs/superpowers/specs/2026-12-06-cv-tailoring-cover-letter-design.md`, `docs/superpowers/plans/2026-12-06-cv-tailoring-cover-letter.md`. `tailor` in background.js has three modes:
+- **CV** (`settings.tailorFromCv` on and `profile.cv` has entries): `tailorFromCvPrompt` ranks every CV entry; `cvResume` builds the resume in that order (header and all CV education first) and measures the layout (`resumeLayoutInfo` in pdf.js) until exactly one page at 10.5pt is full.
+- **Structure-locked** (a resume kept as sections): `tailorBulletsPrompt` rewrites only Experience and Projects bullets. `applyBullets` keeps an entry's originals when the bullet count differs, and `lockedResume` puts back the bullets of the entry that grew most until the resume is no longer than it was.
+- **Pasted text only**: the old whole-text `tailorResumePrompt`.
+
+Artifacts record `tailoredMode` ("resume" | "cv") and `tailoredCvHash`. `getArtifacts` flags a resume as stale when the mode no longer matches the setting, or its CV changed.
+
+Cover letters: `coverLetterPrompt` returns JSON paragraphs and bullets only, and `assembleLetter` adds the resume's header, the salutation, and "Best," + name. The salutation is an Outreach contact on the job (hiring manager, then recruiter, then team), else a name the AI read in the posting (only if it's really in the text), else "Dear <Company> Hiring Team,". `letterToPdf` draws the header and "- " bullets. Form text boxes get `letterBody()` (no header).
+
+The CV is a Documents kind `"cv"`. The newest is the one in use (`isDefault`), read by `parseResume` into `profile.cv` via `sectionsFromParsed`. Deleting the CV in use reads the next one, or clears `profile.cv`.
 
 ### Per-job artifacts
 These are keyed by `jobKey(url)`, which strips the query, hash, and any trailing `/apply...` or `/application...`, so a posting page and its form share one record. It also merges `job-boards.` into `boards.` (Greenhouse) and drops Workday's `/en-US/` locale; records saved under the old key are still read and move to the new one on the next save, which deletes the old key (`getAllJobArtifacts` also lists each job once and removes leftover old copies). Records hold the tailored resume text and PDF, cover letter, match score, and scraped job info. The job description is captured on the posting page and reused on the form page. `saveJob` only fills empty fields, except for Workday: `workdayPosting()` in background.js fetches the posting from Workday's public CXS endpoint (`fetchWorkdayPosting` in jobs.js, `/apply...` stripped) once per job (`job.fromApi`, 5s timeout), and its title, company, and description replace the page's. The company comes from `hiringOrganization.name`, the legal entity, cleaned up by `workdayCompany` ("T-Mobile USA, Inc." becomes "T-Mobile"). It's used only when it matches the tenant id; a subsidiary like "IL00 Mellanox Technologies, Ltd." on NVIDIA's site doesn't. `repairSavedJob` then fixes the title and company on an existing tracker row and queue item (never adds one). The apply steps have no description, and their `h1` is the careers banner, so the adapter leaves the title empty there. Auto-tailor is skipped when there's no description.

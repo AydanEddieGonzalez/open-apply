@@ -4,7 +4,7 @@
 import { h, icon, send, toast, menu, modal, field, timeAgo, companyLogo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
 import { store } from "../app.js";
 import { saveDocuments, updateProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
-import { mergeParsedResume } from "../../lib/resume.js";
+import { mergeParsedResume, sectionsFromParsed, profileToResumeText } from "../../lib/resume.js";
 import { segmented } from "./job-detail.js";
 
 const state = { kind: "resume", q: "" };
@@ -67,7 +67,8 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
   if (!file) return null;
   if (file.type !== "application/pdf") return toast("Upload a PDF file.", "err"), null;
   const hasDefault = store.documents.some((d) => d.kind === kind && d.isDefault);
-  const isDefault = kind === "resume" && (makeDefault || !hasDefault);
+  // A new CV is always the one in use (tailoring reads one CV); a new resume only when there's no default.
+  const isDefault = kind === "cv" || (kind === "resume" && (makeDefault || !hasDefault));
   const doc = {
     id: "doc-" + Date.now().toString(36),
     kind,
@@ -79,11 +80,34 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
   const others = isDefault ? store.documents.map((d) => (d.kind === kind ? { ...d, isDefault: false } : d)) : store.documents;
   store.documents = [doc, ...others];
   await saveDocuments(store.documents);
-  if (kind !== "resume") toast("Cover letter uploaded.", "ok");
+  if (kind === "cover") toast("Cover letter uploaded.", "ok");
+  else if (kind === "cv") {
+    await importCv(doc).catch((e) => toast(e.message, "err"));
+    return doc;
+  }
   else if (!isDefault) toast("Resume uploaded. Set it as default to fill your profile from it and use it for autofill.", "ok", 5000);
   else toast("Resume uploaded.", "ok");
   if (isDefault && autoImport) await importResume(doc).catch((e) => toast(e.message, "err"));
   return doc;
+}
+
+// Reads a CV PDF with the user's AI provider into profile.cv (the resume's sections are untouched).
+export async function importCv(doc) {
+  const s = store.settings;
+  if (!s.keys[s.provider]) {
+    toast("CV saved. Add your AI key in Settings, then use Use this CV to read it.", "", 6000);
+    return false;
+  }
+  toast("Reading your CV…", "", 60000);
+  const parsed = await send("parseResume", { base64: doc.base64, name: doc.name });
+  const cv = sectionsFromParsed(parsed);
+  const profile = await updateProfile((latest) => ({ ...latest, cv }));
+  store.profile = profile;
+  store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, text: profileToResumeText({ ...profile, ...cv }) } : d));
+  await saveDocuments(store.documents);
+  const n = (k) => cv[k]?.length || 0;
+  toast(`CV read: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}. Turn on "Pick the best experiences from my CV" in Settings to build resumes from it.`, "ok", 7000);
+  return true;
 }
 
 export const providerName = () => ({ anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini" })[store.settings.provider] || store.settings.provider;
@@ -109,7 +133,7 @@ function paper(text, kind) {
 
 export async function render(ctx, params) {
   // The address says which list shows (#documents/cover), so a later visit to #documents is resumes.
-  state.kind = params[0] === "cover" ? "cover" : "resume";
+  state.kind = params[0] === "cover" || params[0] === "cv" ? params[0] : "resume";
   const uploads = uploadsOf(state.kind);
   const jobs = await tailoredJobs();
   const isResume = state.kind === "resume";
@@ -133,7 +157,7 @@ export async function render(ctx, params) {
     grid.replaceChildren(
       h("button", { class: "doc-card new", "data-tour": isResume ? "new-resume" : null, onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) },
         h("div", { class: "paper new" }, icon("plus", "xxl")),
-        h("div", { class: "doc-name" }, isResume ? "New resume" : "New cover letter")
+        h("div", { class: "doc-name" }, { resume: "New resume", cover: "New cover letter", cv: "New CV" }[state.kind])
       ),
       ...shown.map((d) => docCard(d, ctx))
     );
@@ -158,21 +182,21 @@ export async function render(ctx, params) {
   drawTailored();
 
   // The page re-renders on switch, so start the thumb where it last was and let it slide over.
-  const kindIndex = isResume ? 0 : 1;
+  const kindIndex = { resume: 0, cover: 1, cv: 2 }[state.kind];
   const segFrom = state.segIndex ?? kindIndex;
   state.segIndex = kindIndex;
 
   return h("div", { class: "page wide" },
-    pageTitle("Documents", "Your resumes and cover letters, plus the ones OpenApply tailored for each job."),
+    pageTitle("Documents", "Your resumes, cover letters, and CV, plus the ones OpenApply tailored for each job."),
     h("div", { class: "docs-top" },
       h("label", { class: "search grow" }, icon("jobs", "sm"), search),
-      segmented(["Resumes", "Cover letters"], kindIndex, (i) => {
-        ctx.go(i === 0 ? "#documents" : "#documents/cover");
+      segmented(["Resumes", "Cover letters", "CVs"], kindIndex, (i) => {
+        ctx.go(["#documents", "#documents/cover", "#documents/cv"][i]);
       }, { from: segFrom }),
       h("button", { class: "btn", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) }, icon("plus", "sm"), "Add")
     ),
     h("section", { class: "docs-sec", "aria-labelledby": "docs-yours" },
-      h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-yours" }, isResume ? "Your resumes" : "Your cover letters")),
+      h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-yours" }, { resume: "Your resumes", cover: "Your cover letters", cv: "Your CV" }[state.kind])),
       uploadsBody
     ),
     h("section", { class: "docs-sec", "aria-labelledby": "docs-tailored" },
@@ -227,19 +251,28 @@ function docCard(d, ctx) {
   ];
   if (d.kind === "resume" && !d.isDefault) items.push({ label: "Set as default", onClick: () => setDefault(d, ctx) });
   if (d.kind === "resume") items.push({ label: "Fill profile from this resume", onClick: () => importResume(d).then(() => ctx.refresh()).catch((e) => toast(e.message, "err")) });
+  if (d.kind === "cv") items.push({ label: d.isDefault ? "Read this CV again" : "Use this CV", onClick: () => useCv(d, ctx) });
   items.push({ label: "Rename", onClick: () => rename(d, ctx) });
   items.push({ label: "Delete", danger: true, onClick: () => remove(d, ctx) });
   more.onclick = () => menu(more, items);
   return h("div", { class: "doc-card" },
     h("button", { class: "paper-btn", "aria-label": `Preview ${d.name}`, onclick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
       paper(text, d.kind),
-      d.isDefault ? h("span", { class: "default-star", title: "Default resume" }, icon("star", "sm")) : null
+      d.isDefault ? h("span", { class: "default-star", title: d.kind === "cv" ? "The CV in use" : "Default resume" }, icon("star", "sm")) : null
     ),
     h("div", { class: "doc-foot" },
       h("div", { class: "grow" }, h("div", { class: "doc-name" }, d.name), h("div", { class: "muted small" }, [timeAgo(d.createdAt), "PDF"].filter(Boolean).join(" · "))),
       more
     )
   );
+}
+
+// The CV tailoring reads: this one (the others stay stored).
+async function useCv(d, ctx) {
+  store.documents = store.documents.map((x) => (x.kind === "cv" ? { ...x, isDefault: x.id === d.id } : x));
+  await saveDocuments(store.documents);
+  await importCv(store.documents.find((x) => x.id === d.id)).catch((e) => toast(e.message, "err"));
+  ctx.refresh();
 }
 
 async function setDefault(d, ctx) {
@@ -277,6 +310,12 @@ async function remove(d, ctx) {
   store.documents = docs;
   await saveDocuments(docs);
   toast("Deleted.");
+  // The CV in use was deleted: the next one is read instead, or the profile's CV is cleared.
+  if (d.kind === "cv" && d.isDefault) {
+    const next = docs.find((x) => x.kind === "cv");
+    if (next) await importCv(next).catch((e) => toast(e.message, "err"));
+    else store.profile = await updateProfile((latest) => ({ ...latest, cv: { education: [], experience: [], projects: [], skills: [], other: [] } }));
+  }
   ctx.refresh();
 }
 

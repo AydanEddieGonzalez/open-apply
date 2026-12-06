@@ -3,9 +3,9 @@
 **An open-source, bring-your-own-API-key job application copilot for Chrome.** Like Simplify, but the AI features run on your own Anthropic, OpenAI, or Gemini key, so you can tailor every resume without a subscription.
 
 - **Autofill** standard fields (name, contact, links, education, work authorization, EEO) from your profile
-- **AI resume tailoring**: rewrites your master resume for each job and uploads it as a clean, ATS-friendly PDF
+- **AI resume tailoring**: rewrites your resume's bullets for each job (your sections and experiences stay as they are) and uploads it as a clean, ATS-friendly PDF. Or add a **CV** with everything you've done, and each tailored resume is built from your strongest, most relevant experiences for the job, filling exactly one page
 - **AI answers** for custom questions ("Why do you want to work here?", dropdowns, yes/no)
-- **Cover letters** generated per job, uploaded or pasted into the form
+- **Cover letters** generated per job in a set format (your resume's header, a named greeting when OpenApply knows who to address, an opening, proof with numbers, a closing, "Best,"), uploaded or pasted into the form
 - **Match score** with strengths, gaps, and an apply/stretch/skip verdict
 - **Auto-apply queue**: paste a list of job links, and it opens, tailors, and fills each one in turn
 - **Review gate**: it **stops before submit** by default. Nothing gets sent until you click Submit on the page, or press **Submit application** in the side panel and confirm

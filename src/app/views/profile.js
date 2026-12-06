@@ -141,6 +141,7 @@ function profileSection(ctx) {
     entriesCard(ctx, "Education", "education", (e) => [e.school, [e.degree, e.major].filter(Boolean).join(", "), [e.start, e.end].filter(Boolean).join(" - "), e.gpa && `GPA ${e.gpa}`], EDU_FIELDS),
     entriesCard(ctx, "Projects", "projects", (e) => [e.name, e.tech, [e.start, e.end].filter(Boolean).join(" - ")], PROJ_FIELDS),
     skillsCard(ctx),
+    cvCard(),
     p.other?.length ? otherCard(ctx) : null,
   ];
 }
@@ -244,6 +245,23 @@ function editEntry(ctx, key, title, fields, index) {
       },
     },
   ]);
+}
+
+// The CV (Documents, CVs tab): what it holds, read-only here. With "Pick the best experiences from
+// my CV" on in Settings, tailored resumes are built from it.
+function cvCard() {
+  const cv = store.profile.cv || {};
+  const n = (k) => cv[k]?.length || 0;
+  const plural = (k, word) => `${n(k)} ${word}${n(k) === 1 ? "" : "s"}`;
+  const has = n("experience") || n("projects") || n("other");
+  const how = store.settings.tailorFromCv ? "Tailored resumes are built from it." : 'Turn on "Pick the best experiences from my CV" in Settings to build tailored resumes from it.';
+  return h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "CV"), h("a", { class: "btn", href: "#documents/cv", style: { marginLeft: "auto" } }, has ? "Manage CV" : "Add a CV")),
+    h("p", { class: "muted" },
+      has
+        ? `${plural("experience", "experience")}, ${plural("projects", "project")}, ${plural("education", "school")}. ${how}`
+        : "Everything you've done, even what doesn't fit on one page. OpenApply can build each tailored resume from it: the strongest, most relevant experiences for the job.")
+  );
 }
 
 function skillsCard(ctx) {
@@ -552,10 +570,13 @@ function settingsSection(ctx) {
       toast(`Your ${providerName()} key works.`, "ok");
     });
 
+  const cv = store.profile.cv || {};
+  const hasCv = !!(cv.experience?.length || cv.projects?.length || cv.other?.length);
   const behaviors = [
     ["showLogos", "Show company logos", "Icons come from DuckDuckGo's icon service, which sees the names of companies you browse. Off shows initials."],
     ["autoFitScore", "Score my fit with AI automatically", "When you open a job, the quick model scores it once and saves the result. Off shows only the free instant estimate."],
-    ["autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume for this posting and upload it as a PDF."],
+    ["autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume's bullets for this posting and upload it as a PDF. Your sections and experiences stay as they are."],
+    ["tailorFromCv", "Pick the best experiences from my CV for each job", hasCv ? "Builds each tailored resume from your CV: your strongest, most relevant experiences for the job, filling exactly one page." : "Add a CV in Documents first. Until then, tailoring keeps your resume as it is."],
     ["autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field."],
     ["answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."],
     ["autoConsent", "Check \"I agree\" and \"I certify\" boxes", "When off, you check them yourself during review."],
