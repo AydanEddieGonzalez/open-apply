@@ -97,3 +97,40 @@ test("the CV hash changes with the CV", () => {
   assert.equal(cvHash(p), cvHash({ ...p }));
   assert.notEqual(cvHash(p), cvHash({ ...p, cv: cvOf(3) }));
 });
+
+// ---------- Cover letters ----------
+const { salutation, assembleLetter } = await import("../src/lib/letter.js");
+const prompts = await import("../src/lib/prompts.js");
+const JOB = { title: "ML Intern", company: "Acme", description: "You'll work with our hiring manager, Dana Wu, on ranking models." };
+
+test("salutation: a known person, a name from the posting, the team, or the hiring manager", () => {
+  const contacts = [{ name: "Sam Recruiter", kind: "recruiter" }, { name: "Jordan Lee", kind: "hiring-manager" }];
+  assert.equal(salutation({ job: JOB, contacts }), "Dear Jordan Lee,");
+  assert.equal(salutation({ job: JOB, contacts: [], salutationName: "Dana Wu" }), "Dear Dana Wu,");
+  assert.equal(salutation({ job: JOB, contacts: [], salutationName: "Pat Invented" }), "Dear Acme Hiring Team,", "a name not in the posting isn't used");
+  assert.equal(salutation({ job: { title: "Intern", description: "" }, contacts: [] }), "Dear Hiring Manager,");
+});
+
+test("the letter: the resume's header, the salutation, paragraphs, bullets, Best and the name", () => {
+  const profile = { firstName: "Ann", lastName: "Lee", resumeText: "Ann Lee\nann@example.com | 555-0100 | linkedin.com/in/ann\n## Skills\nPython" };
+  const { text, body } = assembleLetter({ profile, job: JOB, contacts: [], out: { paragraphs: ["Opening.", "Value one.", "Value two.", "Closing."], bullets: ["Cut time 40%", "Shipped X"] } });
+  assert.ok(text.startsWith("Ann Lee\nann@example.com | 555-0100 | linkedin.com/in/ann\n\nDear Acme Hiring Team,\n\nOpening.\n\nValue one.\n\n- Cut time 40%\n- Shipped X\n\nValue two."), text);
+  assert.ok(text.endsWith("Closing.\n\nBest,\nAnn Lee"));
+  assert.ok(body.startsWith("Dear Acme Hiring Team,"), "no header in the form's text box");
+});
+
+test("prompts: truth rule and the shapes the code reads", () => {
+  const profile = { firstName: "Ann", resumeText: "x", school: "UC Berkeley" };
+  const b = prompts.tailorBulletsPrompt({ profile, job: JOB, entries: [{ id: "exp:0", heading: "Eng | Co", bullets: ["a"] }] });
+  assert.match(b.system, /Never invent employers/);
+  assert.match(b.prompt, /"entries"/);
+  assert.match(b.prompt, /exp:0/);
+  const c = prompts.tailorFromCvPrompt({ profile, job: JOB, entries: [{ id: "exp:0", heading: "Eng", bullets: ["a"] }], skills: ["Python"] });
+  assert.match(c.system, /Never invent employers/);
+  assert.match(c.prompt, /"ranked"/);
+  const l = prompts.coverLetterPrompt({ profile, job: JOB, resumeText: "x", contacts: [], foundVia: "a community internship list" });
+  assert.match(l.system, /Never invent employers/);
+  assert.match(l.prompt, /"paragraphs"/);
+  assert.match(l.prompt, /community internship list/);
+  assert.match(l.prompt, /hardworking/i, "tells it to skip generic fluff");
+});
