@@ -108,12 +108,17 @@ test("T-format: a table block after the opening, pipes in cells can't break it",
   assert.match(text, /\n\nOpening\.\n\nWhat you need \| What I bring\nPython \/ ML \| Built a model\n\nClosing\./);
 });
 
-test("project spotlight: a link is kept only when it's in the candidate's materials", () => {
-  const out = { paragraphs: ["Opening.", "Closing."], projects: [{ name: "RankLab", link: "https://github.com/annlee/ranklab", text: "Shows ranking work." }, { name: "Fake", link: "fake.example.com", text: "Invented link." }] };
+test("project spotlight: only the candidate's own projects and links", () => {
+  const out = { paragraphs: ["Opening.", "Closing."], projects: [
+    { name: "RankLab", link: "https://github.com/annlee/ranklab", text: "Shows ranking work." },
+    { name: "Fake", link: "fake.example.com", text: "Invented project." },
+  ] };
   const { text } = assembleLetter({ profile: PROFILE, job: JOB, now: NOW, options: { template: "projects" }, out });
   assert.match(text, /\n\nRankLab\ngithub\.com\/annlee\/ranklab\nShows ranking work\.\n\n/);
-  assert.match(text, /\n\nFake\nInvented link\.\n\n/);
-  assert.ok(!text.includes("fake.example.com"));
+  assert.ok(!text.includes("Fake") && !text.includes("fake.example.com"), "an invented project is dropped");
+  const shortened = assembleLetter({ profile: PROFILE, job: JOB, now: NOW, options: { template: "projects" }, out: { paragraphs: ["Opening.", "Closing."], projects: [{ name: "RankLab", link: "github.com/ann", text: "Shows ranking work." }] } }).text;
+  assert.ok(!shortened.includes("github.com/ann\n"), "a shortened version of a real link isn't kept");
+  assert.match(shortened, /\n\nRankLab\nShows ranking work\./);
 });
 
 test("bullets go where the template says", () => {

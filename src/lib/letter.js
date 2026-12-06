@@ -66,7 +66,7 @@ export function assembleLetter({ profile = {}, job = {}, contacts = [], out = {}
   const paragraphs = (out.paragraphs || []).map((p) => String(p || "").trim()).filter((p) => p && !greeting.test(p) && !signOff.test(p));
   const bullets = c.bullets ? (out.bullets || []).map((b) => clean(b).replace(/^[-•]\s*/, "")).filter(Boolean).slice(0, c.bullets[1]) : [];
   const rows = c.rows ? (out.rows || []).map((r) => [cell(r?.need), cell(r?.proof)]).filter(([n, p]) => n && p).slice(0, c.rows[1]) : [];
-  const projects = c.projects ? (out.projects || []).map((p) => ({ name: clean(p?.name), link: realLink(p?.link, profile), text: clean(p?.text) })).filter((p) => p.name && p.text).slice(0, 2) : [];
+  const projects = c.projects ? (out.projects || []).map((p) => ({ name: clean(p?.name), link: realLink(p?.link, profile), text: clean(p?.text) })).filter((p) => p.name && p.text && realProject(p.name, profile)).slice(0, 2) : [];
 
   const who = { job, contacts, salutationName: out.salutationName };
   const date = new Date(now).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
@@ -94,12 +94,23 @@ export function assembleLetter({ profile = {}, job = {}, contacts = [], out = {}
   return { text: head ? `${head}\n\n${body}` : body, body };
 }
 
-// A project link the AI gave, kept only when it's in the candidate's own materials.
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// A project the AI named, kept only when it's one of the candidate's: a project entry, or a whole
+// phrase in the resume text.
+function realProject(name, profile = {}) {
+  const n = name.toLowerCase();
+  if ((profile.projects || []).some((p) => String(p?.name || "").trim().toLowerCase() === n)) return true;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escRe(name)}(?![\\p{L}\\p{N}])`, "iu").test(String(profile.resumeText || ""));
+}
+
+// A project link the AI gave, kept only when it's in the candidate's own materials, whole: a
+// shortened "github.com/ann" doesn't pass because "github.com/annlee" is there.
 function realLink(link, profile = {}) {
   const bare = (s) => String(s || "").trim().replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
   const l = bare(link).toLowerCase();
   if (l.length < 4 || /\s/.test(l)) return "";
   const mine = [profile.github, profile.website, profile.linkedin, profile.resumeText, profile.extraContext].map((x) => String(x || "").toLowerCase()).join(" ");
-  return mine.includes(l) ? bare(link) : "";
+  return new RegExp(`${escRe(l)}(?=$|[\\s/|)])`).test(mine) ? bare(link) : "";
 }
 
