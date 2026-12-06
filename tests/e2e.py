@@ -340,7 +340,7 @@ WD_SPA = """<!doctype html><html><head><title>Workday</title></head><body>
 
 # Workday's sign-in panel, which switches to Create Account. Submitting records what was typed in
 # data attributes, then shows the first application step. TERMS: whether Create Account has a terms box.
-def _wd_account(terms):
+def _wd_account(terms, delay=0):
     box = ('<div><input type="checkbox" data-automation-id="createAccountCheckbox" id="agree">'
            '<label for="agree">I agree to the terms and the privacy notice</label></div>') if terms else ""
     return ("""<!doctype html><html><head><title>Workday</title></head><body><div id="root"></div>
@@ -375,11 +375,12 @@ document.addEventListener("click", (e) => {
     return form();
   }
 });
-signIn();
+setTimeout(signIn, """ + str(delay) + """);  // real Workday draws the panel after the page loads
 </script></body></html>""")
 
 WD_ACCOUNT_TERMS = _wd_account(True)
 WD_ACCOUNT_PLAIN = _wd_account(False)
+WD_ACCOUNT_LATE = _wd_account(False, delay=3500)
 
 # A company careers page (generic) with its own newsletter form, embedding a Greenhouse form in an iframe.
 COMPANY_PAGE = """<!doctype html><html><head><title>Careers at Acme</title></head><body>
@@ -686,6 +687,7 @@ PAGES = {
     "/External/job/Remote/Acct_R7/apply": WD_ACCOUNT_TERMS,
     "/External/job/Remote/Acct_R8/apply": WD_ACCOUNT_PLAIN,
     "/External/job/Remote/Acct_R9/apply": WD_ACCOUNT_PLAIN,
+    "/External/job/Remote/Late_R10/apply": WD_ACCOUNT_LATE,
     "/acme/plat-1/application": ASHBY_APP,
     "/acme/jobs/2": GH_SECTIONS_PAGE,
     "/acme/jobs/4": GH_SECTIONS_PREFILLED,
@@ -1879,12 +1881,12 @@ def main():
 
         # Autopilot on a sign-in page with no terms box: the account is created, and the run fills the form.
         sw.evaluate("() => chrome.storage.local.remove('vault')")  # a new employer: nothing saved yet
-        acct_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Acct_R8/apply"
+        acct_url = "https://acme.wd5.myworkdayjobs.com/External/job/Remote/Late_R10/apply"  # drawn late, like live Workday
         sw.evaluate("""async (u) => { await chrome.storage.local.set({queue: {items: [{url: u, status: "pending"}], running: false, currentIndex: -1, tabId: null}}); }""", acct_url)
         ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStart'})")
         made = None
         for _ in range(80):
-            made = next((pg for pg in ctx.pages if "Acct_R8" in pg.url), None)
+            made = next((pg for pg in ctx.pages if "Late_R10" in pg.url), None)
             if made: break
             ext.wait_for_timeout(250)
         created = ""

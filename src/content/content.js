@@ -36,6 +36,14 @@
 
   async function fillPage({ auto = false } = {}) {
     if (running) return { busy: true };
+    // A sign-in or create-account page is never filled as the application (its password boxes would
+    // be "needs you" questions). In an Autopilot run, sign in or create the account, then fill.
+    if (adapter.needsSignIn?.()) {
+      if (!auto) return { filled: 0, ai: 0, missing: [], files: [], notes: [SIGN_IN_FIRST] };
+      if (!(await waitForSignIn("queue"))) return { signIn: true };
+      await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
+      return fillPage({ auto });
+    }
     running = true;
     progress("Filling this application…");
     try {
@@ -693,7 +701,13 @@
       }
       await OA.sleep(1500);
     }
-    await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
+    // Workday draws its sign-in panel well after the page loads, under /apply: wait for whichever
+    // comes first, the sign-in panel or the form, so the account boxes are never filled as the form.
+    await OA.waitFor(() => adapter.needsSignIn?.() || collect().length >= 2, { timeout: 15000 });
+    if (adapter.needsSignIn?.()) {
+      if (!(await waitForSignIn(mode))) return;
+      await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
+    }
     await fillPage({ auto: mode === "queue" });
   }
 
