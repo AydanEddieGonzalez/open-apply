@@ -27,7 +27,8 @@ import {
 import { relevance, matchesPrefs, fetchWorkdayPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
-import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt } from "./lib/prompts.js";
+import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
+import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { detectResumeFont } from "./lib/fonts.js";
 import { resumeHash, resumeBodyHash } from "./lib/fit.js";
@@ -81,7 +82,7 @@ async function checkInbox() {
     return result;
   }
   result = await runInboxCheck();
-  if (result.moved) {
+  if (result.moved || result.replies) {
     broadcast({ type: "trackerChanged" });
     broadcast({ type: "inboxChanged" });
   }
@@ -493,6 +494,105 @@ const handlers = {
   async inboxState() {
     return getInboxState();
   },
+  // ---------- Outreach ----------
+  // People to write to about a job, kept on its tracker entry (app.contacts). Every change goes
+  // through the tracker lock and patches only contacts: the job's stage and its "Checked by AI"
+  // record are never touched. OpenApply never sends email (the user sends from Gmail).
+  async outreachFind({ url, job }) {
+    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+    if (!(await trackedApp(url))) {
+      await upsertApplication({ url, title: job?.title, company: job?.company, status: "Saved" });
+      broadcast({ type: "trackerChanged" });
+    }
+    const app = await trackedApp(url);
+    const saved = (await getJobArtifacts(url)).job || {};
+    const full = { ...app, ...saved, ...(job || {}) };
+    const school = profile.school || profile.education?.[0]?.school || "";
+    const { system, prompt } = findPeoplePrompt({ job: full, school, want: 5 });
+    const found = await completeJSON({ settings, system, prompt, maxTokens: 3000, webSearch: true });
+    return saveFoundPeople(url, found, { school });
+  },
+  // "Add someone you know": one named person, looked up the same way. Without web search (or when
+  // nothing turns up) a profile link the user gave stands as the source, on their word.
+  async outreachAdd({ url, name, profileUrl = "" }) {
+    const app = await trackedApp(url);
+    if (!app) throw new Error("Pick one of your tracked jobs.");
+    name = String(name || "").trim();
+    if (!name) throw new Error("Add the person's name.");
+    const settings = await getSettings();
+    const saved = (await getJobArtifacts(url)).job || {};
+    const { system, prompt } = lookupPersonPrompt({ job: { ...app, ...saved }, name, profileUrl });
+    let found = null;
+    try {
+      found = await completeJSON({ settings, system, prompt, maxTokens: 1500, webSearch: true, maxSearches: 3 });
+    } catch (e) {
+      if (!profileUrl) throw e;
+    }
+    const people = peopleOf(found).slice(0, 1);
+    const webLink = /^https?:\/\//i.test(profileUrl);
+    // Found, but without a page to show for it: the user's own link stands as the source, on their word.
+    if (people.length && !/^https?:\/\//i.test(String(people[0].source || "").trim())) {
+      if (!webLink) throw new Error(`Couldn't find a page that shows ${name} at ${app.company || "that company"}. Add a link to their profile and try again.`);
+      people[0].source = profileUrl;
+    }
+    if (!people.length) {
+      if (!webLink) throw new Error(`Couldn't find ${name} at ${app.company || "that company"}. Add a link to their profile and try again.`);
+      people.push({ name, title: "", kind: "other", source: profileUrl, profileUrl });
+    } else if (profileUrl) people[0].profileUrl = profileUrl;
+    const profile = await getProfile();
+    return saveFoundPeople(url, { people, emailPattern: found?.emailPattern }, { school: profile.school || profile.education?.[0]?.school || "" });
+  },
+  async outreachDraft({ url, contactId, followUp = false }) {
+    const app = await trackedApp(url);
+    const contact = app?.contacts?.find((c) => c.id === contactId);
+    if (!contact) throw new Error("That person isn't on this job anymore.");
+    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+    if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
+    const saved = (await getJobArtifacts(url)).job || {};
+    const { system, prompt } = outreachEmailPrompt({ job: { ...app, ...saved }, profile, contact, followUp });
+    const out = await completeJSON({ settings, system, prompt, maxTokens: 1200 });
+    const text = { subject: String(out?.subject || "").trim(), body: String(out?.body || "").trim() };
+    if (!text.body) throw new Error("The AI didn't write an email. Try Rewrite.");
+    return updateContact(url, contactId, (c) => ({ ...c, draft: followUp ? { ...(c.draft || {}), followUp: text } : { ...(c.draft || {}), ...text } }));
+  },
+  // action: "edit" (patch: email, name, title, draft) | "composed" | "emailed" | "followedUp" |
+  // "status" (patch.status) | "delete" | "undoReply".
+  async outreachUpdate({ url, contactId, action, patch = {} }) {
+    const now = Date.now();
+    return updateContact(url, contactId, (c) => {
+      const { composedAt, ...rest } = c;
+      switch (action) {
+        case "edit": {
+          const next = { ...c };
+          for (const k of ["name", "title"]) if (typeof patch[k] === "string") next[k] = patch[k].trim();
+          if (typeof patch.email === "string" && patch.email.trim() !== c.email) {
+            next.email = patch.email.trim();
+            next.emailGuessed = false; // typed by the user
+          }
+          if (patch.draft) next.draft = { ...(c.draft || {}), ...patch.draft };
+          return next;
+        }
+        case "composed":
+          return { ...c, composedAt: now };
+        case "emailed":
+          return withContactStatus(rest, "Emailed", now);
+        case "followedUp":
+          return withContactStatus(rest, "Followed up", now);
+        case "status":
+          if (!STAGES_OUT.includes(patch.status)) throw new Error("Unknown stage.");
+          return withContactStatus(c, patch.status, now);
+        case "delete":
+          return null;
+        case "undoReply": {
+          const back = undoContactReply(c);
+          if (!back) throw new Error("Nothing to undo.");
+          return back;
+        }
+        default:
+          throw new Error("Unknown action.");
+      }
+    });
+  },
   async inboxUndo({ url }) {
     // Undone on the entry as it is in storage now, inside the tracker lock.
     const tracker = await applyTrackerChange(url, (app) => undoPatch(app));
@@ -763,7 +863,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // The dashboard's reminders: features tried for the first time, and an AI key that's being refused
 // (cleared by the next AI request that works). Reads first, so most messages never take the lock.
-const AI_HANDLERS = new Set(["tailor", "coverLetter", "matchScore", "answerQuestions", "parseResume", "testKey"]);
+const AI_HANDLERS = new Set(["tailor", "coverLetter", "matchScore", "answerQuestions", "parseResume", "testKey", "outreachFind", "outreachAdd", "outreachDraft"]);
 const FEATURE_OF = { tailor: "tailor", coverLetter: "coverLetter", queueStart: "autopilot" };
 const KEY_REFUSED_RE = /HTTP 40[13]\b|invalid.{0,20}(api.?)?key|incorrect api key|api key not valid|authenticat|permission_denied/i;
 // Features used before OpenApply kept track (on update): a tailored resume, a cover letter, or a
@@ -1034,6 +1134,54 @@ async function repairSavedJob(url, { title, company }) {
   });
   if (tracker) broadcast({ type: "trackerChanged" });
   if (queueChanged) broadcast({ type: "queueChanged" });
+}
+
+// ---------- Outreach helpers ----------
+const trackedApp = async (url) => (await getTracker()).find((a) => jobKey(a.url) === jobKey(url)) || null;
+const PEOPLE_KINDS = new Set(["recruiter", "hiring-manager", "team", "alum"]);
+const peopleOf = (found) => (Array.isArray(found?.people) ? found.people : Array.isArray(found) ? found : []).filter((p) => p && typeof p === "object");
+
+// Search results onto the job's contacts: a guessed address (marked as a guess) for anyone the
+// pages didn't give one for, people without a source dropped (mergeFound), at most 5 per search.
+async function saveFoundPeople(url, found, { school = "" } = {}) {
+  const app = await trackedApp(url);
+  const domain = companyDomain(app?.company || "", app?.url || url);
+  const pattern = typeof found?.emailPattern === "string" ? found.emailPattern : "";
+  const people = peopleOf(found).slice(0, 5).map((p) => {
+    const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(p.email || "").trim()) ? String(p.email).trim() : "";
+    return {
+      name: String(p.name || "").trim(),
+      title: String(p.title || "").trim(),
+      // "alum" only means something next to the user's own school; without one it can't be claimed.
+      kind: PEOPLE_KINDS.has(p.kind) && (p.kind !== "alum" || school) ? p.kind : "other",
+      source: String(p.source || "").trim(),
+      sourceNote: String(p.sourceNote || "").slice(0, 600),
+      profileUrl: p.profileUrl || "",
+      email: email || guessEmail(p.name, domain, pattern || "first.last"),
+      emailGuessed: !email,
+    };
+  });
+  const now = Date.now();
+  const tracker = await applyTrackerChange(url, (a) => ({ contacts: mergeFound(a.contacts || [], people, now) }));
+  broadcast({ type: "trackerChanged" });
+  return (tracker || (await getTracker())).find((a) => jobKey(a.url) === jobKey(url));
+}
+
+// One contact changed (fn returns the new contact, or null to remove it). Returns the job's entry.
+async function updateContact(url, contactId, fn) {
+  let missing = false;
+  const tracker = await applyTrackerChange(url, (a) => {
+    const i = (a.contacts || []).findIndex((c) => c.id === contactId);
+    if (i < 0) return (missing = true), null;
+    const next = fn(a.contacts[i]);
+    const contacts = [...a.contacts];
+    if (next) contacts[i] = next;
+    else contacts.splice(i, 1);
+    return { contacts };
+  });
+  if (missing || !tracker) throw new Error("That person isn't on this job anymore.");
+  broadcast({ type: "trackerChanged" });
+  return tracker.find((a) => jobKey(a.url) === jobKey(url));
 }
 
 async function mergeJob(url, job) {

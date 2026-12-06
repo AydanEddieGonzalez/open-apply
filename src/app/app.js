@@ -10,6 +10,7 @@ const VIEWS = {
   matches: () => import("./views/matches.js"),
   jobs: () => import("./views/jobs.js"),
   autopilot: () => import("./views/autopilot.js"),
+  outreach: () => import("./views/outreach.js"),
   tracker: () => import("./views/tracker.js"),
   documents: () => import("./views/documents.js"),
   profile: () => import("./views/profile.js"),
@@ -19,6 +20,7 @@ const NAV = [
   ["matches", "Matches"],
   ["jobs", "Jobs"],
   ["autopilot", "Autopilot"],
+  ["outreach", "Outreach"],
   ["tracker", "Tracker"],
   ["documents", "Documents"],
 ];
@@ -183,7 +185,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   document.dispatchEvent(new CustomEvent("oa:store", { detail: keys }));
   // Views that mirror background state re-render themselves when it changes elsewhere.
   // A focused button, like the queue's remove ×, must not hold it up: that left removed jobs on screen.
-  if ((keys.includes("queue") && view === "autopilot") || (keys.includes("tracker") && view === "tracker")) refreshAroundTyping();
+  if ((keys.includes("queue") && view === "autopilot") || (keys.includes("tracker") && (view === "tracker" || view === "outreach"))) refreshAroundTyping();
 });
 
 // Re-renders the view without eating what the user is typing. A field with an id whose view keeps

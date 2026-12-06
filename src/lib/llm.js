@@ -8,48 +8,68 @@ const REASONING_HEADROOM = 6000;
 
 // files: optional [{ base64, mime: "application/pdf", name }] sent alongside the prompt.
 // fast: short, latency-sensitive calls. Uses settings.fastModels and turns off extended reasoning.
-export async function complete({ settings, system, prompt, maxTokens = 4000, json = false, files = [], fast = false }) {
+// webSearch: the model may search the web first (Outreach's people search), with each provider's
+// own search tool; maxSearches caps how many searches. Answers come back as text either way.
+export async function complete({ settings, system, prompt, maxTokens = 4000, json = false, files = [], fast = false, webSearch = false, maxSearches = 5 }) {
   const provider = settings.provider;
   const key = settings.keys?.[provider];
   const model = (fast && settings.fastModels?.[provider]) || settings.models?.[provider];
   if (!key) throw new LLMError(`No API key set for ${provider}. Add one in OpenApply settings.`);
   if (!model) throw new LLMError(`No model set for ${provider}.`);
 
-  if (provider === "anthropic") return anthropic({ key, model, system, prompt, maxTokens, files });
-  if (provider === "openai") return openai({ key, model, system, prompt, maxTokens, json, files, fast });
-  if (provider === "gemini") return gemini({ key, model, system, prompt, maxTokens, json, files, fast });
+  const search = webSearch ? { maxSearches } : null;
+  try {
+    if (provider === "anthropic") return await anthropic({ key, model, system, prompt, maxTokens, files, search });
+    if (provider === "openai") return search ? await openaiSearch({ key, model, system, prompt, maxTokens, search }) : await openai({ key, model, system, prompt, maxTokens, json, files, fast });
+    if (provider === "gemini") return await gemini({ key, model, system, prompt, maxTokens, json: json && !search, files, fast, search });
+  } catch (e) {
+    // The model or the account can't search (an org setting, or a model without the tool).
+    if (search && e instanceof LLMError && /HTTP 400/.test(e.message) && SEARCH_UNSUPPORTED_RE.test(e.message)) {
+      throw new LLMError(`Web search isn't available for ${model}. Try another model in Settings, or add the person yourself.`);
+    }
+    throw e;
+  }
   throw new LLMError(`Unknown provider: ${provider}`);
 }
+const SEARCH_UNSUPPORTED_RE = /web.?search|google.?search|search tool|tool.{0,40}(not (supported|enabled|available)|unsupported)/i;
 
 export async function completeJSON(opts) {
   const text = await complete({ ...opts, json: true });
   return parseJSONLoose(text);
 }
 
-async function anthropic({ key, model, system, prompt, maxTokens, files }) {
+async function anthropic({ key, model, system, prompt, maxTokens, files, search = null }) {
   const content = files.length
     ? [
         ...files.map((f) => ({ type: "document", source: { type: "base64", media_type: f.mime, data: f.base64 } })),
         { type: "text", text: prompt },
       ]
     : prompt;
-  const res = await fetchWithRetry("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": key,
-      "anthropic-version": "2023-06-01",
-      // Required for calls made from a browser context.
-      "anthropic-dangerous-direct-browser-access": "true",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: "user", content }],
-    }),
-  });
-  const data = await readJSON(res, "Anthropic");
+  const messages = [{ role: "user", content }];
+  const post = () =>
+    fetchWithRetry("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        // Required for calls made from a browser context.
+        "anthropic-dangerous-direct-browser-access": "true",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        system,
+        messages,
+        ...(search ? { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: search.maxSearches }] } : {}),
+      }),
+    }).then((res) => readJSON(res, "Anthropic"));
+  let data = await post();
+  // A long search can pause partway; sending its content back as the assistant's turn continues it.
+  for (let i = 0; search && data.stop_reason === "pause_turn" && i < 3; i++) {
+    messages.push({ role: "assistant", content: data.content });
+    data = await post();
+  }
   if (data.stop_reason === "max_tokens") throw new LLMError(CUT_OFF);
   if (data.stop_reason === "refusal") throw new LLMError("Anthropic declined to answer this request.");
   return (data.content || [])
@@ -99,7 +119,30 @@ async function openai({ key, model, system, prompt, maxTokens, json, files, fast
   return choice?.message?.content || "";
 }
 
-async function gemini({ key, model, system, prompt, maxTokens, json, files, fast }) {
+// OpenAI's web search runs on the Responses API (Chat Completions has no search tool for most models).
+async function openaiSearch({ key, model, system, prompt, maxTokens }) {
+  const res = await fetchWithRetry("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model,
+      instructions: system,
+      input: prompt,
+      tools: [{ type: "web_search" }],
+      max_output_tokens: /^(gpt-5|o\d)/.test(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
+    }),
+  });
+  const data = await readJSON(res, "OpenAI");
+  if (data.status === "incomplete" && data.incomplete_details?.reason === "max_output_tokens") throw new LLMError(CUT_OFF);
+  return (data.output || [])
+    .filter((o) => o.type === "message")
+    .flatMap((o) => o.content || [])
+    .filter((c) => c.type === "output_text")
+    .map((c) => c.text)
+    .join("");
+}
+
+async function gemini({ key, model, system, prompt, maxTokens, json, files, fast, search = null }) {
   const parts = [...files.map((f) => ({ inline_data: { mime_type: f.mime, data: f.base64 } })), { text: prompt }];
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const generationConfig = { maxOutputTokens: maxTokens };
@@ -117,6 +160,8 @@ async function gemini({ key, model, system, prompt, maxTokens, json, files, fast
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts }],
         generationConfig,
+        // Google Search grounding. JSON mode can't be combined with it (complete() turns json off).
+        ...(search ? { tools: [{ google_search: {} }] } : {}),
       }),
     }).then((res) => readJSON(res, "Gemini"));
   let data;

@@ -27,6 +27,7 @@
       <li>Your profile: contact details, links, education, work history, skills, and the answers you give to common application questions (including optional demographic answers, which default to "decline to self-identify").</li>
       <li>Resumes and cover letters you upload, and the ones OpenApply makes for each job.</li>
       <li>Your job tracker, job preferences, saved jobs, and settings.</li>
+      <li>People you find or add in Outreach, on the job they're for: their name and title, the page they were found on, an email address or a best guess at one, the emails you draft, and where each one stands.</li>
       <li>For up to 3 minutes after you click Submit on an application, that job's link, for that tab only. If the tab then goes to a thank-you or confirmation page on the company's own site, OpenApply marks the job Applied. It only looks at that tab's web address, never the page itself. This is forgotten when the tab closes, when it goes to another site without a confirmation, or when the browser restarts.</li>
       <li>Your AI provider key.</li>
     </ul>
@@ -49,6 +50,7 @@
       <li>matches them on your computer against the companies in your tracker,</li>
       <li>for matched emails only, sends your AI provider the sender, subject, date, the short preview, and at most the newest 4,000 characters of the email, along with the matching jobs from your tracker (title, company, stage, and when you applied), to decide whether the company replied about your application,</li>
       <li>if the answer is clear, moves that job forward in your tracker, or to Rejected. You can undo any move.</li>
+      <li>marks a person you emailed through Outreach as Replied when an unread email comes from their address. That's matched on your computer; nothing is sent to your AI provider for it. You can undo it.</li>
     </ul>
     <p>Emails that don't match a company in your tracker are never opened or sent anywhere: OpenApply only sees their sender, subject, and preview in the unread list, on your computer. OpenApply never sends, deletes, labels, or changes anything in Gmail. It doesn't store email bodies: it keeps the ids of emails it has already checked, and for each tracker move, the email's sender, subject, and a one-line reason (which may quote a line from the email), so you can see why the job moved.</p>
 
@@ -58,6 +60,15 @@
       <li><strong>Company logos</strong> are on by default and come from DuckDuckGo's icon service, which sees the website names of the companies whose jobs you browse. You can turn logos off in Settings, under Behavior; OpenApply then shows initials instead.</li>
       <li><strong>Job sites:</strong> OpenApply fills in application forms on the job sites you open. What you submit goes to that employer, as with any application you fill in yourself. OpenApply stops at the submit button. It submits only when you press Submit application in the side panel and confirm, or when you turn on auto-submit for Autopilot.</li>
     </ul>
+
+    <h2>Outreach</h2>
+    <p>Outreach helps you write to people at a company about a job. It only does something when you click:</p>
+    <ul>
+      <li><strong>Find people</strong> asks your AI provider to search the web (with its own web search) for people at the company: a recruiter, the likely hiring manager, someone on the team, and alumni of your school. The request contains the job's title, company, and description, and your school's name.</li>
+      <li><strong>Add someone you know</strong> sends your provider the name you type, the company, and the profile link you give, to look up their role.</li>
+      <li>Writing an email sends your provider the job, your profile and resume, and what was found about that person.</li>
+    </ul>
+    <p>OpenApply never opens or reads LinkedIn itself, and it never sends email: Compose in Gmail opens a draft in your own Gmail for you to review and send yourself.</p>
 
     <h2>What OpenApply doesn't do</h2>
     <ul>

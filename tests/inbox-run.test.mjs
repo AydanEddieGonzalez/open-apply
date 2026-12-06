@@ -288,3 +288,47 @@ test("the saved account's feed is gone and another account is signed in", async 
   const last = await run();
   assert.equal(last.error, "The Gmail account you picked isn't signed in.");
 });
+
+// ---------- Outreach: replies from people you emailed ----------
+const priya = (status = "Emailed") => ({ id: "c1", name: "Priya Shah", email: "priya.shah@acme.com", source: "https://acme.com/team", status, history: [{ status: "Found", at: 1 }, { status: "Emailed", at: 2 }] });
+
+test("an email from someone you emailed marks them Replied, with no AI key needed", async () => {
+  delete store.settings.keys;
+  store.tracker[0].contacts = [priya()];
+  feeds[0] = feedOf([{ id: "18c2f0a1b2c3d4ff", fromName: "Priya Shah", fromEmail: "Priya.Shah@acme.com", subject: "Re: Hello from a Berkeley student", snippet: "Happy to chat" }]);
+  const last = await run();
+  assert.equal(last.replies, 1);
+  const c = (await getTracker())[0].contacts[0];
+  assert.equal(c.status, "Replied");
+  assert.deepEqual({ status: c.history.at(-1).status, ai: c.history.at(-1).ai }, { status: "Replied", ai: true });
+  assert.equal(c.repliedBy.subject, "Re: Hello from a Berkeley student");
+  assert.equal(aiCalls, 0);
+});
+
+test("a contact's reply still goes through the job step, and is counted once", async () => {
+  store.tracker[0].contacts = [priya()];
+  feeds[0] = feedOf([{ id: "18c2f0a1b2c3d4fe", fromName: "Priya Shah", fromEmail: "priya.shah@acme.com", subject: "Your application to Acme & Co", snippet: "We'd like to move forward with other candidates" }]);
+  aiAnswer = { jobUrl: URL_ACME, stage: "Rejected", confidence: "high", reason: "Declined." };
+  const last = await run();
+  assert.equal(last.replies, 1);
+  const app = (await getTracker())[0];
+  assert.equal(app.status, "Rejected", "the AI still sorted the email for the job");
+  assert.equal(app.contacts[0].status, "Replied");
+  store.inbox = undefined; // read the same email again
+  await run();
+  assert.equal((await getTracker())[0].contacts[0].history.filter((h) => h.status === "Replied").length, 1, "no second entry");
+});
+
+test("final #3: an Inbox reply you undid isn't marked again on the next check", async () => {
+  delete store.settings.keys; // no key: the email stays unprocessed, so it's read again every check
+  store.tracker[0].contacts = [priya()];
+  feeds[0] = feedOf([{ id: "18c2f0a1b2c3d4fd", fromName: "Priya Shah", fromEmail: "priya.shah@acme.com", subject: "Your application to Acme & Co", snippet: "Let's talk" }]);
+  await run();
+  const { undoContactReply } = await import("../src/lib/outreach.js");
+  const t = await getTracker();
+  t[0].contacts[0] = undoContactReply(t[0].contacts[0]);
+  store.tracker = t;
+  const last = await run();
+  assert.equal(last.replies, 0);
+  assert.equal((await getTracker())[0].contacts[0].status, "Emailed", "the undo sticks");
+});

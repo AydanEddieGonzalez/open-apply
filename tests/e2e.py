@@ -117,6 +117,8 @@ SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "auto
 llm_calls = []
 llm_models = []
 saved_hints = []  # (question, savedAnswer, options) the AI was asked to map to an option
+outreach_searches = []  # per people search: whether the request carried a web search tool
+outreach_broken_drafts = []  # one per draft request for "Broken Draft" (always fails)
 
 PARSED_RESUME = {
     "firstName": "Aydan", "lastName": "Gonzalez", "email": "aydan@example.com",
@@ -160,6 +162,22 @@ def mock_anthropic(route):
         urls = re.findall(r"^- url: (\S+)", prompt, re.M)
         text = json.dumps({"jobUrl": next((u for u in urls if "acme-co" in u), None), "stage": "Rejected", "confidence": "high",
                            "reason": "We have decided to move forward with other candidates."})
+    elif prompt.startswith("Find up to"):
+        outreach_searches.append(bool(body.get("tools")))
+        text = json.dumps({"people": [
+            {"name": "Priya Shah", "title": "University Recruiter", "kind": "recruiter", "source": "https://acme.example/team", "sourceNote": "Leads campus hiring for engineering."},
+            {"name": "Maya Chen", "title": "ML Engineer", "kind": "alum", "source": "https://acme.example/blog/ranking", "sourceNote": "Wrote about Acme's ranking models."},
+            {"name": "Made Up", "title": "Manager", "kind": "hiring-manager"},
+        ], "emailPattern": "first.last"})
+    elif prompt.startswith("Look up Broken Draft"):
+        text = json.dumps({"people": [{"name": "Broken Draft", "title": "Recruiter", "kind": "recruiter", "source": "https://acme.example/broken"}]})
+    elif prompt.startswith("Look up "):
+        text = json.dumps({"people": [{"name": "Dan Ortiz", "title": "Engineering Manager", "kind": "hiring-manager", "source": "https://acme.example/dan", "sourceNote": "Runs the ML platform team."}]})
+    elif prompt.startswith("Write a cold email to Broken Draft"):
+        outreach_broken_drafts.append(1)
+        text = "Sorry, I can't help with that."  # not the JSON asked for: the draft fails
+    elif prompt.startswith("Write a cold email") or prompt.startswith("Write a short follow-up"):
+        text = json.dumps({"subject": "Fellow Bear interested in Acme's ML Intern role", "body": "Hi there,\n\nI build ML ranking systems in Python and PyTorch.\n\nThanks,\nAydan"})
     elif "Score how well this candidate fits" in prompt:
         text = json.dumps({"score": 82, "verdict": "apply", "strengths": ["Python and PyTorch match"], "gaps": ["No Docker"]})
     else:
@@ -1089,6 +1107,110 @@ def main():
         check(app.input_value(".drawer textarea") == "Recruiter: Sam. Onsite Friday. Bring ID.", "redrawn drawer shows the latest notes")
         app.keyboard.press("Escape")
         app.wait_for_timeout(400)
+
+        # ---------- Outreach: find people, write, compose in Gmail, track ----------
+        ou_url = "https://jobs.lever.co/acme/outreach-1"
+        sw.evaluate("""async (u) => { const { tracker } = await chrome.storage.local.get('tracker'); const now = Date.now();
+            await chrome.storage.local.set({ tracker: [{ url: u, title: 'ML Intern', company: 'Acme', status: 'Applied', appliedAt: now, createdAt: now, updatedAt: now,
+              history: [{ status: 'Applied', at: now }], aiChecks: [] }, ...(tracker || [])] }); }""", ou_url)
+        app.goto(base + "#outreach"); app.wait_for_selector(".outreach-page")
+        check("Outreach" in app.inner_text(".mainnav"), "Outreach is in the top bar")
+        app.click(".page-title-actions button:has-text('Find people')")
+        app.wait_for_selector("dialog.modal select")
+        app.select_option("dialog.modal select", ou_url)
+        app.click("dialog.modal .modal-actions button:has-text('Find people')")
+        app.wait_for_selector(".out-row:has-text('Maya Chen')", timeout=15000)
+        rows = app.locator(".out-group[data-group='notEmailed'] .out-row").all_inner_texts()
+        check(len(rows) == 2 and any("Priya Shah" in r for r in rows) and not any("Made Up" in r for r in rows),
+              f"Find people lists the people with a source, never one without ({rows})")
+        check(outreach_searches and outreach_searches[-1], "the people search used the provider's web search")
+        check("alum" in app.inner_text(".out-row:has-text('Maya Chen')").lower(), "an alum is labeled as one")
+        app.click(".out-row:has-text('Priya Shah')")
+        app.wait_for_function("() => document.querySelector('#out-subject')?.value", timeout=15000)
+        pane = app.inner_text(".out-pane")
+        check("unverified guess" in pane and app.input_value("#out-email").startswith("priya.shah@"), f"the address is a labeled guess ({app.input_value('#out-email')!r})")
+        check("Fellow Bear" in app.input_value("#out-subject") and "PyTorch" in app.input_value("#out-body"), "opening a person writes the email")
+        with ctx.expect_page() as gm_info:
+            app.click(".out-pane button:has-text('Compose in Gmail')")
+        gm = gm_info.value
+        gm.wait_for_load_state()
+        check(gm.url.startswith("https://mail.google.com/mail/u/0/?view=cm&fs=1&to=priya.shah"), f"Compose in Gmail opens a filled-in draft ({gm.url[:90]})")
+        gm.close()
+        app.wait_for_selector(".out-pane:has-text('Did you send it?')", timeout=5000)
+        check(True, "after composing, the pane asks whether it was sent")
+        app.click(".out-pane button:has-text('Mark as emailed')")
+        app.wait_for_selector(".out-group[data-group='emailed'] .out-row:has-text('Priya Shah')", timeout=5000)
+        t = next(t for t in sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker") if t["url"] == ou_url)
+        priya_c = next(c for c in t["contacts"] if c["name"] == "Priya Shah")
+        check([h["status"] for h in priya_c["history"]] == ["Found", "Emailed"] and t["status"] == "Applied" and t.get("aiChecks") == [],
+              f"Mark as emailed is tracked on the job's entry, and the job itself is untouched ({[h['status'] for h in priya_c['history']]}, {t['status']})")
+        # Add someone you know.
+        app.click(".page-title-actions button:has-text('Add someone')")
+        app.wait_for_selector("dialog.modal input[name=name]")
+        app.select_option("dialog.modal select", ou_url)
+        app.fill("dialog.modal input[name=name]", "Dan Ortiz")
+        app.click("dialog.modal .modal-actions button:has-text('Add')")
+        app.wait_for_selector(".out-row:has-text('Dan Ortiz')", timeout=15000)
+        check("Engineering Manager" in app.inner_text(".out-row:has-text('Dan Ortiz')"), "Add someone you know looks the person up")
+        app.screenshot(path="/tmp/oa-app-outreach.png")
+        # Final review #1/#14: the tab never writes an email nobody asked for, and a failed draft
+        # isn't retried on its own (it looped, with paid AI calls).
+        app.goto(base + "#home"); app.goto(base + "#outreach"); app.wait_for_selector(".out-pane")
+        n_calls = len(llm_calls)
+        app.wait_for_timeout(1500)
+        check(len(llm_calls) == n_calls, f"opening the tab starts no AI call ({llm_calls[n_calls:]})")
+        app.click(".page-title-actions button:has-text('Add someone')")
+        app.wait_for_selector("dialog.modal input[name=name]")
+        app.select_option("dialog.modal select", ou_url)
+        app.fill("dialog.modal input[name=name]", "Broken Draft")
+        app.click("dialog.modal .modal-actions button:has-text('Add')")
+        app.wait_for_selector(".out-row:has-text('Broken Draft')", timeout=15000)
+        app.click(".out-row:has-text('Broken Draft')")
+        app.wait_for_timeout(4000)
+        check(len(outreach_broken_drafts) == 1, f"a draft that fails is tried once, not in a loop ({len(outreach_broken_drafts)} tries)")
+        check(app.locator(".out-pane button:has-text('Write email')").count() == 1, "and the pane offers Write email to try again")
+        # Final review #6: a reply that came some other way can be recorded by hand.
+        app.click(".out-row:has-text('Priya Shah')")
+        app.wait_for_selector(".out-pane button:has-text('Mark replied')")
+        app.click(".out-pane button:has-text('Mark replied')")
+        app.wait_for_selector(".out-group[data-group='replied'] .out-row:has-text('Priya Shah')", timeout=5000)
+        check(True, "Mark replied moves a person to Replied")
+        # The tracker drawer lists the same people.
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+        app.locator(".board-card", has_text="ML Intern").filter(has_text="Acme").first.click()
+        app.wait_for_selector(".drawer:not(.entering)")
+        people = app.inner_text(".drawer .people-section")
+        check("People" in people and "Priya Shah" in people and "Replied" in people and "Dan Ortiz" in people, f"the tracker drawer lists the job's people ({people[:90]!r})")
+        app.keyboard.press("Escape"); app.wait_for_timeout(400)
+        # The job page shows them under People to reach, linked into Outreach. (Jobs page: Matches
+        # leaves out tracked jobs, and a job with people is tracked.)
+        made = sw.evaluate("""async () => {
+            const { jobsCache, tracker } = await chrome.storage.local.get(['jobsCache', 'tracker']);
+            const job = (jobsCache?.jobs || [])[0];
+            const c = { id: 'jp1', name: 'Rita Gomez', title: 'Recruiter', kind: 'recruiter', source: 'https://x.example/r', email: '', status: 'Found', history: [{ status: 'Found', at: Date.now() }] };
+            const key = (u) => u.replace(/^https?:\\/\\/(job-)?/, '').replace(/[?#].*$/, '').replace(/\\/$/, '');
+            const i = (tracker || []).findIndex((a) => key(a.url) === key(job.url));
+            const next = [...(tracker || [])];
+            if (i >= 0) next[i] = { ...next[i], contacts: [c] };
+            else next.unshift({ url: job.url, title: job.title, company: job.company, status: 'Saved', createdAt: Date.now(), history: [], contacts: [c] });
+            await chrome.storage.local.set({ tracker: next });
+            return { url: job.url, created: i < 0, title: job.title, company: job.company };
+        }""")
+        app.goto(base + "#jobs"); app.wait_for_selector(".jobs-page .job-row", timeout=15000)
+        app.fill(".jobs-page input[type=search]", made["title"])
+        app.wait_for_timeout(400)
+        app.locator(".jobs-page .job-row", has_text=made["company"]).first.click()
+        app.wait_for_selector(".out-mini", timeout=10000)
+        mini = app.inner_text(".out-mini")
+        href = app.get_attribute(".out-mini a.btn", "href") or ""
+        check("People to reach" in mini and "Rita Gomez" in mini and href.startswith("#outreach/") and href.endswith("/jp1"),
+              f"the job page lists People to reach with a link into Outreach ({mini[:80]!r}, {href})")
+        sw.evaluate("""async ({ url, created }) => { const { tracker } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: created ? tracker.filter((t) => t.url !== url) : tracker.map((t) => (t.url === url ? (({ contacts, ...rest }) => rest)(t) : t)) }); }""", made)
+        sw.evaluate("""async (u) => { const { tracker } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: tracker.filter((t) => t.url !== u) }); }""", ou_url)
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+
         # List and Flow views.
         app.click(".tracker-page .segmented button:has-text('List')")
         app.wait_for_selector(".tracker-page .table")

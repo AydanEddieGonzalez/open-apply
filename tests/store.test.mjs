@@ -217,3 +217,12 @@ test("crawlers: llms.txt says what OpenApply is and links the pages", () => {
   assert.doesNotMatch(llms, /simplify/i);
   assert.doesNotMatch(llms, /\u2014/);
 });
+
+test("privacy page: Outreach says what people searches send and that OpenApply sends no email", () => {
+  const text = pageText(fs.readFileSync("docs/privacy.html", "utf8"));
+  const part = text.split("Outreach helps you write")[1]?.split("What OpenApply doesn't do")[0] || "";
+  assert.match(part, /company/i);
+  assert.match(part, /school/i, "alumni searches send your school (findPeoplePrompt)");
+  assert.match(part, /web search/i);
+  assert.match(part, /never sends/i, "Compose in Gmail: the user sends");
+});
