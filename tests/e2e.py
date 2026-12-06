@@ -117,6 +117,7 @@ SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "auto
 llm_calls = []
 llm_models = []
 saved_hints = []  # (question, savedAnswer, options) the AI was asked to map to an option
+outreach_searches = []  # per people search: whether the request carried a web search tool
 
 PARSED_RESUME = {
     "firstName": "Aydan", "lastName": "Gonzalez", "email": "aydan@example.com",
@@ -160,6 +161,17 @@ def mock_anthropic(route):
         urls = re.findall(r"^- url: (\S+)", prompt, re.M)
         text = json.dumps({"jobUrl": next((u for u in urls if "acme-co" in u), None), "stage": "Rejected", "confidence": "high",
                            "reason": "We have decided to move forward with other candidates."})
+    elif prompt.startswith("Find up to"):
+        outreach_searches.append(bool(body.get("tools")))
+        text = json.dumps({"people": [
+            {"name": "Priya Shah", "title": "University Recruiter", "kind": "recruiter", "source": "https://acme.example/team", "sourceNote": "Leads campus hiring for engineering."},
+            {"name": "Maya Chen", "title": "ML Engineer", "kind": "alum", "source": "https://acme.example/blog/ranking", "sourceNote": "Wrote about Acme's ranking models."},
+            {"name": "Made Up", "title": "Manager", "kind": "hiring-manager"},
+        ], "emailPattern": "first.last"})
+    elif prompt.startswith("Look up "):
+        text = json.dumps({"people": [{"name": "Dan Ortiz", "title": "Engineering Manager", "kind": "hiring-manager", "source": "https://acme.example/dan", "sourceNote": "Runs the ML platform team."}]})
+    elif prompt.startswith("Write a cold email") or prompt.startswith("Write a short follow-up"):
+        text = json.dumps({"subject": "Fellow Bear interested in Acme's ML Intern role", "body": "Hi there,\n\nI build ML ranking systems in Python and PyTorch.\n\nThanks,\nAydan"})
     elif "Score how well this candidate fits" in prompt:
         text = json.dumps({"score": 82, "verdict": "apply", "strengths": ["Python and PyTorch match"], "gaps": ["No Docker"]})
     else:
@@ -1089,6 +1101,56 @@ def main():
         check(app.input_value(".drawer textarea") == "Recruiter: Sam. Onsite Friday. Bring ID.", "redrawn drawer shows the latest notes")
         app.keyboard.press("Escape")
         app.wait_for_timeout(400)
+
+        # ---------- Outreach: find people, write, compose in Gmail, track ----------
+        ou_url = "https://jobs.lever.co/acme/outreach-1"
+        sw.evaluate("""async (u) => { const { tracker } = await chrome.storage.local.get('tracker'); const now = Date.now();
+            await chrome.storage.local.set({ tracker: [{ url: u, title: 'ML Intern', company: 'Acme', status: 'Applied', appliedAt: now, createdAt: now, updatedAt: now,
+              history: [{ status: 'Applied', at: now }], aiChecks: [] }, ...(tracker || [])] }); }""", ou_url)
+        app.goto(base + "#outreach"); app.wait_for_selector(".outreach-page")
+        check("Outreach" in app.inner_text(".mainnav"), "Outreach is in the top bar")
+        app.click(".page-title-actions button:has-text('Find people')")
+        app.wait_for_selector("dialog.modal select")
+        app.select_option("dialog.modal select", ou_url)
+        app.click("dialog.modal .modal-actions button:has-text('Find people')")
+        app.wait_for_selector(".out-row:has-text('Maya Chen')", timeout=15000)
+        rows = app.locator(".out-group[data-group='notEmailed'] .out-row").all_inner_texts()
+        check(len(rows) == 2 and any("Priya Shah" in r for r in rows) and not any("Made Up" in r for r in rows),
+              f"Find people lists the people with a source, never one without ({rows})")
+        check(outreach_searches and outreach_searches[-1], "the people search used the provider's web search")
+        check("alum" in app.inner_text(".out-row:has-text('Maya Chen')").lower(), "an alum is labeled as one")
+        app.click(".out-row:has-text('Priya Shah')")
+        app.wait_for_function("() => document.querySelector('#out-subject')?.value", timeout=15000)
+        pane = app.inner_text(".out-pane")
+        check("unverified guess" in pane and app.input_value("#out-email").startswith("priya.shah@"), f"the address is a labeled guess ({app.input_value('#out-email')!r})")
+        check("Fellow Bear" in app.input_value("#out-subject") and "PyTorch" in app.input_value("#out-body"), "opening a person writes the email")
+        with ctx.expect_page() as gm_info:
+            app.click(".out-pane button:has-text('Compose in Gmail')")
+        gm = gm_info.value
+        gm.wait_for_load_state()
+        check(gm.url.startswith("https://mail.google.com/mail/u/0/?view=cm&fs=1&to=priya.shah"), f"Compose in Gmail opens a filled-in draft ({gm.url[:90]})")
+        gm.close()
+        app.wait_for_selector(".out-pane:has-text('Did you send it?')", timeout=5000)
+        check(True, "after composing, the pane asks whether it was sent")
+        app.click(".out-pane button:has-text('Mark as emailed')")
+        app.wait_for_selector(".out-group[data-group='emailed'] .out-row:has-text('Priya Shah')", timeout=5000)
+        t = next(t for t in sw.evaluate("async () => (await chrome.storage.local.get('tracker')).tracker") if t["url"] == ou_url)
+        priya_c = next(c for c in t["contacts"] if c["name"] == "Priya Shah")
+        check([h["status"] for h in priya_c["history"]] == ["Found", "Emailed"] and t["status"] == "Applied" and t.get("aiChecks") == [],
+              f"Mark as emailed is tracked on the job's entry, and the job itself is untouched ({[h['status'] for h in priya_c['history']]}, {t['status']})")
+        # Add someone you know.
+        app.click(".page-title-actions button:has-text('Add someone')")
+        app.wait_for_selector("dialog.modal input[name=name]")
+        app.select_option("dialog.modal select", ou_url)
+        app.fill("dialog.modal input[name=name]", "Dan Ortiz")
+        app.click("dialog.modal .modal-actions button:has-text('Add')")
+        app.wait_for_selector(".out-row:has-text('Dan Ortiz')", timeout=15000)
+        check("Engineering Manager" in app.inner_text(".out-row:has-text('Dan Ortiz')"), "Add someone you know looks the person up")
+        app.screenshot(path="/tmp/oa-app-outreach.png")
+        sw.evaluate("""async (u) => { const { tracker } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: tracker.filter((t) => t.url !== u) }); }""", ou_url)
+        app.goto(base + "#tracker"); app.wait_for_selector(".board")
+
         # List and Flow views.
         app.click(".tracker-page .segmented button:has-text('List')")
         app.wait_for_selector(".tracker-page .table")
