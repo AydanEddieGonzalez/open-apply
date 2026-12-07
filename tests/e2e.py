@@ -1035,7 +1035,11 @@ def main():
         shot("cover-step3")
         app.click(".lf-next")
         app.wait_for_selector(".tailored-ready:has-text('T-format')", timeout=15000)
-        check(app.locator(".lf-dialog").count() == 0, "the pop-up closes once the letter is written")
+        try:
+            app.wait_for_function("() => !document.querySelector('.lf-dialog')", timeout=3000); closed = True
+        except Exception:
+            closed = False
+        check(closed, "the pop-up closes once the letter is written")
         app.click("button:has-text('Write a cover letter')"); app.wait_for_selector(".lf-dialog[open]")
         app.keyboard.press("Escape"); app.wait_for_timeout(200)
         check(app.locator(".lf-dialog").count() == 0, "Escape closes the pop-up")
