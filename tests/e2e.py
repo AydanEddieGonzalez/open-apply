@@ -1432,6 +1432,31 @@ def main():
         app.click(".tracker-page .segmented button:has-text('Board')")
         app.goto(base + "#autopilot"); app.wait_for_selector(".ap-grid")
         shot("autopilot")
+        # Add best matches: scores the top matches and adds the picked ones.
+        check(app.locator(".setting-row", has_text="Move on when a job needs me").count() == 1, "autopilot: the move-on toggle is there")
+        app.click(".ap-best")
+        app.wait_for_selector("dialog.modal .ap-pick")
+        app.select_option("#ap-pick-min", "0")
+        app.select_option("#ap-pick-n", "5")
+        app.click("dialog.modal .ap-pick button:has-text('Find matches')")
+        try:
+            app.wait_for_function("() => { const s = document.querySelector('.ap-pick-status')?.innerText || ''; return /best fits|scored|No new matches|Upload|could be scored/.test(s) && !/done$/.test(s); }", timeout=30000)
+            settled = True
+        except Exception:
+            settled = False
+        status_text = app.inner_text(".ap-pick-status") if settled else ""
+        check(settled, f"autopilot: best matches finishes scoring ({status_text!r})")
+        picked = app.locator(".ap-picks li").count()
+        shot("autopilot-best")
+        if picked:
+            before_q = sw.evaluate("async () => ((await chrome.storage.local.get('queue')).queue?.items || []).length")
+            app.click("dialog.modal .ap-pick button:has-text('to Autopilot')")
+            app.wait_for_function("() => !document.querySelector('dialog.modal .ap-pick')", timeout=5000)
+            added = sw.evaluate("async () => ((await chrome.storage.local.get('queue')).queue?.items || []).length")
+            check(added - before_q == picked, f"autopilot: the picked jobs are added to the queue ({added - before_q} of {picked})")
+            sw.evaluate("() => chrome.storage.local.set({queue: {items: [], running: false, currentIndex: -1, tabId: null}})")
+        else:
+            app.click("dialog.modal .modal-head button[aria-label=Close]")
         # Removing a queued job updates the list right away (no refresh needed).
         sw.evaluate("""() => chrome.storage.local.set({queue: {items: [
             {url: 'https://jobs.lever.co/acme/q1', title: 'Queued One', status: 'pending'},

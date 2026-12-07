@@ -42,7 +42,7 @@
       if (!auto) return { filled: 0, ai: 0, missing: [], files: [], notes: [SIGN_IN_FIRST] };
       if (!(await waitForSignIn("queue"))) return { signIn: true };
       await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
-      return fillPage({ auto });
+      return fillPage({ auto: auto && !parkedTab });
     }
     running = true;
     progress("Filling this application…");
@@ -601,6 +601,9 @@
   //   pressed only in an Autopilot run with nothing left to agree to; otherwise the user presses it.
   // Returns a line for the user, or "" when there's no account form here.
   let accountTried = false;
+  // Left open for the user by Autopilot ("move on when a job needs me"): from then on this tab fills
+  // but never steps or submits by itself, like the dashboard's Apply.
+  let parkedTab = false;
   async function handleAccount(mode) {
     const form = adapter.accountForm?.();
     if (!form || accountTried) return "";
@@ -673,7 +676,18 @@
     const said = mode === "queue" ? await handleAccount(mode).catch(() => "") : "";
     progress(said ? `${said} If the site emails you a verification link, open it, then come back and reload this tab.` : "Sign in or create an account on this site. OpenApply continues once you're on the application form. If the site emails you a verification link, open it, then come back and reload this tab.");
     OA.send("queueNote", { note: said || "Waiting for you to sign in or create an account. Verified in another tab? Reload this one." }).catch(() => {});
+    // Still on the sign-in page after 20 seconds: with "move on" on, this job is left open here and
+    // the run goes on to the next job in a new tab.
+    const parkTimer = mode === "queue" && !parkedTab ? setTimeout(async () => {
+      if (!adapter.needsSignIn()) return;
+      const r = await OA.send("queuePark", { note: "Waiting for you to sign in. Left open in its own tab." }).catch(() => null);
+      if (r?.parked) {
+        parkedTab = true;
+        progress("Left open for you: sign in here and OpenApply fills the form, but won't submit it. Autopilot went on to the next job.");
+      }
+    }, 20000) : 0;
     const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 30 * 60 * 1000, interval: 1500 });
+    clearTimeout(parkTimer);
     if (!ok) {
       OA.send("autoRunError", { error: "Waited 30 minutes for you to sign in. Sign in, then start Autopilot again." }).catch(() => {});
       return false;
@@ -713,7 +727,7 @@
       if (!(await waitForSignIn(mode))) return;
       await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
     }
-    await fillPage({ auto: mode === "queue" });
+    await fillPage({ auto: mode === "queue" && !parkedTab });
   }
 
   // The side panel just tailored a resume or wrote a cover letter: put it in this form's upload box,

@@ -1096,3 +1096,23 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
   .pw-email, .pw-secret { grid-column: 1; }
   .pw-actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
 }
+
+/* Autopilot: Add best matches. */
+.ap-best { justify-content: center; }
+.ap-or { margin: 12px 0 8px; }
+.ap-pick { display: grid; gap: 14px; width: min(560px, 80vw); }
+.ap-pick > p { margin: 0; }
+.ap-pick .row { margin-top: 0; }
+.ap-pick-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ap-pick-status { margin: 0; }
+.ap-pick-status:empty { display: none; }
+.ap-picks { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; max-height: 46vh; overflow-y: auto; }
+.ap-picks li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.ap-picks li:first-child { border-top: 0; }
+.ap-picks label { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+.ap-pick-text { display: flex; flex-direction: column; min-width: 0; }
+.ap-pick-text strong, .ap-pick-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-score { flex: none; min-width: 38px; text-align: center; font-weight: 700; font-size: 0.875rem; padding: 4px 8px; border-radius: 999px; background: var(--chip); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ap-score.ok { background: var(--need-soft); color: var(--need-ink); }
+.ap-score.good { background: var(--brand-soft); color: var(--brand-ink); }
+@media (max-width: 600px) { .ap-pick-fields { grid-template-columns: 1fr; } }

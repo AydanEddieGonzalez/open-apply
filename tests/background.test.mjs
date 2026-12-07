@@ -788,3 +788,69 @@ test("passwords: a page only gets its own site's account; reveal, list, and dele
   assert.ok(Array.isArray(await send({ type: "vaultList" }, { url: "chrome-extension://x/src/app/app.html" })), "the dashboard may list them");
   await assert.rejects(send({ type: "vaultCreate", email: "" }, page), /email/, "no account without an email");
 });
+
+// ---------- Autopilot: move on when a job needs the user ----------
+const until = async (fn, ms = 1000) => {
+  for (let t = 0; t < ms; t += 20) {
+    if (await fn()) return true;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return false;
+};
+
+test("move on: a job left with required fields empty stays in its tab; the next opens in a new one", async () => {
+  store.settings = { ...SETTINGS, queueMoveOn: true };
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1", "https://b.myworkdayjobs.com/job/2"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const first = { tab: { id: q.tabId } };
+  await send({ type: "filled", url: "https://a.myworkdayjobs.com/job/1", job: {}, summary: { missing: ["Phone*"] } }, first);
+  assert.ok(await until(async () => (await send({ type: "getQueue" })).currentIndex === 1), "the run went on");
+  const after = await send({ type: "getQueue" });
+  assert.equal(after.items[0].status, "review");
+  assert.equal(after.items[0].parked.tabId, first.tab.id, "left open in its own tab");
+  assert.match(after.items[0].note, /own tab/);
+  assert.notEqual(after.tabId, first.tab.id, "the next job got a new tab");
+  assert.equal(after.items[1].status, "running");
+  // The parked tab reloads (after a verification email): it fills again, never as a queue run.
+  assert.equal((await send({ type: "contentReady", url: "https://a.myworkdayjobs.com/job/1" }, first)).autoRun, "apply");
+  // Submitted there later: that job is applied, and the run isn't moved.
+  await send({ type: "submitted", url: "https://a.myworkdayjobs.com/job/1", job: {} }, first);
+  const done = await send({ type: "getQueue" });
+  assert.equal(done.items[0].status, "applied");
+  assert.equal(done.currentIndex, 1);
+});
+
+test("move on off: a job that needs the user stops the run, as before", async () => {
+  store.settings = { ...SETTINGS, queueMoveOn: false };
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1", "https://b.myworkdayjobs.com/job/2"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  await send({ type: "filled", url: "https://a.myworkdayjobs.com/job/1", job: {}, summary: { missing: ["Phone*"] } }, { tab: { id: q.tabId } });
+  await new Promise((r) => setTimeout(r, 100));
+  const after = await send({ type: "getQueue" });
+  assert.equal(after.currentIndex, 0);
+  assert.equal(after.items[0].parked, undefined);
+  assert.equal(after.tabId, q.tabId);
+  assert.deepEqual(await send({ type: "queuePark", note: "x" }, { tab: { id: q.tabId } }), { parked: false });
+});
+
+test("move on: a sign-in wait parks the job; an error does too; a closed parked tab goes back in line", async () => {
+  store.settings = { ...SETTINGS, queueMoveOn: true };
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1", "https://b.myworkdayjobs.com/job/2", "https://c.myworkdayjobs.com/job/3"), running: false, currentIndex: -1, tabId: null };
+  let q = await send({ type: "queueStart" });
+  const t1 = q.tabId;
+  assert.deepEqual(await send({ type: "queuePark", note: "Waiting for you to sign in." }, { tab: { id: t1 } }), { parked: true });
+  assert.ok(await until(async () => (await send({ type: "getQueue" })).currentIndex === 1));
+  q = await send({ type: "getQueue" });
+  await send({ type: "autoRunError", error: "Couldn't find the form" }, { tab: { id: q.tabId } });
+  assert.ok(await until(async () => (await send({ type: "getQueue" })).currentIndex === 2));
+  q = await send({ type: "getQueue" });
+  assert.equal(q.items[0].note, "Waiting for you to sign in.");
+  assert.equal(q.items[1].status, "error");
+  assert.ok(q.items[1].parked, "an error is left open too");
+  // Open tab on a job whose tab was closed: back to pending.
+  tabs.delete(t1);
+  await assert.rejects(send({ type: "queueFocus", url: "https://a.myworkdayjobs.com/job/1" }), /closed/);
+  const back = (await send({ type: "getQueue" })).items[0];
+  assert.equal(back.status, "pending");
+  assert.equal(back.parked, undefined);
+});

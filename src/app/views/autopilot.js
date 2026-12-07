@@ -1,9 +1,12 @@
 // Autopilot: the application queue. Opens each job, tailors, fills, and stops for review
 // (unless the user turned on auto-submit).
 
-import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle } from "../ui.js";
-import { store } from "../app.js";
+import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle, modal } from "../ui.js";
+import { store, jobs as loadJobs } from "../app.js";
 import { jobKey, saveSettings } from "../../lib/storage.js";
+import { fetchJobDetails } from "../../lib/jobs.js";
+import { quickFit } from "../../lib/fit.js";
+import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
 
 // What's typed in the job-links box, kept across re-renders (a queue update redraws the page).
 let draft = "";
@@ -65,6 +68,7 @@ export async function render(ctx) {
         q.items.length
           ? h("ul", { class: "queue" }, q.items.map((it, idx) => {
               const current = q.running && idx === q.currentIndex;
+              const parked = it.parked && it.status !== "applied";
               return h("li", { class: current ? "current" : "" },
                 companyLogo(it.company || it.title || "?", "sm", { url: it.url, logo: !!it.company }),
                 h("div", { class: "grow" },
@@ -74,7 +78,8 @@ export async function render(ctx) {
                   it.note && it.status === "running" ? h("div", { class: "small need" }, it.note) : null,
                   it.summary?.missing?.length ? h("div", { class: "small need" }, "Needs you: " + it.summary.missing.slice(0, 3).join("; ")) : null
                 ),
-                h("span", { class: "status-pill q-" + it.status }, current && it.status === "review" ? LABELS.review : LABELS[it.status] || it.status),
+                parked ? h("button", { class: "btn small", onclick: () => send("queueFocus", { url: it.url }).catch((e) => toast(e.message, "err")) }, "Open tab") : null,
+                h("span", { class: "status-pill q-" + it.status }, current && it.status === "review" ? LABELS.review : parked ? "Left open for you" : LABELS[it.status] || it.status),
                 h("button", { class: "icon-btn", "aria-label": "Remove from queue", title: "Remove", onclick: () => send("queueRemove", { url: it.url }) }, icon("x"))
               );
             }))
@@ -83,9 +88,11 @@ export async function render(ctx) {
       h("div", { class: "stack" },
         h("div", { class: "card" },
           h("h2", {}, "Add jobs"),
+          h("button", { class: "btn primary block ap-best", onclick: () => bestMatchesDialog() }, icon("target", "sm"), "Add best matches"),
+          h("p", { class: "muted small ap-or" }, "Picks your best-fitting matches by fit score. Or paste links:"),
           input,
           h("div", { class: "row" },
-            h("button", { class: "btn primary", onclick: addLinks }, "Add links"),
+            h("button", { class: "btn", onclick: addLinks }, "Add links"),
             savedJobs.length
               ? h("button", { class: "btn", onclick: async () => {
                   await send("queueSet", { items: savedJobs.map((a) => ({ url: a.url, title: a.title, company: a.company })) });
@@ -98,6 +105,7 @@ export async function render(ctx) {
           h("h2", {}, "How Autopilot behaves"),
           settingRow("Tailor my resume for each job", "Rewrites your resume for the posting before filling.", s.autoTailor, (v) => setSetting("autoTailor", v)),
           settingRow("Answer custom questions with AI", "Anything it can't answer truthfully is left for you.", s.answerCustomQuestions, (v) => setSetting("answerCustomQuestions", v)),
+          settingRow("Move on when a job needs me", "A job it can't finish (a sign-in, a required answer) stays open in its own tab for later, and the next job opens in a new tab.", s.queueMoveOn, (v) => setSetting("queueMoveOn", v)),
           settingRow("Submit when nothing is missing", "Off means Autopilot always stops at the submit button for your review.", s.autoSubmit, (v) => setSetting("autoSubmit", v), true)
         )
       )
@@ -115,4 +123,112 @@ function hostOf(url) {
 
 function settingRow(title, desc, on, onChange, warn = false) {
   return h("div", { class: "setting-row " + (warn && on ? "warn" : "") }, h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)), toggleSwitch(on, onChange, title));
+}
+
+// ---------- Add best matches ----------
+// Scores your top matches (a saved AI fit score when there is one, else the instant estimate from
+// the posting) and adds the best ones to the queue after you check the list.
+const pick = { n: 10, min: 60 };
+
+const htmlText = (html) => (html ? new DOMParser().parseFromString(html, "text/html").body.textContent || "" : "");
+
+// Runs fn over items, a few at a time (each fetches a posting).
+async function inBatches(items, size, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (i < items.length) await fn(items[i++]);
+  }));
+}
+
+async function scoreJob(job, profile) {
+  try {
+    const art = await send("getArtifacts", { url: job.url });
+    if (art?.match?.score != null) return { job, score: art.match.score, ai: true };
+  } catch {}
+  try {
+    const d = await fetchJobDetails(job);
+    const q = quickFit(job, htmlText(d?.html || ""), profile);
+    return { job, score: q?.score ?? null, ai: false };
+  } catch {
+    return { job, score: null, ai: false };
+  }
+}
+
+function bestMatchesDialog() {
+  const profile = store.profile;
+  const count = h("select", { id: "ap-pick-n", value: String(pick.n), onchange: (e) => (pick.n = +e.target.value) }, [5, 10, 15, 20, 25].map((n) => h("option", { value: n }, `${n} jobs`)));
+  const min = h("select", { id: "ap-pick-min", value: String(pick.min), onchange: (e) => (pick.min = +e.target.value) },
+    [[0, "Any fit"], [50, "50 or higher"], [60, "60 or higher"], [70, "70 or higher (strong)"], [80, "80 or higher"]].map(([v, t]) => h("option", { value: v }, t)));
+  const status = h("p", { class: "muted small ap-pick-status", role: "status" });
+  const results = h("div", { class: "ap-pick-results" });
+  const find = h("button", { class: "btn primary" }, "Find matches");
+  const add = h("button", { class: "btn primary", hidden: true }, "Add to Autopilot");
+  let picks = [];
+
+  find.onclick = async () => {
+    if (!profile.resumeText && !profile.skills?.length) return (status.textContent = "Upload your resume first, so your fit can be scored.");
+    find.disabled = true;
+    add.hidden = true;
+    results.replaceChildren();
+    try {
+      status.textContent = "Loading your matches…";
+      const cache = await loadJobs();
+      const pool = candidates({ jobs: cache?.jobs || [], tracker: store.tracker, hidden: store.hidden, queue: store.queue?.items || [], prefs: profile.preferences || {}, limit: poolSize(pick.n) });
+      if (!pool.length) return (status.textContent = "No new matches to add. Check your job preferences, or refresh jobs in Settings.");
+      let done = 0;
+      const scored = [];
+      status.textContent = `Scoring ${pool.length} jobs…`;
+      await inBatches(pool, 6, async (job) => {
+        scored.push(await scoreJob(job, profile));
+        status.textContent = `Scoring ${pool.length} jobs… ${++done} done`;
+      });
+      picks = pickBest(scored, pick);
+      if (!picks.length) return (status.textContent = pick.min ? `None of your top ${pool.length} matches scored ${pick.min} or higher. Try a lower fit.` : `None of your top ${pool.length} matches could be scored: their postings couldn't be read.`);
+      status.textContent = picks.length < pick.n
+        ? (pick.min ? `${picks.length} of your top ${pool.length} matches scored ${pick.min} or higher.` : `${picks.length} of your top ${pool.length} matches could be scored (the rest have no posting to read).`)
+        : `Your ${picks.length} best fits. Uncheck any you don't want.`;
+      results.replaceChildren(h("ul", { class: "ap-picks" }, picks.map((p, i) =>
+        h("li", {},
+          h("input", { type: "checkbox", id: `ap-pick-${i}`, checked: true, onchange: (e) => ((p.off = !e.target.checked), sync()) }),
+          h("label", { for: `ap-pick-${i}` },
+            companyLogo(p.job.company || "?", "sm", { url: p.job.url }),
+            h("span", { class: "grow ap-pick-text" }, h("strong", {}, p.job.title), h("span", { class: "muted small" }, p.job.company)),
+            h("span", { class: "ap-score" + (p.score >= 70 ? " good" : p.score >= 45 ? " ok" : ""), title: p.ai ? "AI fit score" : "Instant fit estimate" }, p.score)))
+      )));
+      sync();
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      find.disabled = false;
+      find.textContent = "Find again";
+    }
+  };
+  function sync() {
+    const n = picks.filter((p) => !p.off).length;
+    add.hidden = !picks.length;
+    add.disabled = !n;
+    add.textContent = `Add ${n} to Autopilot`;
+  }
+  add.onclick = async () => {
+    const chosen = picks.filter((p) => !p.off);
+    add.disabled = true;
+    try {
+      await send("queueSet", { items: chosen.map((p) => ({ url: p.job.url, title: p.job.title, company: p.job.company })) });
+      toast(`Added ${chosen.length} job${chosen.length === 1 ? "" : "s"} to Autopilot.`, "ok");
+      body.closest("dialog")?.close();
+    } catch (e) {
+      status.textContent = e.message;
+      add.disabled = false;
+    }
+  };
+  const body = h("div", { class: "ap-pick" },
+    h("p", { class: "muted small" }, "Scores your top matches against your resume and picks the best fits. A job you've opened uses its AI fit score; the rest use the instant estimate."),
+    h("div", { class: "ap-pick-fields" },
+      h("label", { class: "field" }, h("span", {}, "How many"), count),
+      h("label", { class: "field" }, h("span", {}, "Fit"), min)),
+    h("div", { class: "row" }, find),
+    status,
+    results,
+    h("div", { class: "row end" }, add));
+  modal("Add best matches", body);
 }

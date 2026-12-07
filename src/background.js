@@ -659,7 +659,8 @@ const handlers = {
       await setJobTab(tabId, true);
     }
     // A tab opened with the dashboard's Apply fills too, but never submits ("apply" mode).
-    const autoRun = inQueue || (tabId != null && (await isApplyTab(tabId)) ? "apply" : false);
+    const parkedHere = tabId != null && !!parkedItem(queue, sender);
+    const autoRun = inQueue || (tabId != null && (parkedHere || (await isApplyTab(tabId))) ? "apply" : false);
     return { autoRun, settings: await getSettings() };
   },
   // The dashboard's Apply: the tab was just created (at about:blank, so this mark lands before any
@@ -697,13 +698,14 @@ const handlers = {
     if (sender.tab?.id != null) await updateSessionMap("pendingSubmits", (m) => delete m[sender.tab.id]);
     await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() }, { userMove: true });
     const queue = await updateQueue((q) => {
-      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
+      const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
       if (item) {
         item.status = "applied";
         delete item.note;
       }
     });
     const inQueue = isQueueTab(queue, sender);
+    if (!inQueue) broadcast({ type: "queueChanged" });
     if (inQueue) {
       clearQueueBadge(sender.tab.id);
       broadcast({ type: "queueChanged" });
@@ -773,8 +775,13 @@ const handlers = {
     // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
     const status = existing?.status || "Saved";
     await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() }, { userMove: true });
+    // "Move on when a job needs me": a job left with required fields empty stays in its tab, and the
+    // run goes on in a new one.
+    const moveOn = !continuing && summary?.missing?.length > 0 && (await getSettings()).queueMoveOn;
+    let parked = false;
     const queue = await updateQueue((q) => {
-      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
+      const current = isQueueTab(q, sender) && q.items[q.currentIndex];
+      const item = current || parkedItem(q, sender);
       if (item) {
         item.status = continuing ? "running" : "review";
         item.summary = summary;
@@ -782,8 +789,10 @@ const handlers = {
         item.company = job?.company || item.company;
         delete item.note;
       }
+      if (current && moveOn) parked = park(q, current, sender, "Left open in its own tab. Finish it there.");
     });
     if (isQueueTab(queue, sender)) clearQueueBadge(sender.tab.id);
+    if (parked) advanceQueue();
     if (sender.tab && !continuing) await dropApplyTab(sender.tab.id);
     broadcast({ type: "queueChanged" });
     broadcast({ type: "trackerChanged" });
@@ -793,19 +802,62 @@ const handlers = {
   },
   async autoRunError({ error }, sender) {
     if (sender.tab) await dropApplyTab(sender.tab.id);
+    const moveOn = (await getSettings()).queueMoveOn;
+    let parked = false;
     const queue = await updateQueue((q) => {
-      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
+      const current = isQueueTab(q, sender) && q.items[q.currentIndex];
+      const item = current || parkedItem(q, sender);
       if (item) {
         item.status = "error";
         item.error = String(error).slice(0, 300);
         delete item.note;
       }
+      if (current && moveOn) parked = park(q, current, sender);
     });
-    if (isQueueTab(queue, sender)) {
-      clearQueueBadge(sender.tab.id);
-      broadcast({ type: "queueChanged" });
-    }
+    if (isQueueTab(queue, sender)) clearQueueBadge(sender.tab.id);
+    if (parked) advanceQueue();
+    broadcast({ type: "queueChanged" });
     return { ok: true };
+  },
+  // The queue tab is waiting on the user for something OpenApply can't do (a sign-in it couldn't
+  // finish). With "move on" on, that job stays in its tab and the run goes on in a new one.
+  async queuePark({ note = "" }, sender) {
+    if (!(await getSettings()).queueMoveOn) return { parked: false };
+    let parked = false;
+    await updateQueue((q) => {
+      const current = isQueueTab(q, sender) && q.items[q.currentIndex];
+      if (current) {
+        current.status = "review";
+        parked = park(q, current, sender, note || "Left open in its own tab. Finish it there.");
+      }
+    });
+    if (parked) {
+      setBadge(sender.tab.id, "!");
+      advanceQueue();
+    }
+    broadcast({ type: "queueChanged" });
+    return { parked };
+  },
+  // Autopilot's "Open tab" on a job left open for the user. A closed tab puts the job back in line.
+  async queueFocus({ url }) {
+    const item = (await getQueue()).items.find((i) => i.url === url && i.parked);
+    if (!item) throw new Error("That job isn't open in a tab.");
+    try {
+      const tab = await chrome.tabs.update(item.parked.tabId, { active: true });
+      if (tab?.windowId != null) await chrome.windows?.update?.(tab.windowId, { focused: true })?.catch?.(() => {});
+      return { ok: true };
+    } catch {
+      await updateQueue((q) => {
+        const it = q.items.find((i) => i.url === url);
+        if (it) {
+          it.status = "pending";
+          delete it.parked;
+          delete it.note;
+        }
+      });
+      broadcast({ type: "queueChanged" });
+      throw new Error("That tab was closed, so the job is back in the queue. Start Autopilot to try it again.");
+    }
   },
   // The queue tab is waiting on the user ("sign in to continue"). The job stays "running" so it
   // picks up on its own once they're through; the note shows in Autopilot and the side panel, and
@@ -875,6 +927,7 @@ const handlers = {
         if (item.status === "running" || item.status === "error") {
           item.status = "pending";
           delete item.error;
+          delete item.parked;
         }
         delete item.note;
       }
@@ -1062,6 +1115,16 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 // The message came from the tab the running queue is working in.
 const isQueueTab = (queue, sender) => !!queue.running && queue.tabId != null && queue.tabId === sender?.tab?.id;
+// A job left open in its own tab ("move on when a job needs me") that this tab belongs to.
+const parkedItem = (queue, sender) => (sender?.tab?.id == null ? null : queue.items.find((i) => i.parked?.tabId === sender.tab.id && i.status !== "applied") || null);
+// Leaves the current job in its tab and frees the run to open the next job in a new one. Called
+// inside updateQueue; the caller runs advanceQueue after.
+export function park(q, item, sender, note = "") {
+  item.parked = { tabId: sender.tab.id, at: Date.now() };
+  if (note) item.note = note;
+  q.tabId = null;
+  return true;
+}
 
 function setBadge(tabId, text) {
   if (tabId == null || !chrome.action?.setBadgeText) return;

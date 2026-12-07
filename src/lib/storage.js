@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   letter: { ...LETTER_DEFAULTS, header: { ...LETTER_DEFAULTS.header } },
   tailorFromCv: false, // build each tailored resume from the CV: the strongest entries, one full page
   autoSubmit: false, // review gate: stop at submit unless this is on
+  queueMoveOn: false, // Autopilot: a job that needs the user stays open in its tab; the next opens in a new one
   answerCustomQuestions: true, // use AI for questions the rules don't cover
   inboxCheck: false, // opt-in: read Gmail's feed hourly and move tracked jobs when a reply arrives
   inboxAccount: null, // { index, address } of the Gmail account to check

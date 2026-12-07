@@ -1,0 +1,34 @@
+// Autopilot's "Add best matches": which jobs get scored, and which are picked.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { candidates, poolSize, pickBest } from "../src/lib/autopick.js";
+
+const job = (id, extra = {}) => ({ id, url: `https://boards.greenhouse.io/acme/jobs/${id}`, title: "Software Engineer Intern", company: "Acme", type: "Internship", category: "Software", locations: ["Remote"], posted: 1000 + Number(id), ...extra });
+
+test("candidates skip tracked, queued, and hidden jobs, and stop at the limit", () => {
+  const jobs = ["1", "2", "3", "4", "5"].map((id) => job(id));
+  const out = candidates({
+    jobs,
+    tracker: [{ url: "https://boards.greenhouse.io/acme/jobs/1?gh_src=x" }],
+    queue: [{ url: "https://boards.greenhouse.io/acme/jobs/2" }],
+    hidden: ["3"],
+    prefs: {},
+    limit: 1,
+  });
+  assert.deepEqual(out.map((j) => j.id), ["5"], "the newest remaining, one of them");
+  assert.equal(candidates({ jobs, prefs: { jobTypes: ["Full-time"] } }).length, 0, "only jobs that fit the preferences");
+});
+
+test("pool size gives enough to choose from without fetching hundreds", () => {
+  assert.equal(poolSize(5), 20);
+  assert.equal(poolSize(10), 30);
+  assert.equal(poolSize(25), 60);
+});
+
+test("the best n at or above the minimum fit, best first; unscored jobs are left out", () => {
+  const s = (id, score, ai = false) => ({ job: job(id), score, ai });
+  const scored = [s("1", 55), s("2", 82), s("3", null), s("4", 71, true), s("5", 71), s("6", 40)];
+  assert.deepEqual(pickBest(scored, { n: 3, min: 50 }).map((p) => p.job.id), ["2", "4", "5"], "a tie goes to the AI score");
+  assert.deepEqual(pickBest(scored, { n: 10, min: 70 }).map((p) => p.job.id), ["2", "4", "5"]);
+  assert.deepEqual(pickBest(scored, { n: 10, min: 90 }), []);
+});
