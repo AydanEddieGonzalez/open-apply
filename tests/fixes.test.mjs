@@ -652,3 +652,12 @@ test("Workday skills (live markup): an already ticked skill is left alone; a sit
   assert.deepEqual([...b.state.checked], ["Python"]);
   assert.equal(b.state.presses, 1);
 });
+
+// ---------- Eligibility answers are never guessed ----------
+test("eligibility: the profile answers work authorization and age; a note in the question doesn't flip it", () => {
+  const asml = "Are you currently authorized to work in the United States? (NOTE: \u201cAnswering \"No\" to this question will not bar you from being considered for employment at ASML).";
+  assert.equal(rule(asml, { ...P, workAuthorized: "Yes" }), "Yes");
+  assert.equal(rule("Are you at least 18 years of age?", { ...P, over18: "Yes" }), "Yes");
+  assert.equal(rule("Are you 18 years or older?", { ...P, over18: "No" }), "No");
+  assert.equal(rule("Are you at least 18 years of age?", { ...P, over18: "" }), undefined, "not set: left to a saved answer or the user");
+});

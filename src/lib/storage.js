@@ -72,6 +72,7 @@ export const DEFAULT_PROFILE = {
   currentCompany: "",
   currentTitle: "",
   workAuthorized: "Yes",
+  over18: "", // "" = not set: an age question is left for the user
   needsSponsorship: "No",
   willingToRelocate: "Yes",
   pronouns: "",

@@ -1201,8 +1201,6 @@ def main():
         app.select_option("#letter-template", "story"); app.wait_for_timeout(300)
         st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
         check(st.get("letter", {}).get("template") == "story" and st["keys"]["anthropic"] == "sk-ant-test", "settings: the default letter template saves")
-        app.wait_for_selector("#set-passwords .pw-empty, #set-passwords .pw-row", timeout=5000)
-        check(app.locator("#set-passwords").count() == 1 and "Passwords" in app.inner_text("#set-passwords"), "settings: a Passwords card lists saved job-site accounts")
         shot("settings")
         app.evaluate("() => document.getElementById('set-applying').scrollIntoView()"); shot("settings-2")
         # Toggle a behavior, then save the AI card: the toggle must survive.
@@ -1917,6 +1915,18 @@ def main():
             signed = ""
         check(len(parts) == 3 and signed == f"aydan@example.com|{parts[1]}", f"account: the saved password signs in on the same employer's site ({signed!r})")
         again.close()
+        # The Passwords tab in the Career hub: the saved account, searchable, revealed on request.
+        app.goto(base + "#profile/passwords"); app.wait_for_selector(".pw-row", timeout=8000)
+        row_text = app.inner_text(".pw-row")
+        check("acme.wd5.myworkdayjobs.com" in row_text and "aydan@example.com" in row_text and len(parts) == 3 and parts[1] not in row_text, f"passwords tab: the account is listed, its password hidden ({row_text!r})")
+        app.fill(".pw-search", "nothing-like-this"); app.wait_for_timeout(200)
+        check(app.locator(".pw-row").count() == 0 and "Nothing matches" in app.inner_text(".pw-body"), "passwords tab: search filters the list")
+        app.fill(".pw-search", "acme"); app.wait_for_timeout(200)
+        app.click(".pw-row .pw-actions button >> nth=0"); app.wait_for_timeout(400)
+        check(len(parts) == 3 and app.inner_text(".pw-value") == parts[1], "passwords tab: Show reveals the password")
+        check("null" not in app.inner_text(".pw-body"), "passwords tab: no stray text under the list")
+        shot("passwords")
+        app.fill(".pw-search", "")
         sw.evaluate("() => chrome.storage.local.remove('vault')")
         # The dashboard's Apply (and the shortcut) never make or sign into an account: only Autopilot
         # and the side panel's Autofill button do.

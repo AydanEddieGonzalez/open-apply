@@ -196,6 +196,7 @@ Return JSON: {"answers": [{"id": "<question id>", "value": "<answer>"}]}
 - For "textarea" essay questions: 80-200 words, specific, first person, no fluff.
 - Leave value "" if you genuinely can't answer from the materials.
 - A question with "savedAnswer" is one the candidate answered before, in their own words. Pick the option that means the same thing as that answer (e.g. savedAnswer "Yes, I'm a US citizen" -> "U.S. citizen or permanent resident"). If no option means the same thing, leave value "".
+- Eligibility questions (work authorization, visa sponsorship, age, criminal history, background or drug checks, security clearance, citizenship): answer only from a "savedAnswer", picking the option that means the same thing. Without a savedAnswer, leave value "". Never default to "No" or "Yes". Read the question itself: a note like "answering No won't bar you" doesn't change what's asked.
 - A question with "optionsNote" shows only some of its options. If the right answer isn't among them, leave value "".
 
 QUESTIONS
@@ -204,6 +205,20 @@ ${untrusted("application_questions", JSON.stringify(slimQuestions(questions, pro
 JOB
 ${jobBlock(job, trimPosting(job.description, 5000))}`,
   };
+}
+
+// Eligibility questions: a wrong guess here (work authorization, sponsorship, age, background checks)
+// can cost the candidate the job. The AI never answers these from scratch: only with the candidate's
+// own answer (profile rule or Common questions, sent as savedAnswer) to map onto the options.
+export const ELIGIBILITY_RE = /authori[sz]ed|authori[sz]ation|eligib\w* to work|right to work|legally (able|eligible|permitted)|sponsor|\bvisa\b|\b18\b|eighteen|years (of age|old)|legal age|age of majority|minimum age|criminal|convicted|conviction|felony|misdemeanou?r|background (check|screen)|drug (test|screen)|security clearance|\bclearance\b|citizen|export control|itar\b/i;
+
+// The AI's answers with any eligibility answer it made up removed (left for the user).
+export function withoutGuessedEligibility(answers = [], questions = []) {
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  return answers.map((a) => {
+    const q = byId.get(a?.id);
+    return q && !q.savedAnswer && ELIGIBILITY_RE.test(String(q.question || q.label || "")) ? { ...a, value: "" } : a;
+  });
 }
 
 // Kept small on purpose: it runs automatically on every job opened, so input size is most of the wait.

@@ -28,7 +28,7 @@ import {
 import { relevance, matchesPrefs, fetchWorkdayPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
-import { tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
+import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
 import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
 import { detectResumeFont } from "./lib/fonts.js";
@@ -440,7 +440,8 @@ const handlers = {
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
     const res = await completeJSON({ settings, ...answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText }), maxTokens: 4000, effort: "low" });
-    return { answers: Array.isArray(res.answers) ? res.answers : [] };
+    // Eligibility answers the AI made up are dropped: those are left for the user (prompts.js).
+    return { answers: withoutGuessedEligibility(Array.isArray(res.answers) ? res.answers : [], questions) };
   },
 
   // Common questions: the user's saved answer for each form question, by field id.

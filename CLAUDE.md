@@ -115,6 +115,7 @@ To add a site: write the adapter, add it to `manifest.json` (matches + js), add 
 3. Fill repeatable sections (`OA.fillSections`): click "Add another" until there's one entry per profile item, then fill each. Fields inside a filled entry (`[data-oa-section]`) are skipped by the rules and the AI.
 4. Fill from rules (`OA.ruleValue`, the `RULES` array in core.js). Order matters: sponsorship comes before authorization, and EEO comes before name rules.
 5. Send everything left over to `answerQuestions` (AI) with options read from selects, radios, and comboboxes.
+   - **Eligibility is never guessed** (work authorization, sponsorship, age, criminal history, background checks, clearance, citizenship: `ELIGIBILITY_RE` in prompts.js). A rule answer the options don't match exactly goes to the AI as `savedAnswer`, so the AI only maps it. `withoutGuessedEligibility` blanks any eligibility answer the AI gave without a savedAnswer. Age comes from Personal info `over18` ("" = not set, left for the user).
 6. Mark required-but-empty fields, keep the result for the side panel (`lastFill`, returned by `oa:detect` so it survives tab switches), watch unanswered questions to learn the user's answers, and report `filled` to the background.
 7. Queue mode only: advance Workday steps, or auto-submit if enabled and nothing is missing.
 
@@ -171,7 +172,7 @@ Background checks the sender:
 - `vaultList`, `vaultReveal` and `vaultDelete` only answer OpenApply's own pages (`extensionPageOnly`).
 - `vaultList` never returns passwords.
 
-Settings → Passwords lists them with Reveal (20s), Copy, and Delete.
+The Career hub's Passwords tab (`#profile/passwords`, `passwordsSection`) lists them for a long list: the tracked company name for each site, search, sort, 50 rows at a time, and Show (20s), Copy, Delete per row.
 
 Rules:
 - Passwords are never exported, and Import can't write them.

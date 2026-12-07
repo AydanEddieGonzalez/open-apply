@@ -1,7 +1,7 @@
 // Profile: the career hub. Left column is your card and section nav; right column is
 // the section: Profile (resume sections), Personal Info, Job Preferences, or Settings.
 
-import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle } from "../ui.js";
+import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
 import { store, go } from "../app.js";
 import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
@@ -11,12 +11,14 @@ import { uploadDocument, importResume, providerName } from "./documents.js";
 import { startTour } from "../guide-ui.js";
 import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
 import { modelChoices } from "../../lib/models.js";
+import { siteKey } from "../../lib/vault.js";
 
 const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
   ["personal", "Personal info", "Edit demographic data", "chart"],
   ["preferences", "Job preferences", "Refine your job search", "briefcase"],
   ["answers", "Common questions", "Answers reused on applications", "list"],
+  ["passwords", "Passwords", "Accounts made on job sites", "key"],
   ["settings", "Settings", "AI provider and behavior", "gear"],
 ];
 
@@ -57,7 +59,7 @@ export async function render(ctx, params) {
     aiCard(ctx)
   );
 
-  const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, answers: answersSection, settings: settingsSection }[section](ctx);
+  const right = { profile: profileSection, personal: personalSection, preferences: preferencesSection, answers: answersSection, passwords: passwordsSection, settings: settingsSection }[section](ctx);
   // #profile/settings/inbox (the "Check email" button with Inbox check off): straight to that card,
   // once the page is drawn (the router scrolls to the top first).
   if (section === "settings" && params[1] === "inbox") setTimeout(() => document.getElementById("inbox-check")?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
@@ -349,6 +351,7 @@ const PERSONAL = [
   ["Eligibility"],
   ["workAuthorized", "Authorized to work in the US?", ["Yes", "No"]],
   ["needsSponsorship", "Need visa sponsorship?", ["No", "Yes"]],
+  ["over18", "18 or older?", ["", "Yes", "No"]],
   ["willingToRelocate", "Willing to relocate?", ["Yes", "No"]],
   ["Voluntary self-identification"],
   ["gender", "Gender", ["Decline to self-identify", "Male", "Female", "Non-binary"]],
@@ -366,8 +369,10 @@ function profileForm(spec) {
       form.append(h("h3", { class: "full" }, key));
       continue;
     }
+    // An option "" shows as "Not set" (left blank on applications until the user picks).
+    const values = [...new Set([...options || [], p[key]].filter((o) => o != null && (o !== "" || options?.includes(""))))];
     const input = options
-      ? h("select", { name: key, value: p[key] }, [...new Set([...options, p[key]].filter(Boolean))].map((o) => h("option", { value: o }, o)))
+      ? h("select", { name: key, value: p[key] ?? "" }, values.map((o) => h("option", { value: o }, o || "Not set")))
       : h("input", { name: key, value: p[key] ?? "" });
     form.append(field(label, input));
   }
@@ -631,10 +636,10 @@ function modelPicker(id, provider, current, { quick = false } = {}) {
 const rowGroup = (title, ...rows) => h("div", { class: "set-group" }, h("h3", {}, title), ...rows);
 
 function settingsSection(ctx) {
-  const index = [["ai", "AI provider"], ["applying", "Applying"], ["letters", "Cover letters"], ["jobs", "Jobs"], ["inbox-check", "Inbox check"], ["passwords", "Passwords"], ["data", "Data"]];
+  const index = [["ai", "AI provider"], ["applying", "Applying"], ["letters", "Cover letters"], ["jobs", "Jobs"], ["inbox-check", "Inbox check"], ["data", "Data"]];
   const jump = h("nav", { class: "set-index", "aria-label": "Settings sections" },
     index.map(([id, label]) => h("button", { type: "button", class: "filter-pill", onclick: () => document.getElementById(id === "inbox-check" ? id : "set-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label)));
-  return [jump, aiSettingsCard(ctx), applyingCard(ctx), lettersCard(), jobsCard(), inboxCard(), passwordsCard(), dataCard(ctx)];
+  return [jump, aiSettingsCard(ctx), applyingCard(ctx), lettersCard(), jobsCard(), inboxCard(), dataCard(ctx)];
 }
 
 // The AI provider: pick one of three, then its key. Every provider's fields stay in the form (only
@@ -794,54 +799,118 @@ function jobsCard() {
   );
 }
 
+// ---------- Passwords ----------
 // Accounts OpenApply made on job sites (Workday asks for one per employer), with the password it
-// generated: encrypted on this device, never exported. Reveal shows it for 20 seconds.
-function passwordsCard() {
-  const list = h("div", { class: "pw-list" }, h("p", { class: "muted small" }, "Loading…"));
-  const draw = (entries) => {
+// generated: encrypted on this device, never exported. Built for a long list: the company name from
+// the tracker, search, sort, and 50 rows at a time. Reveal shows a password for 20 seconds.
+const pwView = { q: "", sort: "new", shown: 50 };
+const MASK = "••••••••••••";
+
+// "acme.wd5.myworkdayjobs.com" -> the tracked company for that site, else "Acme".
+function siteCompany(site) {
+  const app = store.tracker.find((a) => a.company && siteKey(a.url) === site);
+  if (app) return app.company;
+  const [host, tenant] = site.split("/");
+  const word = tenant || host.replace(/^www\./, "").split(".")[0];
+  return word.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function passwordsSection(ctx) {
+  const body = h("div", { class: "pw-body" }, h("p", { class: "muted small" }, "Loading…"));
+  const count = h("span", { class: "muted small" });
+  const search = h("input", { type: "search", class: "pw-search", placeholder: "Search by company, site, or email", "aria-label": "Search passwords", value: pwView.q });
+  const sort = h("select", { "aria-label": "Sort", value: pwView.sort, onchange: (e) => ((pwView.sort = e.target.value), draw()) },
+    h("option", { value: "new" }, "Newest first"),
+    h("option", { value: "az" }, "Company A to Z"));
+  let entries = [];
+  search.addEventListener("input", () => {
+    pwView.q = search.value;
+    pwView.shown = 50;
+    draw();
+  });
+
+  function row(e) {
+    const value = h("code", { class: "pw-value" }, MASK);
+    let timer = 0;
+    const hide = () => {
+      value.textContent = MASK;
+      value.classList.remove("on");
+      revealBtn.replaceChildren(icon("eye"));
+      revealBtn.setAttribute("aria-label", `Show the password for ${e.company}`);
+    };
+    const revealBtn = h("button", { class: "icon-btn", title: "Show", "aria-label": `Show the password for ${e.company}` }, icon("eye"));
+    revealBtn.onclick = async () => {
+      if (value.classList.contains("on")) return hide();
+      try {
+        value.textContent = await send("vaultReveal", { id: e.id });
+        value.classList.add("on");
+        revealBtn.replaceChildren(icon("eyeOff"));
+        revealBtn.setAttribute("aria-label", `Hide the password for ${e.company}`);
+        clearTimeout(timer);
+        timer = setTimeout(hide, 20000);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+    const copyBtn = h("button", { class: "icon-btn", title: "Copy password", "aria-label": `Copy the password for ${e.company}` }, icon("copy"));
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(await send("vaultReveal", { id: e.id }));
+        toast(`Password for ${e.company} copied.`, "ok");
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    };
+    const delBtn = h("button", { class: "icon-btn", title: "Delete", "aria-label": `Delete the password for ${e.company}` }, icon("trash"));
+    delBtn.onclick = () =>
+      modal("Delete this password?", h("p", {}, `Your account at ${e.company} stays. Save the password somewhere else first (like Chrome's password manager), or you'll need to reset it.`), [
+        { label: "Cancel" },
+        { label: "Delete", onClick: async () => { await send("vaultDelete", { id: e.id }); load(); } },
+      ]);
+    return h("div", { class: "pw-row", role: "row" },
+      h("div", { class: "pw-co", role: "cell" }, companyLogo(e.company, "sm"), h("div", { class: "pw-co-text" }, h("strong", {}, e.company), h("span", { class: "muted small" }, e.site))),
+      h("div", { class: "pw-email", role: "cell" }, e.email, h("span", { class: "muted small pw-date" }, `Saved ${timeAgo(e.createdAt)}`)),
+      h("div", { class: "pw-secret", role: "cell" }, value),
+      h("div", { class: "pw-actions", role: "cell" }, revealBtn, copyBtn, delBtn));
+  }
+
+  function draw() {
     if (!entries.length) {
-      list.replaceChildren(h("p", { class: "muted small pw-empty" }, "None yet. When Autopilot or Apply creates an account on a job site, its password is saved here, and Chrome offers to save it too."));
+      count.textContent = "";
+      body.replaceChildren(h("div", { class: "pw-empty" },
+        h("span", { class: "set-ic" }, icon("key")),
+        h("strong", {}, "No saved passwords yet"),
+        h("p", { class: "muted small" }, "When Autopilot or the side panel's Autofill creates an account on a job site, its password is saved here. Chrome offers to save it too.")));
       return;
     }
-    list.replaceChildren(...entries.map((e) => {
-      const value = h("code", { class: "pw-value", "aria-live": "polite" }, "••••••••••••");
-      let hideTimer = 0;
-      const reveal = h("button", { class: "btn small" }, "Reveal");
-      reveal.onclick = () => busy(reveal, "…", async () => {
-        if (value.dataset.shown) return hide();
-        value.textContent = await send("vaultReveal", { id: e.id });
-        value.dataset.shown = "1";
-        reveal.textContent = "Hide";
-        clearTimeout(hideTimer);
-        hideTimer = setTimeout(hide, 20000);
-      });
-      function hide() {
-        value.textContent = "••••••••••••";
-        delete value.dataset.shown;
-        reveal.textContent = "Reveal";
-      }
-      const copy = h("button", { class: "btn small" }, "Copy");
-      copy.onclick = () => busy(copy, "…", async () => {
-        await navigator.clipboard.writeText(await send("vaultReveal", { id: e.id }));
-        toast("Password copied.", "ok");
-      });
-      const del = h("button", { class: "icon-btn", "aria-label": `Delete the password for ${e.site}`, title: "Delete" }, icon("trash"));
-      del.onclick = () =>
-        modal("Delete this password?", h("p", {}, `The account on ${e.site} stays. Make sure the password is saved somewhere else first (like Chrome's password manager), or you'll need to reset it.`), [
-          { label: "Cancel" },
-          { label: "Delete", kind: "danger", onClick: async () => { await send("vaultDelete", { id: e.id }); load(); } },
-        ]);
-      return h("div", { class: "setting-row pw-row" },
-        h("div", { class: "grow" },
-          h("strong", {}, e.site),
-          h("div", { class: "muted small" }, `${e.email} · saved ${fmtDate(e.createdAt)}`),
-          value),
-        h("div", { class: "row" }, reveal, copy, del));
-    }));
-  };
-  const load = () => send("vaultList").then(draw).catch((err) => list.replaceChildren(h("p", { class: "muted small" }, err.message)));
+    const q = pwView.q.trim().toLowerCase();
+    let list = q ? entries.filter((e) => `${e.company} ${e.site} ${e.email}`.toLowerCase().includes(q)) : [...entries];
+    if (pwView.sort === "az") list.sort((a, b) => a.company.localeCompare(b.company));
+    count.textContent = q ? `${list.length} of ${entries.length}` : `${entries.length} saved`;
+    if (!list.length) return body.replaceChildren(h("p", { class: "muted pw-none" }, `Nothing matches "${pwView.q.trim()}".`));
+    const more = list.length > pwView.shown
+      ? h("button", { class: "btn ghost pw-more", onclick: () => ((pwView.shown += 50), draw()) }, `Show ${Math.min(50, list.length - pwView.shown)} more`)
+      : null;
+    body.replaceChildren(h("div", { class: "pw-table", role: "table", "aria-label": "Saved passwords" }, ...list.slice(0, pwView.shown).map(row)), ...(more ? [more] : []));
+  }
+
+  const load = () =>
+    send("vaultList")
+      .then((list) => {
+        entries = list.map((e) => ({ ...e, company: siteCompany(e.site) }));
+        draw();
+      })
+      .catch((err) => body.replaceChildren(h("p", { class: "muted small" }, err.message)));
   load();
-  return settingsCard("passwords", "key", "Passwords", "Accounts OpenApply created on job sites. Encrypted on this device and never exported. Chrome's password manager is offered each one too.", list);
+
+  return [
+    h("div", { class: "card pw-card", id: "passwords" },
+      h("header", { class: "set-head" },
+        h("span", { class: "set-ic" }, icon("key")),
+        h("div", { class: "grow" }, h("h2", {}, "Passwords"), h("p", { class: "muted small" }, "Accounts OpenApply created on job sites. Encrypted on this device, never exported, and offered to Chrome's password manager too."))),
+      h("div", { class: "pw-tools" }, search, sort, count),
+      body),
+  ];
 }
 
 // Opt-in Gmail reply check. Nothing is fetched from Gmail while the toggle is off.

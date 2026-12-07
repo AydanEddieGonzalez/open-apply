@@ -158,6 +158,9 @@
           markAs(f, "filled");
           summary.filled++;
         } else if (!prefilled) {
+          // The profile knows the answer but its wording isn't one of the options (Workday's "Yes,
+          // I am authorized..."): the AI only picks the option that means the same, as for a saved answer.
+          if (typeof v === "string" && v.trim()) f.savedAnswer = v;
           pending.push(f);
         }
         if (f.report) summary.notes.push(f.report);
@@ -176,7 +179,7 @@
       const hasChoices = (f) => ["select", "radio", "checkbox", "combobox"].includes(f.kind) || !!f.readOptions;
       if (pending.length) {
         try {
-          const { answers } = await OA.send("savedAnswers", { questions: pending.map((f) => ({ id: f.id, question: f.label || f.name || "" })) });
+          const { answers } = await OA.send("savedAnswers", { questions: pending.filter((f) => !f.savedAnswer).map((f) => ({ id: f.id, question: f.label || f.name || "" })) });
           for (const f of [...pending]) {
             const v = answers[f.id];
             if (v === undefined) continue;
@@ -610,7 +613,7 @@
         await OA.waitFor(() => adapter.accountForm?.()?.mode === "signin", { timeout: 6000 });
         f = adapter.accountForm?.() || f;
       }
-      if (f.mode !== "signin" || !f.email || !f.password) return "Sign in with the account OpenApply saved for this site (Settings, Passwords).";
+      if (f.mode !== "signin" || !f.email || !f.password) return "Sign in with the account OpenApply saved for this site (Profile, Passwords).";
       OA.setNativeValue(f.email, saved.email);
       OA.setNativeValue(f.password, saved.password);
       OA.press(f.submit);
@@ -643,9 +646,9 @@
     const saidYes = !f.consent || f.consent.checked;
     if (mode === "queue" && saidYes && f.submit) {
       OA.press(f.submit);
-      return "Creating your account. The password is saved in OpenApply (Settings, Passwords), and Chrome may offer to save it too.";
+      return "Creating your account. The password is saved in OpenApply (Profile, Passwords), and Chrome may offer to save it too.";
     }
-    return `Account details filled, with a new password saved in OpenApply (Settings, Passwords).${open && !settings.autoConsent ? " Check the terms box, then press" : " Press"} Create Account to finish. Chrome may offer to save the password too.`;
+    return `Account details filled, with a new password saved in OpenApply (Profile, Passwords).${open && !settings.autoConsent ? " Check the terms box, then press" : " Press"} Create Account to finish. Chrome may offer to save the password too.`;
   }
 
   // Chrome's own password manager: shows its "Save password?" prompt for this site. Not every

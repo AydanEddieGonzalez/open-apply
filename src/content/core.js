@@ -700,6 +700,9 @@
     { re: /\bpronoun/i, get: (p) => p.pronouns },
     { re: /sponsor/i, get: (p, label) => sponsorshipAnswer(p, label) },
     { re: /authori[sz]ed|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i, get: (p, label) => authorizationAnswer(p, label) },
+    // "Are you at least 18?": Personal info. Not set: a saved Common answer, else left for the user
+    // (the AI never guesses eligibility, see ELIGIBILITY_RE in prompts.js).
+    { re: /\b18\b.{0,25}(years|older|age)|(at least|over) (18|eighteen)|eighteen years|legal (working )?age|age of majority/i, get: (p) => p.over18 || undefined },
     { re: /hispanic|latin[oax]/i, get: (p) => p.hispanic, eeo: true },
     { re: /\brace\b|ethnic/i, get: (p) => p.race, eeo: true },
     { re: /veteran/i, get: (p) => p.veteran, eeo: true },
@@ -783,7 +786,7 @@
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
     for (const rule of RULES) {
-      if (longLabel && !rule.eeo && !/sponsor|authori/.test(rule.re.source)) continue;
+      if (longLabel && !rule.eeo && !/sponsor|authori|18/.test(rule.re.source)) continue;
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
         const v = rule.get(profile, label || name);
         if (v) return v;

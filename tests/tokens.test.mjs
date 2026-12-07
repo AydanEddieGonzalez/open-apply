@@ -103,3 +103,17 @@ test("postings lose equal-opportunity and benefits boilerplate, keep requirement
   assert.ok(!/equal opportunity|dental|accommodation/i.test(out), out);
   assert.equal(trimPosting("We are an equal opportunity employer.", 5000), "We are an equal opportunity employer.", "never trimmed to nothing");
 });
+
+test("the AI's made-up eligibility answers are dropped; a saved answer it mapped is kept", async () => {
+  const { withoutGuessedEligibility, ELIGIBILITY_RE } = await import("../src/lib/prompts.js");
+  const questions = [
+    { id: "age", question: "Are you at least 18 years of age?" },
+    { id: "auth", question: "Are you authorized to work in the United States?", savedAnswer: "Yes" },
+    { id: "why", question: "Why do you want to work here?" },
+    { id: "crim", question: "Have you ever been convicted of a felony?" },
+  ];
+  const out = withoutGuessedEligibility([{ id: "age", value: "No" }, { id: "auth", value: "Yes, I am authorized" }, { id: "why", value: "Because..." }, { id: "crim", value: "No" }], questions);
+  assert.deepEqual(out.map((a) => a.value), ["", "Yes, I am authorized", "Because...", ""]);
+  for (const q of ["Do you require visa sponsorship?", "Are you a U.S. citizen?", "Can you pass a background check?", "Do you hold an active security clearance?"]) assert.ok(ELIGIBILITY_RE.test(q), q);
+  assert.ok(!ELIGIBILITY_RE.test("Are you willing to travel?"));
+});
