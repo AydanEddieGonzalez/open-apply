@@ -86,3 +86,25 @@ test("sections named with another word first still count", () => {
 test("ARIA checkboxes go through the consent check", () => {
   assert.equal(OA.isConsentField({ kind: "checkbox", single: true, label: "I agree to the privacy policy", options: ["Yes", "No"] }), true);
 });
+
+test("date parts and ISO values", () => {
+  assert.deepEqual(OA.dateParts("06/01/2027"), { y: 2027, m: 6, d: 1 });
+  assert.deepEqual(OA.dateParts("May 2030"), { y: 2030, m: 5, d: null });
+  assert.equal(OA.isoDate("2027-06-01", "date"), "2027-06-01");
+  assert.equal(OA.isoDate("June 2027", "date"), "2027-06-01");
+  assert.equal(OA.isoDate("June 2027", "month"), "2027-06");
+  for (const bad of ["ASAP", "Summer 2027", "", "13/40/2027"]) assert.equal(OA.dateParts(bad), null, bad);
+});
+
+test("every accepted date format, and impossible dates", () => {
+  assert.deepEqual(OA.dateParts("2027-06-01"), { y: 2027, m: 6, d: 1 });
+  assert.deepEqual(OA.dateParts("2027-06"), { y: 2027, m: 6, d: null });
+  assert.deepEqual(OA.dateParts("6/2027"), { y: 2027, m: 6, d: null });
+  assert.deepEqual(OA.dateParts("June 2027"), { y: 2027, m: 6, d: null });
+  assert.deepEqual(OA.dateParts("Jun 1, 2027"), { y: 2027, m: 6, d: 1 });
+  assert.deepEqual(OA.dateParts(" Sept. 30, 2027 "), { y: 2027, m: 9, d: 30 });
+  for (const bad of ["2027-13-01", "2027-02-30", "02/30/2027", "0/2027", "Next week", "Ju 2027", "1 2027", null, undefined]) assert.equal(OA.dateParts(bad), null, String(bad));
+  assert.equal(OA.isoDate("6/2027", "month"), "2027-06");
+  assert.equal(OA.isoDate("Jun 1, 2027", "date"), "2027-06-01");
+  assert.equal(OA.isoDate("ASAP", "date"), null);
+});

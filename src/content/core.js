@@ -444,6 +444,39 @@
     return bestScore >= 0.5 ? best : -1;
   };
 
+  // ---------------- Dates ----------------
+
+  OA.MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  // "June", "Jun", "Sept" -> 6, 6, 9. At least three letters, so "Ju" isn't a month.
+  const monthNumber = (name) => {
+    const n = String(name || "").toLowerCase().replace(/\.$/, "");
+    return n.length >= 3 ? OA.MONTHS.findIndex((m) => m.startsWith(n)) + 1 : 0;
+  };
+
+  // { y, m, d } from a date the profile or the AI wrote, d null when there's no day. Null for anything
+  // that isn't a real date ("ASAP", "Summer 2027", "Next week", February 30th).
+  OA.dateParts = (value) => {
+    const s = String(value ?? "").trim();
+    let y, m, d = null, x;
+    if ((x = s.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/))) [y, m, d] = [+x[1], +x[2], x[3] ? +x[3] : null];
+    else if ((x = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) [y, m, d] = [+x[3], +x[1], +x[2]];
+    else if ((x = s.match(/^(\d{1,2})\/(\d{4})$/))) [y, m] = [+x[2], +x[1]];
+    else if ((x = s.match(/^([a-z]+)\.?\s+(?:(\d{1,2}),?\s+)?(\d{4})$/i))) [y, m, d] = [+x[3], monthNumber(x[1]), x[2] ? +x[2] : null];
+    else return null;
+    if (!(m >= 1 && m <= 12) || y < 1900 || y > 2100) return null;
+    if (d !== null && !(d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate())) return null;
+    return { y, m, d };
+  };
+
+  const pad2 = (n) => String(n).padStart(2, "0");
+  // What a native <input type=date> ("YYYY-MM-DD", the 1st when there's no day) or type=month
+  // ("YYYY-MM") takes. Null when the value isn't a date.
+  OA.isoDate = (value, type) => {
+    const p = OA.dateParts(value);
+    if (!p) return null;
+    return type === "month" ? `${p.y}-${pad2(p.m)}` : `${p.y}-${pad2(p.m)}-${pad2(p.d ?? 1)}`;
+  };
+
   // Asks the page-side helper (workday-main.js, Workday only) to call a widget's own React handler.
   // { ok, how } or null when there's no helper (other sites) or no answer. The helper answers inside
   // the dispatch, so the reply is already here when dispatchEvent returns.
@@ -860,6 +893,96 @@
     return fields;
   };
 
+  // ---------------- Month / Day / Year groups (unknown sites) ----------------
+
+  // Which part of a date a select or box is: by its options (twelve month names, 1-31, years), else by
+  // its name, id, placeholder, or aria-label, split into words ("startMonth" -> start, month).
+  const DATE_HINTS = { m: ["month", "mm", "mon"], d: ["day", "dd"], y: ["year", "yyyy", "yy"] };
+  const optionTexts = (sel) => [...sel.options].map((o) => o.text.trim()).filter(Boolean);
+  function datePartKind(el) {
+    if (el.tagName === "SELECT") {
+      const texts = optionTexts(el);
+      const nums = texts.filter((t) => /^\d+$/.test(t)).map(Number);
+      if (texts.filter(monthNumber).length >= 12) return "m";
+      if (texts.filter((t) => /^\d{4}$/.test(t)).length >= 2) return "y";
+      if (nums.length >= 28 && Math.max(...nums) <= 31) return "d";
+    }
+    const words = ["name", "id", "placeholder", "aria-label"]
+      .map((a) => el.getAttribute(a) || "")
+      .join(" ")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z]+/);
+    return Object.keys(DATE_HINTS).find((k) => DATE_HINTS[k].some((h) => words.includes(h))) || null;
+  }
+
+  // The option (or text) for one part's number: by number in the option's text or value, a month also
+  // by name.
+  function datePartValue(el, kind, n) {
+    if (el.tagName !== "SELECT") return kind === "y" ? String(n) : pad2(n);
+    const opts = [...el.options].filter((o) => o.value !== "");
+    let o = opts.find((x) => /^\d+$/.test(x.text.trim()) && +x.text.trim() === n) || opts.find((x) => /^\d+$/.test(x.value) && +x.value === n);
+    if (!o && kind === "m") {
+      const i = OA.matchOption(opts.map((x) => x.text.trim()), OA.MONTHS[n - 1]);
+      o = opts[i];
+    }
+    return o ? o.value : null;
+  }
+
+  const partText = (el) => (el.tagName === "SELECT" ? (el.value ? el.options[el.selectedIndex]?.text.trim() || "" : "") : (el.value || "").trim());
+
+  /**
+   * A date asked as three boxes side by side (Month / Day / Year selects or inputs, one parent and
+   * nothing else in it), as one text field. Its parts are tagged data-oa-claimed="date", so
+   * collectFields leaves them out and a later call finds the same group again.
+   */
+  OA.dateGroups = (root = document) => {
+    const fields = [];
+    const seen = new Set();
+    const controls = (node) => [...node.querySelectorAll("input, select, textarea")].filter((e) => !["hidden", "submit", "button", "reset", "image"].includes((e.type || "").toLowerCase()));
+    for (const r of [root, ...OA.openRoots(root)]) {
+      for (const first of r.querySelectorAll("select, input")) {
+        const box = first.parentElement;
+        if (!box || seen.has(box)) continue;
+        seen.add(box);
+        const parts = controls(box);
+        const partLike = (p) => p.parentElement === box && (p.tagName === "SELECT" || (p.tagName === "INPUT" && ["text", "number", "tel"].includes((p.type || "text").toLowerCase())));
+        if (parts.length !== 3 || !parts.every(partLike)) continue;
+        if (box.closest("[data-oa-ui]") || parts.some((p) => (p.dataset.oaClaimed && p.dataset.oaClaimed !== "date") || p.disabled || !OA.isVisible(p))) continue;
+        const byKind = {};
+        for (const p of parts) byKind[datePartKind(p)] = p;
+        if (!byKind.m || !byKind.d || !byKind.y) continue;
+        for (const p of parts) p.dataset.oaClaimed = "date";
+        const label = OA.labelFor(box);
+        const hasValue = () => parts.every((p) => !!partText(p));
+        fields.push({
+          id: tag(box), kind: "text", label, name: "", required: parts.some((p) => p.required) || OA.isRequired(box, label), el: box, els: parts,
+          apply: async (value) => {
+            const p = OA.dateParts(Array.isArray(value) ? value[0] : value);
+            if (!p || p.d === null) return false;
+            const want = { m: p.m, y: p.y, d: p.d };
+            // Every part must have its option before any is set: a half-filled date is worse than none.
+            if (["m", "y", "d"].some((k) => datePartValue(byKind[k], k, want[k]) === null)) return false;
+            // Month and year first: some sites rebuild the day list for them.
+            for (const k of ["m", "y", "d"]) {
+              const v = datePartValue(byKind[k], k, want[k]);
+              if (v === null) return false;
+              OA.setNativeValue(byKind[k], v);
+            }
+            return hasValue();
+          },
+          hasValue,
+          answerText: () => {
+            if (!hasValue()) return "";
+            const [m, d, y] = ["m", "d", "y"].map((k) => partText(byKind[k]));
+            return monthNumber(m) ? `${m} ${d}, ${y}` : `${m}/${d}/${y}`;
+          },
+        });
+      }
+    }
+    return fields;
+  };
+
   OA.uploadFile = async (input, file) => {
     const bin = atob(file.base64);
     const bytes = new Uint8Array(bin.length);
@@ -892,9 +1015,17 @@
     const el = field.el;
     switch (field.kind) {
       case "text":
-      case "textarea":
+      case "textarea": {
+        // A native date box takes only "YYYY-MM-DD" ("YYYY-MM" for month); typed text never lands.
+        if (field.inputType === "date" || field.inputType === "month") {
+          const iso = OA.isoDate(Array.isArray(value) ? value[0] : value, field.inputType);
+          if (!iso) return false;
+          OA.setNativeValue(el, iso);
+          return el.value === iso;
+        }
         OA.setNativeValue(el, Array.isArray(value) ? value.join(", ") : String(value));
         return true;
+      }
       case "select": {
         const opts = [...el.options];
         const idx = OA.matchOption(opts.map((o) => o.text.trim()), value);
