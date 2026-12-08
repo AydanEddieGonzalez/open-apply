@@ -4,7 +4,7 @@
   "page": "custom-noform.html",
   "area": "#apply",
   "submit": "#send-app",
-  "thanks": "We have received your application",
+  "thanks": "We got everything you submitted",
   "covers": ["no-form", "decoy-search", "decoy-newsletter", "label-bare-div", "label-section-applicant", "label-section-generic", "label-section-date", "other-person-name", "date-native", "aria-switch"],
   "fields": [
     { "sel": "#full-name", "label": "Name", "labelStarts": true, "kind": "text", "expect": "Aydan Gonzalez", "source": "rule" },

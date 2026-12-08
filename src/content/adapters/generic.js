@@ -193,8 +193,15 @@
       );
     },
 
+    // content.js skips its own "Submit still showing" check off the supported sites, so it's done
+    // here: thank-you words, plus a thank-you pop-up or the form (or its Submit) gone. A posting
+    // that says "Thank you for applying" beside the form is not a confirmation.
     isConfirmation() {
-      return OA.saysThanks();
+      if (!OA.saysThanks(OA.GENERIC_THANKS_RE)) return false;
+      if (OA.dialogSaysThanks()) return true;
+      cache = null; // a fresh look: the form may have been swapped out a moment ago
+      const btn = this.submitButton();
+      return !btn || !OA.isVisible(btn);
     },
   });
 })();

@@ -540,6 +540,50 @@ def date_check(ctx, sw, files):
     return failures
 
 
+def thanks_check(ctx, sw, files):
+    """A posting whose own text thanks you (thanks-posting.html: "Thanks for your interest in ...",
+    "Thank you for applying") is not a confirmation: not before any Submit, and not after a Submit
+    the site turned down (the form and its Submit button still showing). The tracker never reaches
+    Applied. Returns a list of failure messages."""
+    CURRENT["key"] = None
+    name = "thanks-posting.html"
+    url = f"https://{HOST}/sites/{name}"
+    applied = """async ([url, stages, ms]) => {
+        const end = Date.now() + ms;
+        do {
+            const { tracker } = await chrome.storage.local.get("tracker");
+            if ((tracker || []).some((a) => (a.url || "").split(/[?#]/)[0] === url && stages.includes(a.status))) return true;
+            await new Promise((r) => setTimeout(r, 250));
+        } while (Date.now() < end);
+        return false;
+    }"""
+    failures = []
+    page = ctx.new_page()
+    try:
+        page.goto(url)
+        page.wait_for_timeout(800)
+        sw.evaluate("""async ([url, files]) => {
+            const [tab] = await chrome.tabs.query({ url });
+            await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files });
+            await new Promise((r) => setTimeout(r, 500));
+        }""", [url, files])
+        send(sw, url, {"type": "oa:fill"})
+        page.wait_for_timeout(500)
+        if sw.evaluate(applied, [url, APPLIED, 2000]):
+            failures.append(f"thanks: {name} marked Applied before any Submit")
+        page.locator("#app button[type=submit]").click(timeout=3000)
+        if not page.evaluate("() => !!document.body.dataset.submitTried"):
+            failures.append(f"thanks: {name} the Submit click never reached the form, so the check proves nothing")
+        elif sw.evaluate(applied, [url, APPLIED, 5000]):
+            failures.append(f"thanks: {name} marked Applied after a Submit the site turned down")
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+    return failures
+
+
 def ai_log_report(key):
     lines = []
     for f in key["fields"]:
@@ -615,7 +659,7 @@ def main():
     if args.only:
         want = args.only if args.only.endswith(".html") else args.only + ".html"
         keys = {k: v for k, v in keys.items() if k == want}
-        if not keys and want != "date-edge.html":  # date-edge has no key: --only runs its own check
+        if not keys and want not in ("date-edge.html", "thanks-posting.html"):  # no key: --only runs its own check
             sys.exit(f"no answer key for {args.only}")
     for f in os.listdir(SITES):  # every page, iframe helpers included (they have no key)
         if f.endswith(".html"):
@@ -659,6 +703,7 @@ def main():
         goto_failures = goto_check(ctx, sw, files) if not args.only else []
         goto_failures += decoy_check(ctx, sw, files) if not args.only else []
         goto_failures += date_check(ctx, sw, files) if not args.only or args.only.startswith("date-edge") else []
+        goto_failures += thanks_check(ctx, sw, files) if not args.only or args.only.startswith("thanks-posting") else []
         spare.close()
         ctx.close()
 

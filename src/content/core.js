@@ -1317,6 +1317,13 @@
   // What sites say once an application went through. Read from the whole page: a thank-you modal or
   // toast is often added at the end of <body>, past the first few thousand characters.
   OA.THANKS_RE = /thank(s| you) for (applying|your application|submitting)|application (has been |was )?(successfully )?(submitted|received|sent)|(we('|’)ve|we have) (successfully )?received your application|successfully (submitted|applied)|your application is (in|complete)/i;
+  // Unknown sites word it in more ways. Kept apart so the four supported sites keep THANKS_RE as is;
+  // "Thanks for your interest" counts only with a received / submitted after it (postings say it too).
+  OA.GENERIC_THANKS_RE = new RegExp(
+    OA.THANKS_RE.source + "|" +
+      /application has been received|we('ve| have) received your application|you('ve| have) successfully applied|thank(s| you) for your interest\b.{0,120}\b(received|submitted)|your application (has been|was) (sent|submitted|received)/.source,
+    "i"
+  );
   OA.pageText = () => (document.body?.innerText || "").slice(0, 60000);
   OA.saysThanks = (re = OA.THANKS_RE) => re.test(OA.pageText());
   // A thank-you in a pop-up over the form (Workday can show "Application Submitted" / "Congratulations"

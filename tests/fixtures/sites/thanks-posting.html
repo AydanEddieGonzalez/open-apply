@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): a posting whose own text thanks you, before and after a Submit
+     the site turns down. Neither is a confirmation. Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Data Analyst - Northwind Labs</title>
+</head>
+<body>
+<h1>Data Analyst</h1>
+<p>Thanks for your interest in Northwind Labs. We build forecasting tools for regional grocery chains.</p>
+<p>Thank you for applying to work with us. Every application is read by a person on the team.</p>
+<form id="app" novalidate>
+  <label>First name <input name="first_name" type="text" required></label><br>
+  <label>Last name <input name="last_name" type="text" required></label><br>
+  <label>Email <input name="email" type="email" required></label><br>
+  <label>Phone <input name="phone" type="tel" required></label><br>
+  <label>Resume <input name="resume" type="file"></label><br>
+  <p id="error" hidden>Please check the form and try again.</p>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  // The site turns the Submit down: the form stays, with an error.
+  document.getElementById("app").addEventListener("submit", (e) => {
+    e.preventDefault();
+    document.getElementById("error").hidden = false;
+    document.body.dataset.submitTried = "1";
+  });
+</script>
+</body>
+</html>
