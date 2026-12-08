@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- e2e mock of SmartRecruiters' second step, "Preliminary questions" (/screening), structure copied from a
+     live form (Dec 2026), made-up company and wording. Every question is a web component whose <label>
+     only shows "*": the question is a <span> the site puts inside the component, shown through a <slot>.
+     The Yes/No answers are custom radios (role=radio, aria-checked) slotted into the group's fieldset. -->
+<html><head><meta charset="utf-8"><title>Apply - Bluefin Robotics</title>
+<style>body{font-family:sans-serif;margin:24px}x-radio{display:inline-block;margin-right:12px;cursor:pointer}</style></head>
+<body>
+<h1>Robotics Software Intern</h1>
+<main><oc-screening-questions><h2>Preliminary questions</h2>
+  <x-radio-group id="q-auth" required>
+    <span>Are you legally authorized to work in the country/region of the job for which you are applying?</span>
+    <x-radio role="radio" aria-checked="false" data-text="Yes"></x-radio><x-radio role="radio" aria-checked="false" data-text="No"></x-radio>
+  </x-radio-group>
+  <x-radio-group id="q-sponsor" required>
+    <span>Will you now or in the future require sponsorship for an employment Visa?</span>
+    <x-radio role="radio" aria-checked="false" data-text="Yes"></x-radio><x-radio role="radio" aria-checked="false" data-text="No"></x-radio>
+  </x-radio-group>
+  <x-text id="q-referrer"><span>If you were referred by a Bluefin employee, please list the employee's name below.</span></x-text>
+  <x-check id="q-consent"><span>You declare that you have read and understand the privacy notice of Bluefin Robotics.</span></x-check>
+  <button type="button" id="submit">Submit</button>
+</oc-screening-questions></main>
+<script>
+let n = 0;
+customElements.define("x-radio", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<label>${this.dataset.text}</label><span class="ring"></span>`;
+    // Clicking the radio picks it, like spl-radio.
+    this.addEventListener("click", () => {
+      for (const r of this.parentElement.querySelectorAll("x-radio")) r.setAttribute("aria-checked", String(r === this));
+    });
+  }
+});
+customElements.define("x-radio-group", class extends HTMLElement {
+  constructor() {
+    super();
+    const id = "g" + ++n;
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<label id="${id}-label"><slot name="label-content"></slot><span>*</span></label>` +
+      `<fieldset role="radiogroup" aria-labelledby="${id}-label" aria-required="true"><slot></slot></fieldset>`;
+  }
+});
+customElements.define("x-text", class extends HTMLElement {
+  constructor() {
+    super();
+    const id = "t" + ++n;
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<label id="${id}-label" for="${id}"><slot name="label-content"></slot></label><input id="${id}" type="text" aria-required="false"><slot></slot>`;
+  }
+});
+customElements.define("x-check", class extends HTMLElement {
+  constructor() {
+    super();
+    const id = "c" + ++n;
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<label id="${id}-label" for="${id}"><slot name="label-content"></slot><span>*</span></label>` +
+      `<input id="${id}" type="checkbox" aria-labelledby="${id}-label" aria-required="true"><slot></slot>`;
+  }
+});
+</script>
+</body></html>

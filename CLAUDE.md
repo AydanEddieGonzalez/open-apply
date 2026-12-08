@@ -286,8 +286,15 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
        again if the site redrew it empty (content.js, after the wait).
      - Its City box lists every town of a name ("Berkeley, MO, US" first), so `cityWithState` searches
        "City, ST".
-     - Not yet seen live: the steps after Next (no `multiStep`, so the user presses Next and Autofill
-       again), and the confirmation page.
+     - Step 2 (`/screening`, "Preliminary questions"): each question's `<label>` only shows "*"; the
+       question is a `<span>` the site puts in the component, so `labelFor` falls back to `OA.hostText`
+       for a field in a shadow root whose label is only "*". Yes/No answers are `spl-radio` (role=radio)
+       slotted into the group's fieldset; the adapter adds `OA.ariaFields`, and `ariaRadioGroup` reads
+       slotted radios. Its EEO dropdowns' "labels" are whole disclaimers naming several categories, so
+       `ruleValue` gives no profile answer to a long label matching more than one EEO rule (the AI reads it
+       with the options).
+     - No `multiStep` yet: the user presses Next, then Autofill again on step 2. Not yet seen live: the
+       confirmation page.
 2. **Keep model IDs current.** The defaults (`claude-sonnet-5-5` / `claude-haiku-4-5`, `gpt-6.2-sol` / `gpt-6-luna`, `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) and the dropdown lists in `models.js` were checked against the provider pages on 2026-12-06. When a provider retires a model, add it to `RETIRED` with the listed replacement, and update the name checks in `llm.js` (`isOpenaiReasoning`, `openaiFastEffort`, `geminiFastThinking`) for new families. GPT-6's JSON mode over Chat Completions (`response_format: json_object`) isn't confirmed in OpenAI's docs; check it with a real key.
 3. Workday dates (`typeDate` in sections.js): a month part is entered together with its year, each part is focused right before its keys (no click; a scripted click moved focus to the year and "09" became 2009), old digits are cleared with Backspace, and the date is marked filled only if the box then shows it. The e2e mock routes keys by focus like the live widget appears to; confirm on a live form.
 4. Verify the `sections` configs live: Workday "My Experience" (Add / Add Another, MM/YYYY date spinbuttons, school and field-of-study prompts) and Greenhouse employment/education ids. They're written from known DOM patterns and tested only against a mock Greenhouse form.

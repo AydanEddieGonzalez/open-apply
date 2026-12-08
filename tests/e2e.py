@@ -731,6 +731,7 @@ def _fixture(name):
         return f.read()
 GMAIL_FEED = _fixture("gmail-feed.xml")
 PAGES[SR_FORM_PATH] = _fixture("smartrecruiters-form.html")
+PAGES[SR_FORM_PATH + "/screening"] = _fixture("smartrecruiters-screening.html")
 GMAIL_PRINT = _fixture("gmail-print.html")
 MAIL_REQUESTS = []  # full request paths (with query) under /mail/
 
@@ -1820,6 +1821,23 @@ def main():
         check(got["city"] == "Berkeley, CA, US", f"smartrecruiters: City picked the user's Berkeley ({got['city']!r})")
         saved = sw.evaluate("""async () => Object.values(await chrome.storage.local.get(null)).map((v) => v && v.job).find((j) => j && j.title === "Robotics Software Intern") || null""")
         check(saved and saved.get("company") == "Bluefin Robotics" and "robot arms" in (saved.get("description") or ""), f"smartrecruiters: company and description from the public API ({saved and saved.get('company')})")
+
+        # Step 2, "Preliminary questions": each question's <label> only shows "*" (the question is text put
+        # in the component), and the Yes/No answers are custom radios slotted into the group.
+        sr.goto(sr_url + "/screening")
+        sr.wait_for_timeout(1500)
+        msg = lambda m: sw.evaluate("""async (m) => { const [tab] = await chrome.tabs.query({url: "https://jobs.smartrecruiters.com/*"});
+            return chrome.tabs.sendMessage(tab.id, m); }""", m)
+        msg({"type": "oa:fill"})
+        sr.wait_for_timeout(500)
+        labels = [f["label"] for f in (msg({"type": "oa:fields"}) or {}).get("fields", [])]
+        for want in ["legally authorized to work", "require sponsorship", "referred by a Bluefin employee", "privacy notice of Bluefin"]:
+            check(any(want in l for l in labels), f"smartrecruiters screening: the question {want!r} is read from the component ({[l[:40] for l in labels]})")
+        check(not any(l.strip() in ("*", "") for l in labels), "smartrecruiters screening: no question is left named '*'")
+        picked = sr.evaluate("""() => Object.fromEntries(["q-auth", "q-sponsor"].map((id) => [id,
+            [...document.getElementById(id).querySelectorAll("x-radio")].filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.dataset.text).join()]))""")
+        check(picked["q-auth"] == "Yes", f"smartrecruiters screening: authorized to work = Yes ({picked['q-auth']!r})")
+        check(picked["q-sponsor"] == "No", f"smartrecruiters screening: needs sponsorship = No ({picked['q-sponsor']!r})")
         sr.close()
 
         # Workday My Information: filled values must reach Workday's form state, so Save and Continue works.

@@ -40,7 +40,8 @@ OA.registerAdapter({
   // Every field lives in a shadow root. The Easy Apply box is a resume upload too (its section title
   // only says "Easy Apply"), and the first one filled, so SmartRecruiters reads the resume.
   extraFields(root) {
-    const fields = OA.openRoots(root).flatMap((r) => OA.collectFields(r));
+    // Screening questions' Yes/No answers are custom radios (spl-radio role=radio), not inputs.
+    const fields = [...OA.openRoots(root).flatMap((r) => OA.collectFields(r)), ...OA.ariaFields(root)];
     const easy = document.querySelector("[data-test='apply-with-resume-container']");
     for (const f of fields) {
       if (f.kind !== "file" || !easy) continue;

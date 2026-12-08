@@ -198,6 +198,17 @@
     return OA.isRealLabel(t) && t.length <= 80 ? t : "";
   }
 
+  // The text a site put inside the web component(s) around a field, outside their shadow roots
+  // (the question a <slot> shows). The nearest component with any text, up to three out.
+  OA.hostText = (el) => {
+    let r = el.getRootNode();
+    for (let i = 0; i < 3 && r?.host; i++, r = r.host.getRootNode()) {
+      const t = (r.host.textContent || "").replace(/\s+/g, " ").trim();
+      if (t) return t.slice(0, 600);
+    }
+    return "";
+  };
+
   OA.labelFor = (el) => {
     const parts = [];
     const add = (t) => {
@@ -220,6 +231,15 @@
           ":scope > label, :scope > legend, :scope > [class*='label' i], :scope > [class*='question' i], :scope > [data-automation-id*='label' i]"
         );
         if (lab && !lab.contains(el)) add(OA.text(lab));
+      }
+    }
+    // A field inside a web component whose <label> only shows "*": the question is text the site put in
+    // the component itself, shown through a <slot> (SmartRecruiters' screening questions).
+    if (el.getRootNode() !== document) {
+      const shown = parts.join(" ");
+      if (/^[\s*:]*$/.test(shown)) {
+        const q = OA.hostText(el);
+        if (q) parts.splice(0, parts.length, q + (shown.includes("*") ? " *" : ""));
       }
     }
     // Unknown sites: a lone "*" or "Required" isn't a label; look at the description, the text
@@ -787,7 +807,7 @@
   const escape = (el) =>
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true }));
   const isChecked = (el) => el.getAttribute("aria-checked") === "true";
-  const ariaText = (el) => OA.text(el) || (el.getAttribute("aria-label") || "").trim();
+  const ariaText = (el) => OA.text(el) || (el.getAttribute("aria-label") || "").trim() || OA.text(el.shadowRoot?.querySelector("label"));
   const idsText = (el, attr) =>
     (el.getAttribute(attr) || "").split(/\s+/).filter(Boolean).map((id) => OA.text(byId(el, id))).filter(Boolean).join(" ");
   const shownListboxes = (el) =>
@@ -883,9 +903,17 @@
   }
 
   function ariaRadioGroup(group) {
-    const radios = [...group.querySelectorAll("[role='radio']")].filter((r) => OA.isVisible(r));
+    // The radios can be slotted in from outside the group's shadow root (SmartRecruiters' spl-radio).
+    let radios = [...group.querySelectorAll("[role='radio']")];
+    if (!radios.length) {
+      radios = [...group.querySelectorAll("slot")]
+        .flatMap((s) => s.assignedElements({ flatten: true }))
+        .flatMap((e) => (e.matches("[role='radio']") ? [e] : [...e.querySelectorAll("[role='radio']")]));
+    }
+    radios = radios.filter((r) => OA.isVisible(r));
     if (!radios.length) return null;
-    const label = idsText(group, "aria-labelledby") || (group.getAttribute("aria-label") || "").trim() || OA.labelFor(group);
+    let label = idsText(group, "aria-labelledby") || (group.getAttribute("aria-label") || "").trim() || OA.labelFor(group);
+    if (/^[\s*:]*$/.test(label) && group.getRootNode() !== document) label = (OA.hostText(group) || label) + (label.includes("*") ? " *" : "");
     const checked = () => radios.find(isChecked);
     return {
       id: tag(group), kind: "radio", aria: true, label, name: "", required: OA.isRequired(group, label), el: group,
@@ -1333,6 +1361,9 @@
     if (OTHER_PERSON_RE.test(label) || OTHER_PERSON_SECTION_RE.test(sectionOf(label))) return undefined;
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
+    // A long disclaimer that names several of race, gender, veteran status, disability... asks about
+    // one of them, and the words don't say which: the AI reads it with the dropdown's options.
+    if (longLabel && RULES.filter((r) => r.eeo && r.re.test(label)).length > 1) return undefined;
     for (const rule of RULES) {
       if (longLabel && !rule.eeo && !/sponsor|authori|18/.test(rule.re.source)) continue;
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
