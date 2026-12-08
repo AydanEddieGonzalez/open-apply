@@ -6,6 +6,8 @@ import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
 import { panelTip } from "../lib/guide.js";
 import { getGuide, updateGuide, getProfile, getSettings } from "../lib/storage.js";
 import { openLetterDialog } from "../app/letter-form.js";
+import { startAutopilot } from "../app/autopilot-start.js";
+import { openFeedbackDialog } from "../app/feedback-form.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -38,21 +40,37 @@ new ResizeObserver(() => placeThumb(false)).observe(tabsEl);
 
 addEventListener("scroll", () => $("chrome").classList.toggle("scrolled", scrollY > 2), { passive: true });
 
-document.querySelectorAll("nav button").forEach((b) =>
-  b.addEventListener("click", () => {
-    if (b.classList.contains("active")) return;
-    document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
-    placeThumb();
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + b.dataset.tab));
-    if (b.dataset.tab === "tracker") renderTracker();
-    if (b.dataset.tab === "queue") renderQueue();
-  })
-);
+function showTab(name) {
+  const b = document.querySelector(`nav button[data-tab="${name}"]`);
+  if (!b || b.classList.contains("active")) return;
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("active", x === b));
+  placeThumb();
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
+  if (name === "tracker") renderTracker();
+  if (name === "queue") renderQueue();
+}
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// This panel's tab is where Autopilot is running: show the Autopilot tab (with Pause), once per run,
+// so it doesn't pull the user away from Apply on every queue update.
+let shownRun = null;
+function followRun(q) {
+  if (!q.running || ownTabId == null || q.tabId !== ownTabId) {
+    if (!q.running) shownRun = null;
+    return;
+  }
+  if (shownRun === q.tabId) return;
+  shownRun = q.tabId;
+  showTab("queue");
+}
 const openApp = (route = "home") => chrome.tabs.create({ url: chrome.runtime.getURL(`src/app/app.html#${route}`) });
 $("open-settings").onclick = () => openApp("profile/settings");
 $("open-app").onclick = () => openApp("home");
+$("open-feedback").onclick = () => openFeedbackDialog({ pageUrl: current.url || "", lastError });
 
+let lastError = ""; // the last problem the panel showed, offered in Feedback
 function setStatus(text, kind = "") {
+  if (kind === "err" && text) lastError = text;
   const el = $("apply-status");
   el.textContent = text;
   el.className = "status " + kind;
@@ -611,6 +629,7 @@ const slug = (s) => (s || "job").replace(/[^A-Za-z0-9]+/g, "_");
 // ---------- Queue ----------
 async function renderQueue() {
   const q = await send("getQueue");
+  followRun(q);
   const pending = q.items.filter((i) => i.status === "pending").length;
   $("queue-badge").textContent = pending || "";
   $("queue-start").hidden = q.running;
@@ -688,9 +707,9 @@ $("queue-add").onclick = async () => {
   $("queue-input").value = "";
   renderQueue();
 };
-$("queue-start").onclick = async () => {
-  await send("queueStart");
-  renderQueue();
+$("queue-start").onclick = () => {
+  $("queue-msg").hidden = true;
+  startAutopilot(send, { onError: (m) => Object.assign($("queue-msg"), { textContent: "Couldn't start Autopilot: " + m, hidden: false }) });
 };
 $("queue-stop").onclick = async () => {
   await send("queueStop");

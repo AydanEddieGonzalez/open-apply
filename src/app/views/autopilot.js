@@ -7,6 +7,7 @@ import { jobKey, updateSettings } from "../../lib/storage.js";
 import { fetchJobDetails } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
 import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
+import { startAutopilot } from "../autopilot-start.js";
 
 // What's typed in the job-links box, kept across re-renders (a queue update redraws the page).
 let draft = "";
@@ -56,7 +57,7 @@ export async function render(ctx) {
             h("button", { class: "btn", onclick: () => send("queueStop") }, "Pause")
           )
         : startable
-          ? h("button", { class: "btn primary lg", onclick: () => send("queueStart") }, icon("autopilot", "sm"), `Start Autopilot (${startable})`)
+          ? h("button", { class: "btn primary lg", onclick: () => startAutopilot(send, { onError: (m) => toast(m, "err") }) }, icon("autopilot", "sm"), `Start Autopilot (${startable})`)
           : h("button", { class: "btn lg", disabled: true, title: "Add jobs to the queue first" }, icon("autopilot", "sm"), "Add jobs to start")
     ),
     h("div", { class: "ap-grid" },

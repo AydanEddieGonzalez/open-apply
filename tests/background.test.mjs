@@ -890,3 +890,34 @@ test("move on: a sign-in wait parks the job; an error does too; a closed parked 
   assert.equal(back.status, "pending");
   assert.equal(back.parked, undefined);
 });
+
+test("queueStart with a tabId runs the first job in that tab", async () => {
+  tabs.set(77, { id: 77, url: "about:blank" });
+  const before = nextTabId;
+  store.queue = { items: items("https://a.co/1", "https://a.co/2"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart", tabId: 77 });
+  assert.equal(q.tabId, 77);
+  assert.equal(q.items[0].status, "running");
+  assert.equal(tabs.get(77).url, "https://a.co/1");
+  assert.equal(nextTabId, before, "no new tab");
+});
+
+test("queueStart while running says so and leaves the tab alone", async () => {
+  tabs.set(5, { id: 5, url: "https://a.co/1" });
+  store.queue = { items: [{ url: "https://a.co/1", status: "running" }], running: true, currentIndex: 0, tabId: 5 };
+  const res = await send({ type: "queueStart", tabId: 77 });
+  assert.equal(res.alreadyRunning, true);
+  assert.equal(res.tabId, 5);
+});
+
+test("the running queue's tab keeps its panel when a job leaves the job sites", async () => {
+  store.queue = { items: [{ url: "https://acme.com/careers/x", status: "running" }], running: true, currentIndex: 0, tabId: 9 };
+  session.jobTabs = { 9: true };
+  panelCalls.length = 0;
+  for (const f of bootUpdated) await f(9, { url: "https://acme.com/careers/x" }, { id: 9, url: "https://acme.com/careers/x" });
+  assert.ok(!panelCalls.some((c) => c.tabId === 9 && c.enabled === false), "panel not closed");
+  // Another tab leaving a job site still closes its panel.
+  session.jobTabs = { 10: true };
+  for (const f of bootUpdated) await f(10, { url: "https://acme.com/x" }, { id: 10, url: "https://acme.com/x" });
+  assert.ok(panelCalls.some((c) => c.tabId === 10 && c.enabled === false));
+});

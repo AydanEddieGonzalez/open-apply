@@ -26,6 +26,8 @@ What it does:
 
 You stay in charge: OpenApply stops at the submit button so you can check everything first. It never ticks "I agree" or "I certify" boxes for you unless you turn that on.
 
+Found a problem? Send feedback from the side panel or Settings: it opens an email you send yourself.
+
 Private by design: no server and no account. Your profile, resumes, and tracker stay in your browser, and AI requests go straight from your browser to the provider you pick.
 
 Works on Greenhouse, Lever, Ashby, and Workday (beta) job pages, and on other sites when you choose "Try it anyway".

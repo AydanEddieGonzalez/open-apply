@@ -144,7 +144,7 @@ export function panelTip({ guide = {}, onJobPage, hasFill, queueRun, experienced
     else tips.push({ id: "panel-fill", title: "Fill this application", body: "Click the button at the bottom. OpenApply fills what it can and stops at the submit button so you can review." });
   }
   if (hasFill && !used.tailor) tips.push({ id: "panel-tailor", title: "Tip: tailor your resume", body: "Tailor resume rewrites your resume for this job, using only what's true, and puts it in the form." });
-  if (hasFill && !used.autopilot && appliedCount >= 3) tips.push({ id: "panel-queue", title: "Tip: line up more jobs", body: "Paste job links into the Queue tab and OpenApply fills them one after another." });
+  if (hasFill && !used.autopilot && appliedCount >= 3) tips.push({ id: "panel-queue", title: "Tip: line up more jobs", body: "Paste job links into the Autopilot tab and OpenApply fills them one after another." });
   return tips.find((t) => !dismissed[t.id]) || null;
 }
 

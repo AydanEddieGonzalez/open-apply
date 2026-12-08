@@ -12,6 +12,7 @@
   <header class="topbar">
     <div class="brand"><img class="mark" src="../icons/logo.svg" alt="" aria-hidden="true" />OpenApply</div>
     <div class="top-actions">
+    <button id="open-feedback" class="dash-link" title="Report a problem or send an idea">Feedback</button>
     <button id="open-app" class="dash-link" title="Open your OpenApply dashboard">Dashboard</button>
     <button id="open-settings" class="icon-btn" title="Settings" aria-label="Settings">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
@@ -22,7 +23,7 @@
   <nav class="tabs" aria-label="Sections">
     <span class="tab-thumb" aria-hidden="true"></span>
     <button data-tab="apply" class="active">Apply</button>
-    <button data-tab="queue">Queue <span id="queue-badge" class="badge"></span></button>
+    <button data-tab="queue">Autopilot <span id="queue-badge" class="badge"></span></button>
     <button data-tab="tracker">Tracker</button>
   </nav>
   </div>
@@ -121,11 +122,12 @@
     <textarea id="queue-input" rows="5" placeholder="https://jobs.lever.co/company/abc123&#10;https://job-boards.greenhouse.io/company/jobs/456"></textarea>
     <div class="row">
       <button id="queue-add" class="btn">Add to queue</button>
-      <button id="queue-start" class="btn primary">Start queue</button>
+      <button id="queue-start" class="btn primary">Start Autopilot</button>
       <button id="queue-stop" class="btn" hidden>Pause</button>
       <button id="queue-skip" class="btn" hidden>Skip</button>
       <button id="queue-clear" class="btn quiet push">Clear</button>
     </div>
+    <p id="queue-msg" class="status err" role="alert" hidden></p>
     <ul id="queue-list" class="list"></ul>
   </section>
 

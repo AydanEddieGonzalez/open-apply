@@ -2,6 +2,7 @@
 // the section: Profile (resume sections), Personal Info, Job Preferences, or Settings.
 
 import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
+import { openFeedbackDialog } from "../feedback-form.js";
 import { store, go } from "../app.js";
 import { saveProfile, updateProfile as saveProfilePatch, saveSettings, updateSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
@@ -1046,6 +1047,8 @@ function dataCard(ctx) {
       h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),
       importInput),
     action("Other job sites", "Greenhouse, Lever, Ashby, and Workday work out of the box. To autofill anywhere else, allow OpenApply on all sites.", perm, grant),
+    action("Feedback", "Something broke, or you have an idea? This opens an email to the developer that you send yourself.",
+      h("button", { class: "btn", onclick: () => openFeedbackDialog() }, "Send feedback")),
     action("Tour", "Walk through setup again, including the side panel tips on your next application.",
       h("button", { class: "btn", onclick: () => startTour({ replay: true }) }, "Replay the tour"))
   );

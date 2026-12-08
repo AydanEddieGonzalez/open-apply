@@ -702,6 +702,8 @@ PAGES = {
     # A posting whose text thanks you for applying: still a posting, not a confirmation.
     "/acme/thx-1": LEVER_JOB.replace("abc-123", "thx-1").replace("</body>", "<p>Thank you for applying to Acme!</p></body>"),
     "/acme/thx-1/apply": LEVER_APPLY.replace("abc-123", "thx-1"),
+    "/acme/pnl-1": LEVER_JOB.replace("abc-123", "pnl-1"),
+    "/acme/pnl-1/apply": LEVER_APPLY.replace("abc-123", "pnl-1"),
 }
 
 def png(size, rgb=(23, 128, 79)):
@@ -948,6 +950,70 @@ def main():
             sw.evaluate("""async () => { const { tracker } = await chrome.storage.local.get('tracker');
                 await chrome.storage.local.set({ tracker: (tracker || []).filter((t) => !/thx-1/.test(t.url)), queue: {items: [], running: false, currentIndex: -1, tabId: null} }); }""")
             thx.close()
+
+        # ---------- Start Autopilot: the job's tab has its side panel, on the Autopilot tab ----------
+        sw.evaluate("""async () => chrome.storage.local.set({queue: {items: [{url: "https://jobs.lever.co/acme/pnl-1", status: "pending"}], running: false, currentIndex: -1, tabId: null}})""")
+        dash = ctx.new_page()
+        dash.goto(f"chrome-extension://{ext_id}/src/app/app.html#autopilot")
+        dash.get_by_role("button", name=re.compile("Start Autopilot")).first.click()
+        run_tab = None
+        for _ in range(80):
+            qs = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+            if qs.get("running") and qs.get("tabId"): run_tab = qs["tabId"]; break
+            dash.wait_for_timeout(250)
+        made = sw.evaluate("async (id) => id != null && !!(await chrome.tabs.get(id).catch(() => null))", run_tab)
+        check(made, "Start Autopilot runs the job in the tab its click opened")
+        if made:
+            pnl = ctx.new_page()
+            pnl.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={run_tab}")
+            try:
+                pnl.wait_for_selector("#tab-queue.active", timeout=8000)
+                check(True, "the run's side panel opens on the Autopilot tab")
+            except Exception:
+                check(False, "the run's side panel opens on the Autopilot tab")
+            check(pnl.inner_text("nav button[data-tab=queue]").strip().startswith("Autopilot"), "the panel's queue tab is called Autopilot")
+            pnl.close()
+        for _ in range(80):
+            qs = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+            if qs["items"] and qs["items"][0]["status"] == "review": break
+            dash.wait_for_timeout(250)
+        dash.evaluate("() => chrome.runtime.sendMessage({type: 'queueStop'})")
+        sw.evaluate("""async (id) => { const { tracker } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ tracker: (tracker || []).filter((t) => !/pnl-1/.test(t.url)), queue: {items: [], running: false, currentIndex: -1, tabId: null} });
+            if (id != null) await chrome.tabs.remove(id).catch(() => {}); }""", run_tab)
+        dash.close()
+
+        # ---------- Feedback: a filled-in email the user sends themselves ----------
+        def feedback_check(pg, where):
+            try:
+                pg.fill("#fb-message", "Autofill missed my phone number")
+                details = pg.inner_text("#fb-details-list")
+                check("OpenApply " in details and "?" not in details, f"{where}: feedback shows exactly the details it adds ({details!r})")
+                with ctx.expect_page(timeout=8000) as mail_info:
+                    pg.click("#fb-gmail")
+                mail = mail_info.value
+                murl = mail.url
+                check(murl.startswith("https://mail.google.com/mail/u/0/?view=cm") and "to=ayedgondrop%40gmail.com" in murl, f"{where}: Open email opens a Gmail draft to the owner ({murl[:90]})")
+                mail.close()
+            except Exception as e:
+                check(False, f"{where}: feedback works ({e})")
+        fbp = ctx.new_page()
+        fbp.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html")
+        try:
+            fbp.click("#open-feedback", timeout=5000)
+            check(fbp.is_disabled("#fb-gmail"), "feedback: Open email waits for a message")
+        except Exception as e:
+            check(False, f"side panel has a Feedback button ({e})")
+        feedback_check(fbp, "side panel")
+        fbp.close()
+        fbd = ctx.new_page()
+        fbd.goto(f"chrome-extension://{ext_id}/src/app/app.html#profile/settings")
+        try:
+            fbd.get_by_role("button", name="Send feedback").click(timeout=8000)
+        except Exception as e:
+            check(False, f"Settings has Send feedback ({e})")
+        feedback_check(fbd, "settings")
+        fbd.close()
 
         # ---------- Dashboard Apply: opens the posting, goes to the form, fills it, never submits ----------
         # autoSubmit is on here on purpose: only Autopilot may submit, never Apply.

@@ -162,7 +162,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   // Left a job site: close this tab's panel (turning it off closes it; back on so the icon still
   // works). Not while Apply is running: a posting can redirect to the company's own site with the
   // form embedded, and that page still fills.
-  if (was && !supported && !(await isApplyTab(tabId))) {
+  if (was && !supported && !(await isApplyTab(tabId)) && !(await isRunningQueueTab(tabId))) {
     chrome.sidePanel.setOptions?.({ tabId, enabled: false })?.then(() => panelFor(tabId)).catch(() => {});
   }
 });
@@ -226,6 +226,12 @@ const dropApplyTab = (tabId) => updateSessionMap("applyTabs", (m) => delete m[ta
 async function isApplyTab(tabId) {
   const until = (await getSessionMap("applyTabs"))[tabId];
   return !!until && until > Date.now();
+}
+
+// The tab Autopilot is running in: its panel stays open (with Stop) on any site a job goes to.
+async function isRunningQueueTab(tabId) {
+  const q = await getQueue();
+  return !!q.running && q.tabId === tabId;
 }
 
 // Keyboard shortcut (chrome://extensions/shortcuts): autofill the page in this tab and open its
@@ -914,7 +920,7 @@ const handlers = {
       dropApplied(q, applied);
       dropped = before - q.items.length;
     });
-    if (dropped) broadcast({ type: "queueChanged" }); // the side panel's Queue tab redraws on this
+    if (dropped) broadcast({ type: "queueChanged" }); // the side panel's Autopilot tab redraws on this
     return queue;
   },
   async queueClear() {
@@ -938,7 +944,8 @@ const handlers = {
     broadcast({ type: "queueChanged" });
     return getQueue();
   },
-  async queueStart() {
+  // tabId: a tab the Start click just made (with its side panel open); the first job loads there.
+  async queueStart({ tabId } = {}) {
     let started = false;
     const applied = appliedMatcher(await getTracker(), jobKey);
     const queue = await updateQueue((q) => {
@@ -957,9 +964,9 @@ const handlers = {
       q.running = true;
       q.currentIndex = -1;
       // A new run gets its own tab: the last run's tab may be one the user is now using for something else.
-      q.tabId = null;
+      q.tabId = Number.isInteger(tabId) ? tabId : null;
     });
-    if (!started) return queue;
+    if (!started) return { ...queue, alreadyRunning: true };
     await advanceQueue();
     return getQueue();
   },
