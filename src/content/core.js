@@ -255,10 +255,23 @@
     }
     // Walk up: the closest label-like element (or heading) before the box that isn't a button word.
     // Closest = the last one before it, so a cover letter box doesn't take the resume's label above it.
-    let node = el.parentElement;
-    for (let i = 0; i < 6 && node; i++, node = node.parentElement) {
-      const before = [...node.querySelectorAll(":scope > label, :scope > legend, :scope > [class*='label' i], :scope > h3, :scope > h4, :scope > [id*='label' i]")]
-        .filter((lab) => !lab.contains(el) && lab.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && !lab.querySelector("input, button"))
+    // Out through shadow roots too: an upload component (SmartRecruiters' dropzone) keeps its input and
+    // "Choose a file" label in its own shadow root, with the real label ("Resume *") outside it.
+    // Such a section title is often a component that draws its heading in its own shadow root.
+    const up = (n) => n.parentElement || n.parentNode?.host || null;
+    const headingHost = (c) => !!c.shadowRoot?.querySelector("h1, h2, h3, h4, h5, h6") && OA.text(c).length < 80;
+    // The box itself, or the host it sits in, as seen from the tree a label candidate is in.
+    const inTree = (root) => {
+      let x = el;
+      while (x && x.getRootNode() !== root) x = x.getRootNode().host || null;
+      return x;
+    };
+    let node = up(el);
+    for (let i = 0; i < 6 && node; i++, node = up(node)) {
+      const me = inTree(node.getRootNode());
+      if (!me) break;
+      const before = [...node.querySelectorAll(":scope > label, :scope > legend, :scope > [class*='label' i], :scope > h3, :scope > h4, :scope > [id*='label' i]"), ...[...node.children].filter(headingHost)]
+        .filter((lab) => !lab.contains(me) && lab.compareDocumentPosition(me) & Node.DOCUMENT_POSITION_FOLLOWING && !lab.querySelector("input, button"))
         .map((lab) => OA.text(lab).replace(/\s+/g, " ").trim())
         .filter((t) => t && !UPLOAD_WORDS_RE.test(t));
       if (before.length) return before[before.length - 1].slice(0, 500);
@@ -666,9 +679,19 @@
   // Picks the option matching value. The open menu's own options are tried first, so an answer worded
   // differently from the option ("Yes, I'm a US citizen" vs "Yes") still lands; typing to search is for
   // menus that only load results as you type (School, Location).
+  // An option drawn in a shadow root shows its words through a <slot>, and innerText leaves slotted
+  // text out: read the component it's drawn in instead (SmartRecruiters' location list).
+  const optText = (o) => {
+    let t = OA.text(o);
+    for (let h = o; !t && h; ) {
+      h = h.getRootNode().host || null;
+      t = h ? (h.textContent || "").replace(/\s+/g, " ").trim() : "";
+    }
+    return t;
+  };
   OA.fillCombobox = async (input, value) => {
     const pick = (opts) => {
-      const idx = OA.matchOption(opts.map(OA.text), value);
+      const idx = OA.matchOption(opts.map(optText), value);
       return idx >= 0 ? opts[idx] : null;
     };
     let optionEl = pick(await openMenu(input, 1200));
@@ -691,7 +714,7 @@
 
   OA.readComboOptions = async (input) => {
     const opts = await openMenu(input);
-    const labels = opts.map(OA.text).filter(Boolean).slice(0, 60);
+    const labels = opts.map(optText).filter(Boolean).slice(0, 60);
     closeMenu(input);
     await OA.sleep(100);
     return labels;
@@ -711,15 +734,39 @@
     }
     return true;
   };
+  // An id looked up from the element's own root outward: web components (SmartRecruiters) put the
+  // search box in one shadow root and the listbox it controls in the component around it.
+  const idOutward = (el, id) => {
+    for (let r = el.getRootNode(); r; r = r.host?.getRootNode() || null) {
+      let hit = null;
+      try {
+        hit = r.getElementById?.(id) ?? r.querySelector("#" + CSS.escape(id));
+      } catch {}
+      if (hit) return hit;
+    }
+    return null;
+  };
+  // Options inside a list, also when each one draws its role=option in its own shadow root.
+  const deepOptions = (list) => {
+    const out = [...list.querySelectorAll(OPTION_SEL)];
+    if (out.length) return out;
+    const walk = (root) => root.querySelectorAll("*").forEach((n) => {
+      if (!n.shadowRoot) return;
+      out.push(...n.shadowRoot.querySelectorAll(OPTION_SEL));
+      walk(n.shadowRoot);
+    });
+    walk(list);
+    return out;
+  };
   function visibleOptions(input) {
     if (input) {
       const ids = [input.getAttribute("aria-controls"), input.getAttribute("aria-owns")].filter(Boolean).join(" ").split(/\s+/).filter(Boolean);
       if (input.id) ids.push(`react-select-${input.id}-listbox`);
-      const lists = [...new Set(ids.map((id) => document.getElementById(id)).filter(Boolean))];
+      const lists = [...new Set(ids.map((id) => document.getElementById(id) || (OA.rootOf(input) !== document ? idOutward(input, id) : null)).filter(Boolean))];
       // react-select without those ids: the menu sits next to the control, inside the same shell.
       const shell = input.closest(".select__control")?.parentElement;
       if (!lists.length && shell) lists.push(...shell.parentElement.querySelectorAll(".select__menu, [role='listbox']"));
-      if (lists.length) return lists.flatMap((l) => [...l.querySelectorAll(OPTION_SEL)]).filter(onScreen);
+      if (lists.length) return lists.flatMap(deepOptions).filter(onScreen);
       // A react-select's options are only ever in its own menu: none open means none.
       if (isMenuCombo(input)) return [];
     }
@@ -1220,7 +1267,9 @@
     { re: /current (company|employer)|most recent (company|employer)/i, get: (p) => p.currentCompany },
     { re: /current (job )?title|current role|most recent title/i, get: (p) => p.currentTitle },
     { re: /zip|postal/i, get: (p) => p.zip },
-    { re: /\bcity\b/i, get: (p) => p.city },
+    // A city search box on an unknown site lists every town of that name ("Berkeley, MO, US" first):
+    // search with the state too, so the right one is picked.
+    { re: /\bcity\b/i, get: (p, _label, f) => (OA.generic && f?.kind === "combobox" && p.city && p.state ? `${p.city}, ${p.state}` : p.city) },
     { re: /\bstate\b|province|region/i, get: (p) => p.state },
     { re: /country/i, get: (p) => p.country },
     { re: /street|address line|^address/i, get: (p) => p.address },
@@ -1289,7 +1338,7 @@
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
         // A school's or employer's name, email, or phone ("Employment history · Phone") isn't the user's.
         if (rule.person && SCHOOL_WORK_SECTION_RE.test(sectionOf(label))) return undefined;
-        const v = rule.get(profile, label || name);
+        const v = rule.get(profile, label || name, field);
         if (v) return v;
         return undefined;
       }
