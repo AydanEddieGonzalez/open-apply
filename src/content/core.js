@@ -173,6 +173,24 @@
     const t = OA.text(prev);
     return OA.isRealLabel(t) ? t : "";
   }
+  // A checkbox or switch's words when nothing labels it: its own text (a role=checkbox holding
+  // "I agree to ..."), else the text right after it, up to the next field or line break. Agreement
+  // boxes are often written this way, and an unlabeled one would skip the consent check.
+  function toggleText(el) {
+    if (el.type !== "checkbox" && !/^(checkbox|switch)$/.test(el.getAttribute("role") || "")) return "";
+    const clean = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (el.tagName !== "INPUT") {
+      const own = clean(OA.text(el));
+      if (OA.isRealLabel(own.slice(0, 120))) return own;
+    }
+    let t = "";
+    for (let n = el.nextSibling; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && (n.tagName === "BR" || n.matches(AREA_FIELD_SEL) || n.querySelector(AREA_FIELD_SEL))) break;
+      if (n.nodeType === 1 || n.nodeType === 3) t += " " + (n.nodeType === 1 ? OA.text(n) : n.textContent);
+    }
+    t = clean(t);
+    return OA.isRealLabel(t.slice(0, 120)) ? t : "";
+  }
   function describedBy(el) {
     const ids = el.getAttribute("aria-describedby");
     if (!ids) return "";
@@ -209,6 +227,7 @@
     if (OA.generic) {
       if (parts.length && !OA.isRealLabel(parts.join(" ")) && parts.join(" ").length <= 120) parts.length = 0;
       if (!parts.length) add(describedBy(el));
+      if (!parts.length) add(toggleText(el));
       if (!parts.length) add(precedingText(el));
       if (parts.length) {
         const label = parts.join(" ");
@@ -271,6 +290,8 @@
       if (el.closest("[data-oa-ui]") || el.dataset.oaClaimed) continue;
       const type = (el.type || "").toLowerCase();
       if (["hidden", "submit", "button", "reset", "image", "search"].includes(type)) continue;
+      // Unknown sites: a password box is never a question for the rules or the AI.
+      if (OA.generic && type === "password") continue;
       // Stand-ins a widget hides from everyone (react-select's "required" input next to each Greenhouse
       // dropdown): not a question of their own. Listing them doubled every dropdown in the checklist.
       if (el.getAttribute("aria-hidden") === "true" && el.tabIndex < 0 && type !== "file" && type !== "checkbox" && type !== "radio") continue;
@@ -1169,20 +1190,20 @@
     { re: /veteran/i, get: (p) => p.veteran, eeo: true },
     { re: /disabilit/i, get: (p) => p.disability, eeo: true },
     { re: /\bgender\b|\bsex\b/i, get: (p) => p.gender, eeo: true },
-    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName },
-    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName },
-    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" ") },
+    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName, person: true },
+    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName, person: true },
+    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" "), person: true },
     // Before the email, phone, and link rules: "How did you hear about us? (LinkedIn, email,
     // referral)" asks for a source.
     { re: /how did you (hear|find|learn)|hear about|where did you (hear|find|see)|where you (saw|found|heard)|referral source|^source\b/i, get: (p) => p.howHeard },
-    { re: /e-?mail/i, get: (p) => p.email },
+    { re: /e-?mail/i, get: (p) => p.email, person: true },
     // "Mobile" / "Cell" only as a short label or next to "phone"/"number", not "mobile development" or "excellence".
     // Fields next to the phone/address ones that must not get the phone number or street address.
     { re: /phone (device )?type|device type/i, get: () => "Mobile" },
     { re: /country (phone )?code|phone (country )?code|dialing code/i, get: (p) => p.country },
     { re: /\bextension\b|^\s*ext\.?\s*\*?$/i, get: () => OA.SKIP },
     { re: /address line ?2|^\s*(apt|apartment|suite|unit)\b/i, get: (p) => p.address2 || OA.SKIP },
-    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone },
+    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone, person: true },
     { re: /linked\s?in/i, get: (p) => p.linkedin },
     { re: /github/i, get: (p) => p.github },
     { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github },
@@ -1254,7 +1275,8 @@
   );
 
   // A section about someone else ("References · Email", "Supervisor · Phone").
-  const OTHER_PERSON_SECTION_RE = /\b(emergency|references?|referr\w*|supervisor|guardian|next of kin|spouse|parent)\b/i;
+  // "Manager's details" is someone else's; a bare "Manager" is often the job title's.
+  const OTHER_PERSON_SECTION_RE = /\b(emergency|references?|referr\w*|supervisor|guardian|next of kin|spouse|parent|recruiter|hiring manager|manager['\u2019]s)\b/i;
 
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";
@@ -1265,6 +1287,8 @@
     for (const rule of RULES) {
       if (longLabel && !rule.eeo && !/sponsor|authori|18/.test(rule.re.source)) continue;
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
+        // A school's or employer's name, email, or phone ("Employment history · Phone") isn't the user's.
+        if (rule.person && SCHOOL_WORK_SECTION_RE.test(sectionOf(label))) return undefined;
         const v = rule.get(profile, label || name);
         if (v) return v;
         return undefined;

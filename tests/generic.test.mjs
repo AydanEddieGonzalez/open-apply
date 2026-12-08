@@ -53,6 +53,19 @@ test("another person's section never gets the user's email or phone", () => {
   assert.equal(OA.ruleValue({ label: "Education · School", name: "" }, { school: "UC Berkeley" }), "UC Berkeley");
 });
 
+test("a recruiter's, a manager's, or an employer's details never get the user's", () => {
+  const p = { firstName: "A", lastName: "G", email: "a@x.com", phone: "555" };
+  for (const label of ["Hiring Manager · Email", "Recruiter · Email", "Manager's details · Phone", "Manager’s details · Phone", "Employment history · Phone", "Education · Email", "Work experience · Name"]) {
+    assert.equal(OA.ruleValue({ label, name: "" }, p), undefined, label);
+  }
+  assert.equal(OA.ruleValue({ label: "Engineering Manager, Payments · Phone", name: "" }, p), "555");
+  assert.equal(OA.ruleValue({ label: "Contact information · Email", name: "" }, p), "a@x.com");
+  assert.equal(OA.ruleValue({ label: "Email", name: "" }, p), "a@x.com");
+  assert.equal(OA.ruleValue({ label: "Phone", name: "" }, p), "555");
+  assert.equal(OA.ruleValue({ label: "First name", name: "" }, p), "A");
+  assert.equal(OA.ruleValue({ label: "Education · School", name: "" }, { school: "UC Berkeley" }), "UC Berkeley");
+});
+
 test("a section's dates aren't the user's start date", () => {
   assert.equal(OA.ruleValue({ label: "Education · Start date", name: "" }, { startDate: "2027-06-01" }), undefined);
   assert.equal(OA.ruleValue({ label: "Work experience · End date", name: "" }, { startDate: "2027-06-01" }), undefined);

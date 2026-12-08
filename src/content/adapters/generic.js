@@ -77,7 +77,8 @@
         if (decoy) of(b).decoy = true;
       }
     }
-    for (const pw of all("input[type='password']")) for (const b of boxes(pw)) if (info.has(b)) of(b).password = true;
+    // A shown password box (sign-in, create account). A collapsed "create an account (optional)" part doesn't count.
+    for (const pw of all("input[type='password']")) if (OA.isVisible(pw)) for (const b of boxes(pw)) if (info.has(b)) of(b).password = true;
     // A search region or search box is a decoy: a role="search" box always, and the boxes around
     // either up to the first one that holds an application of its own beside the search: 3+ fields
     // and a Submit / Next button outside it, and no separate application inside. A form's own
@@ -121,6 +122,13 @@
         if (box.tagName === "FORM" && qualifies(i) && i.n * 3 >= n * 2 && boxes(box).includes(best) && (!form || i.n > info.get(form).n)) form = box;
       }
       if (form) best = form;
+    }
+    // No such box (a one-page "apply and create a password" form): the biggest <form> with 3+ shown
+    // fields that isn't a search or newsletter, as before. Its password boxes are never collected.
+    if (!best) {
+      for (const [box, i] of info) {
+        if (box.tagName === "FORM" && i.n >= 3 && !i.decoy && (!best || i.n > info.get(best).n)) best = box;
+      }
     }
     const inside = (el) => best && (el === best || boxes(el).includes(best));
     return { area: best, fields: best ? fields.filter(inside) : [], buttons: best ? buttons.filter(inside) : [], at: Date.now() };

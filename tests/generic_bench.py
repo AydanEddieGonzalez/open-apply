@@ -584,6 +584,66 @@ def thanks_check(ctx, sw, files):
     return failures
 
 
+SAFETY_PAGES = ["hidden-account.html", "password-in-form.html", "consent-after.html"]
+
+
+def safety_check(ctx, sw, files, only=None):
+    """Password boxes and agreement boxes on unknown sites.
+    hidden-account.html: a display:none "create an account" section doesn't stop the form being the area.
+    password-in-form.html: a visible password box inside the application: the form is still the area,
+    the password is never collected, filled, or sent to the AI, and the footer newsletter is left alone.
+    consent-after.html: agreement boxes whose words follow the box (or sit inside it) stay unchecked and
+    never reach the AI. On every page the nav "Apply" link (when there is one) is never clicked.
+    Returns a list of failure messages."""
+    failures = []
+    for name in SAFETY_PAGES:
+        if only and only != name:
+            continue
+        CURRENT["key"] = {"page": name, "fields": []}
+        url = f"https://{HOST}/sites/{name}"
+        page = ctx.new_page()
+        try:
+            page.goto(url)
+            page.wait_for_timeout(800)
+            sw.evaluate("""async ([url, files]) => {
+                const [tab] = await chrome.tabs.query({ url });
+                await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files });
+                await new Promise((r) => setTimeout(r, 500));
+            }""", [url, files])
+            asked_before = len(AI_LOG)
+            send(sw, url, {"type": "oa:fill"})
+            page.wait_for_timeout(500)
+            after = send(sw, url, {"type": "oa:fields"}) or {}
+            asked = [q for p, q, _ in AI_LOG[asked_before:] if p == name]
+            if not after.get("area"):
+                failures.append(f"safety: {name} no application area found")
+            got = page.evaluate("""() => {
+                const v = (id) => { const el = document.getElementById(id); return el ? { collected: !!el.dataset.oaId, value: el.value, checked: el.checked || el.getAttribute("aria-checked") === "true" } : null; };
+                return { email: v("email"), pw: v("pw"), newsletter: v("decoy-newsletter"), navApply: !!document.body.dataset.navApply,
+                         agree: ["aria-agree", "native-agree", "inner-agree"].map((id) => [id, v(id)]).filter(([, x]) => x) };
+            }""")
+            if not (got["email"] or {}).get("value"):
+                failures.append(f"safety: {name} the form's email was not filled")
+            if got["navApply"]:
+                failures.append(f"safety: {name} the nav Apply link was clicked")
+            if got["pw"] and (got["pw"]["collected"] or got["pw"]["value"]):
+                failures.append(f"safety: {name} the password box was collected={got['pw']['collected']} value={got['pw']['value']!r}")
+            if got["newsletter"] and (got["newsletter"]["collected"] or got["newsletter"]["value"]):
+                failures.append(f"safety: {name} the newsletter box was collected={got['newsletter']['collected']} value={got['newsletter']['value']!r}")
+            for id_, x in got["agree"]:
+                if x["checked"]:
+                    failures.append(f"safety: {name} #{id_} was checked")
+            for q in asked:
+                if re.search(r"password|agree|terms|unlabeled", q, re.I):
+                    failures.append(f"safety: {name} sent {q!r} to the AI")
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
+    return failures
+
+
 def ai_log_report(key):
     lines = []
     for f in key["fields"]:
@@ -659,7 +719,7 @@ def main():
     if args.only:
         want = args.only if args.only.endswith(".html") else args.only + ".html"
         keys = {k: v for k, v in keys.items() if k == want}
-        if not keys and want not in ("date-edge.html", "thanks-posting.html"):  # no key: --only runs its own check
+        if not keys and want not in ("date-edge.html", "thanks-posting.html", *SAFETY_PAGES):  # no key: --only runs its own check
             sys.exit(f"no answer key for {args.only}")
     for f in os.listdir(SITES):  # every page, iframe helpers included (they have no key)
         if f.endswith(".html"):
@@ -704,6 +764,8 @@ def main():
         goto_failures += decoy_check(ctx, sw, files) if not args.only else []
         goto_failures += date_check(ctx, sw, files) if not args.only or args.only.startswith("date-edge") else []
         goto_failures += thanks_check(ctx, sw, files) if not args.only or args.only.startswith("thanks-posting") else []
+        only = (args.only if args.only.endswith(".html") else args.only + ".html") if args.only else None
+        goto_failures += safety_check(ctx, sw, files, only) if not only or only in SAFETY_PAGES else []
         spare.close()
         ctx.close()
 
