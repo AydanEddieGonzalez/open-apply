@@ -73,7 +73,20 @@
       }
     }
     for (const pw of all("input[type='password']")) for (const b of boxes(pw)) if (info.has(b)) of(b).password = true;
-    for (const s of all(SEARCH_SEL)) for (const b of [s, ...boxes(s)]) if (info.has(b)) of(b).decoy = true;
+    // A search region or search box is a decoy for the boxes around it, up to the first one that
+    // holds the application itself: one with a Submit / Next button and no separate application
+    // inside it. A form's own type="search" School box stops at the form, so the form still counts;
+    // a header search reaches <body>, which also holds the separate form, so <body> is out.
+    const apps = [...info].filter(([, i]) => i.n >= 3 && i.submit && !i.decoy && !i.password).map(([b]) => b);
+    for (const s of all(SEARCH_SEL)) {
+      const around = new Set(boxes(s));
+      for (const b of [s, ...around]) {
+        const i = info.get(b);
+        if (!i) continue;
+        if (i.submit && !apps.some((a) => a !== b && !around.has(a) && a !== s && boxes(a).includes(b))) break;
+        i.decoy = true;
+      }
+    }
 
     let best = null;
     let bestKey = null;

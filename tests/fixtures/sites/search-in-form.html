@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): a real <form> whose School box is a type="search" autocomplete,
+     and a header job search in a role="search" region with no button at all (search on Enter). The
+     form's own search box must not disqualify it: the form is the area, and the header search is
+     never collected or filled. Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lab Assistant - Northwind Labs</title>
+</head>
+<body>
+<header>
+  <strong>Northwind Labs</strong>
+  <div role="search"><input type="text" id="decoy-search" placeholder="Search jobs" aria-label="Search jobs"></div>
+</header>
+<main>
+  <h1>Lab Assistant</h1>
+  <form id="app" novalidate>
+    <label>First name <input name="first_name" type="text"></label><br>
+    <label>Email <input id="email" name="email" type="email"></label><br>
+    <label>Phone <input name="phone" type="tel"></label><br>
+    <label>Resume <input name="resume" type="file"></label><br>
+    <div class="school-picker" role="search"><label>School <input type="search" id="school" name="school" autocomplete="off"></label></div>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+<script>
+  document.getElementById("app").addEventListener("submit", (e) => e.preventDefault());
+</script>
+</body>
+</html>

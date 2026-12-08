@@ -426,10 +426,13 @@ def decoy_check(ctx, sw, files):
     """Boxes outside the application that must never be collected (no data-oa-id) or filled, while
     the real form's email is filled. icon-decoys.html: a header search and a footer newsletter whose
     buttons have no visible words. stray-field.html: a lone language picker beside the <form>.
+    search-in-form.html: a role="search" header with no button, and a type="search" School box inside
+    the <form> (which must still be the area). Every page's area must be found.
     Returns a list of failure messages."""
     CURRENT["key"] = None
     failures = []
-    for name, decoys in [("icon-decoys.html", ["decoy-search", "decoy-newsletter"]), ("stray-field.html", ["lang"])]:
+    for name, decoys in [("icon-decoys.html", ["decoy-search", "decoy-newsletter"]), ("stray-field.html", ["lang"]),
+                          ("search-in-form.html", ["decoy-search"])]:
         url = f"https://{HOST}/sites/{name}"
         page = ctx.new_page()
         try:
@@ -443,7 +446,9 @@ def decoy_check(ctx, sw, files):
             send(sw, url, {"type": "oa:fields"})
             send(sw, url, {"type": "oa:fill"})
             page.wait_for_timeout(500)
-            send(sw, url, {"type": "oa:fields"})
+            after = send(sw, url, {"type": "oa:fields"}) or {}
+            if not after.get("area"):
+                failures.append(f"decoys: {name} no application area found")
             got = page.evaluate("""(ids) => ids.map((id) => {
                 const el = document.getElementById(id);
                 const value = el.tagName === "SELECT" ? el.options[el.selectedIndex].value : el.value;
