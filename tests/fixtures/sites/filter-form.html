@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): a job posting with a job-board filter, a <form role="search">
+     with three fields and an "Apply" button (apply the filters), and no application form. The filter
+     is never the application area: no area, its boxes left empty, its Apply never clicked.
+     Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Route Planner - Northwind Labs</title>
+</head>
+<body>
+<header><strong>Northwind Labs careers</strong></header>
+<main>
+  <form role="search" id="filters" novalidate>
+    <label>Keywords <input type="text" id="f-keywords" name="keywords"></label>
+    <label>Team <select id="f-team" name="team"><option value="">Any team</option><option>Data</option><option>Ops</option></select></label>
+    <label>Job type <select id="f-type" name="type"><option value="">Any type</option><option>Full time</option><option>Internship</option></select></label>
+    <button id="filter-apply">Apply</button>
+  </form>
+  <h1>Route Planner</h1>
+  <p>Northwind Labs builds forecasting tools for regional grocery chains. Applications open next month.</p>
+</main>
+<script>
+  document.getElementById("filter-apply").addEventListener("click", () => (document.body.dataset.filterApply = "1"));
+  document.getElementById("filters").addEventListener("submit", (e) => {
+    e.preventDefault();
+    document.body.dataset.filterSubmitted = "1";
+  });
+</script>
+</body>
+</html>

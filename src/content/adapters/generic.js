@@ -61,11 +61,13 @@
     const fields = all(FIELD_SEL).filter((el) => (el.type === "file" || !el.disabled) && OA.isVisible(el));
     for (const el of fields) for (const b of boxes(el)) of(b).n++;
     const buttons = all(BUTTON_SEL);
+    const submits = []; // Submit / Next buttons
     for (const btn of buttons) {
       const t = buttonText(btn);
       const submit = OA.SUBMIT_TEXT_RE.test(t) || OA.NEXT_TEXT_RE.test(t);
       const decoy = OA.DECOY_BUTTON_RE.test(t);
       if (!submit && !decoy) continue;
+      if (submit) submits.push(btn);
       for (const b of boxes(btn)) {
         if (!info.has(b)) continue; // no field inside: never a candidate
         if (submit) of(b).submit = true;
@@ -73,17 +75,25 @@
       }
     }
     for (const pw of all("input[type='password']")) for (const b of boxes(pw)) if (info.has(b)) of(b).password = true;
-    // A search region or search box is a decoy for the boxes around it, up to the first one that
-    // holds the application itself: one with a Submit / Next button and no separate application
-    // inside it. A form's own type="search" School box stops at the form, so the form still counts;
-    // a header search reaches <body>, which also holds the separate form, so <body> is out.
+    // A search region or search box is a decoy: a role="search" box always, and the boxes around
+    // either up to the first one that holds an application of its own beside the search: 3+ fields
+    // and a Submit / Next button outside it, and no separate application inside. A form's own
+    // type="search" School box stops at the form, so the form still counts. A header search, or a
+    // <form role="search"> job filter with an "Apply" button, reaches <body>, so <body> is out.
     const apps = [...info].filter(([, i]) => i.n >= 3 && i.submit && !i.decoy && !i.password).map(([b]) => b);
     for (const s of all(SEARCH_SEL)) {
-      const around = new Set(boxes(s));
-      for (const b of [s, ...around]) {
+      const around = boxes(s);
+      const within = (el, box) => el === box || boxes(el).includes(box);
+      const own = info.get(s)?.n || 0; // fields inside the search itself
+      if (info.has(s)) info.get(s).decoy = true;
+      for (const b of around) {
         const i = info.get(b);
         if (!i) continue;
-        if (i.submit && !apps.some((a) => a !== b && !around.has(a) && a !== s && boxes(a).includes(b))) break;
+        const holdsApp =
+          i.n - own >= 3 &&
+          submits.some((x) => within(x, b) && !within(x, s)) &&
+          !apps.some((a) => a !== b && within(a, b) && !within(s, a) && !within(a, s));
+        if (holdsApp) break;
         i.decoy = true;
       }
     }

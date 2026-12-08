@@ -393,11 +393,14 @@ def goto_check(ctx, sw, files):
     """Autofill on a page that isn't the form yet: it clicks a button-style "Apply" outside the
     application area (goto-posting.html, past a 3-field search bar), and never a box's own "Apply"
     (goto-own-apply.html: a <div> area's type="button" Apply, a <form>'s untyped submit Apply).
+    filter-form.html: a <form role="search"> job filter with an "Apply" button and no application
+    form: no area, the filter's boxes left empty, its Apply never clicked.
     Returns a list of failure messages."""
     CURRENT["key"] = None
     failures = []
     for name, want in [("goto-posting.html", {"applyClicked": True}),
-                       ("goto-own-apply.html", {"divApply": False, "formApply": False, "formSubmitted": False})]:
+                       ("goto-own-apply.html", {"divApply": False, "formApply": False, "formSubmitted": False}),
+                       ("filter-form.html", {"filterApply": False, "filterSubmitted": False})]:
         url = f"https://{HOST}/sites/{name}"
         page = ctx.new_page()
         try:
@@ -411,6 +414,12 @@ def goto_check(ctx, sw, files):
             send(sw, url, {"type": "oa:fill"})
             page.wait_for_timeout(500)
             got = page.evaluate("(keys) => Object.fromEntries(keys.map((k) => [k, !!document.body.dataset[k]]))", list(want))
+            if name == "filter-form.html":
+                if (send(sw, url, {"type": "oa:fields"}) or {}).get("area"):
+                    failures.append(f"goto: {name} the search filter was taken as the application area")
+                vals = page.evaluate("() => [...document.querySelectorAll('#filters input, #filters select')].map((e) => e.value).filter(Boolean)")
+                if vals:
+                    failures.append(f"goto: {name} the search filter was filled ({vals})")
             for k, v in want.items():
                 if got[k] != v:
                     failures.append(f"goto: {name} {k} is {got[k]}, expected {v}")
