@@ -293,8 +293,12 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
        slotted radios. Its EEO dropdowns' "labels" are whole disclaimers naming several categories, so
        `ruleValue` gives no profile answer to a long label matching more than one EEO rule (the AI reads it
        with the options).
-     - No `multiStep` yet: the user presses Next, then Autofill again on step 2. Not yet seen live: the
+     - `multiStep`: `nextButton()` / `submitButton()` are the footer's spl-button components (the real
+       `<button>` is in their shadow root; the site's click handler is on the component). Next moves to
+       `/screening` with no page load; `isReviewStep()` is "no Next button". Not yet seen live: the
        confirmation page.
+     - Easy Apply is skipped once the form has Experience or Education entries: reading the resume
+       again would redo or duplicate them.
 2. **Keep model IDs current.** The defaults (`claude-sonnet-5-5` / `claude-haiku-4-5`, `gpt-6.2-sol` / `gpt-6-luna`, `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) and the dropdown lists in `models.js` were checked against the provider pages on 2026-12-06. When a provider retires a model, add it to `RETIRED` with the listed replacement, and update the name checks in `llm.js` (`isOpenaiReasoning`, `openaiFastEffort`, `geminiFastThinking`) for new families. GPT-6's JSON mode over Chat Completions (`response_format: json_object`) isn't confirmed in OpenAI's docs; check it with a real key.
 3. Workday dates (`typeDate` in sections.js): a month part is entered together with its year, each part is focused right before its keys (no click; a scripted click moved focus to the year and "09" became 2009), old digits are cleared with Backspace, and the date is marked filled only if the box then shows it. The e2e mock routes keys by focus like the live widget appears to; confirm on a live form.
 4. Verify the `sections` configs live: Workday "My Experience" (Add / Add Another, MM/YYYY date spinbuttons, school and field-of-study prompts) and Greenhouse employment/education ids. They're written from known DOM patterns and tested only against a mock Greenhouse form.
@@ -303,7 +307,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 7. Verify the community feed URLs in `DEFAULT_SETTINGS.jobFeeds` each season; the repos rename yearly (they're editable in Settings → Job lists).
 8. **Inbox check live test.** Two things are owner-verified only from a DevTools console so far, not from the extension itself: that the service worker's `fetch` with `credentials: "include"` carries the Gmail cookies (feed and print view), and that reading the feed and print view leaves emails unread. Check both from a loaded extension with a real account.
 9. **Unknown sites** (generic adapter):
-   - Outlines don't show inside shadow roots (`content.css` only styles the page), and the side panel's "Show me" (`reveal`) can't find fields in shadow roots or iframes.
+   - Outlines (green/purple/yellow) don't show inside shadow roots (`content.css` only styles the page). The side panel's "Show me" (`reveal`) does find fields in open shadow roots (it searches `OA.openRoots` and sets its outline inline there), but not in iframes.
    - Multi-step forms are filled one step at a time: the user presses Next, then Autofill again.
    - Only the Workable fixture and the first steps of Jobvite and Oracle were copied from live pages. The rest were built from known patterns (each header says which); re-check them against live sites.
 10. Chrome Web Store: the submission material is in place (`store/`, `docs/privacy.html`, `npm run package`). First listing goes in **Unlisted**, then Public once it holds up on real sites. Before submitting: put the owner's OpenApply contact email in `docs/privacy.html` (replacing `CONTACT_EMAIL`) and turn on GitHub Pages (branch `main`, folder `/docs`).

@@ -2,6 +2,11 @@
 <!-- e2e mock of a SmartRecruiters application form (tests/e2e.py), from nested-shadow.html.
      Easy Apply "reads" an uploaded resume: a second later it fills the first name and redraws the
      Resume box, so its file has to be put back.
+     Next (an spl-button component, its <button> in a shadow root) moves to step 2 the way the live
+     Angular app does: the URL becomes .../screening with no page load, and "Preliminary questions"
+     replaces the form. Step 2's structure is from the live /screening page: each question's <label>
+     only shows "*" (the question is a <span> put in the component), and the Yes/No answers are custom
+     radios (role=radio, aria-checked) slotted into the group's fieldset.
      Structure copied from a live SmartRecruiters (oneclick-ui) form, 2026-12-08: web components nested
      several shadow roots deep. Made-up company, no real copy.
      - City: the search box sits in one component's shadow root (x-field), its listbox in the outer
@@ -30,8 +35,22 @@
     <x-title data-test="section-title">Resume<span data-test="section-required-mark">*</span></x-title>
     <x-dropzone id="resume-drop" data-test="resume-upload"></x-dropzone>
   </div>
-  <button type="submit" id="submit">Submit</button>
+  <footer data-test="footer"><oc-button data-test="footer-next"><spl-button><span>Next</span></spl-button></oc-button></footer>
 </div></oc-oneclick-form>
+<template id="screening"><oc-screening-questions><h2>Preliminary questions</h2>
+  <x-radio-group id="q-auth" required>
+    <span>Are you legally authorized to work in the country/region of the job for which you are applying?</span>
+    <x-radio role="radio" aria-checked="false" data-text="Yes"></x-radio><x-radio role="radio" aria-checked="false" data-text="No"></x-radio>
+  </x-radio-group>
+  <x-radio-group id="q-sponsor" required>
+    <span>Will you now or in the future require sponsorship for an employment Visa?</span>
+    <x-radio role="radio" aria-checked="false" data-text="Yes"></x-radio><x-radio role="radio" aria-checked="false" data-text="No"></x-radio>
+  </x-radio-group>
+  <x-text id="q-referrer"><span>If you were referred by a Bluefin employee, please list the employee's name below.</span></x-text>
+  <x-check id="q-consent"><span>You declare that you have read and understand the privacy notice of Bluefin Robotics.</span></x-check>
+  <footer data-test="footer"><oc-button data-test="footer-back"><spl-button><span>Back</span></spl-button></oc-button>
+    <oc-button data-test="footer-submit"><spl-button><span>Submit</span></spl-button></oc-button></footer>
+</oc-screening-questions></template>
 <script>
 const CITIES = ["Berkeley, MO, US", "Berkeley, CA, US", "Berkeley, IL, US", "Berkeley Heights, NJ, US"];
 customElements.define("x-title", class extends HTMLElement {
@@ -101,9 +120,53 @@ document.getElementById("easy-drop").shadowRoot.querySelector("input").addEventL
   old.replaceWith(fresh);
   document.body.dataset.parsed = "1";
 }, 1000));
-document.getElementById("submit").addEventListener("click", (e) => {
-  e.preventDefault();
-  document.getElementById("app").outerHTML = "<p>Thank you for applying. Your application was submitted.</p>";
+let n = 0;
+customElements.define("x-radio", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML = `<label>${this.dataset.text}</label><span class="ring"></span>`;
+    // Clicking the radio picks it, like spl-radio.
+    this.addEventListener("click", () => {
+      for (const r of this.parentElement.querySelectorAll("x-radio")) r.setAttribute("aria-checked", String(r === this));
+    });
+  }
+});
+customElements.define("x-radio-group", class extends HTMLElement {
+  constructor() {
+    super();
+    const id = "g" + ++n;
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<label id="${id}-label"><slot name="label-content"></slot><span>*</span></label>` +
+      `<fieldset role="radiogroup" aria-labelledby="${id}-label" aria-required="true"><slot></slot></fieldset>`;
+  }
+});
+customElements.define("x-text", class extends HTMLElement {
+  constructor() {
+    super();
+    const id = "t" + ++n;
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<label id="${id}-label" for="${id}"><slot name="label-content"></slot></label><input id="${id}" type="text" aria-required="false"><slot></slot>`;
+  }
+});
+customElements.define("x-check", class extends HTMLElement {
+  constructor() {
+    super();
+    const id = "c" + ++n;
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<label id="${id}-label" for="${id}"><slot name="label-content"></slot><span>*</span></label>` +
+      `<input id="${id}" type="checkbox" aria-labelledby="${id}-label" aria-required="true"><slot></slot>`;
+  }
+});
+customElements.define("spl-button", class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = `<button type="button"><slot></slot></button>`; }
+});
+// The site's click handlers sit on the oc-button components, like Angular's (click) bindings.
+document.querySelector("[data-test=footer-next]").addEventListener("click", () => {
+  history.pushState({}, "", location.pathname + "/screening");
+  document.querySelector("oc-oneclick-form").replaceWith(document.getElementById("screening").content.cloneNode(true));
+  document.querySelector("[data-test=footer-submit]").addEventListener("click", () => {
+    document.querySelector("oc-screening-questions").outerHTML = "<p>Thank you for applying. Your application was submitted.</p>";
+  });
 });
 </script>
 </body></html>

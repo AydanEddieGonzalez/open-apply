@@ -7,6 +7,8 @@ OA.registerAdapter({
   name: "smartrecruiters",
   // Its City box lists every town of that name ("Berkeley, MO, US" before "Berkeley, CA, US").
   cityWithState: true,
+  // Step 1 (your details, Next) and sometimes step 2 (/screening, "Preliminary questions", Submit).
+  multiStep: true,
   detect: (loc) => loc.host === "jobs.smartrecruiters.com",
 
   isApplicationPage() {
@@ -42,22 +44,52 @@ OA.registerAdapter({
   extraFields(root) {
     // Screening questions' Yes/No answers are custom radios (spl-radio role=radio), not inputs.
     const fields = [...OA.openRoots(root).flatMap((r) => OA.collectFields(r)), ...OA.ariaFields(root)];
+    // Once the form has Experience or Education entries (read from the resume before, or typed in),
+    // reading the resume again would redo or duplicate them: Easy Apply is left alone then.
+    const filledIn = !!document.querySelector("oc-experience-entry, oc-education-entry");
     const easy = document.querySelector("[data-test='apply-with-resume-container']");
-    for (const f of fields) {
-      if (f.kind !== "file" || !easy) continue;
+    const inEasy = (f) => {
       let host = f.el;
       while (host && host.getRootNode() !== document) host = host.getRootNode().host;
-      if (host && (host === easy || easy.contains(host))) f.label = "Resume (Easy Apply reads it and fills the form)";
+      return !!(easy && host && (host === easy || easy.contains(host)));
+    };
+    const out = [];
+    for (const f of fields) {
+      if (f.kind !== "file" || !inEasy(f)) out.push(f);
+      else if (!filledIn) out.unshift(Object.assign(f, { label: "Resume (Easy Apply reads it and fills the form)" }));
     }
-    return fields.sort((a, b) => (/easy apply/i.test(b.label) ? 1 : 0) - (/easy apply/i.test(a.label) ? 1 : 0));
+    return out;
   },
 
   // SmartRecruiters reads the resume and fills the form, Experience and Education included.
   afterResumeUploadDelay: 6000,
 
+  // The footer's buttons are spl-button components: the real <button> is in their shadow root, and a
+  // click on it reaches the site's own handler on the component.
+  footerButton(re) {
+    const host = [...document.querySelectorAll("oc-button, spl-button")].find(
+      (b) => re.test(OA.text(b)) && OA.isVisible(b) && !b.closest("[data-test='apply-with-resume-container'], oc-experience-entry, oc-education-entry")
+    );
+    if (!host) return null;
+    const spl = host.matches("spl-button") ? host : host.querySelector("spl-button");
+    return spl?.shadowRoot?.querySelector("button") || spl || host;
+  },
+
+  nextButton() {
+    return this.footerButton(/^(next|continue)$/i);
+  },
+
+  // The last step is the one with Submit and no Next (a one-step form's only step, or /screening).
+  isReviewStep() {
+    return !this.nextButton();
+  },
+
+  stepName() {
+    return /\/screening\/?$/.test(location.pathname) ? OA.text(document.querySelector("oc-screening-questions h2")) || "Preliminary questions" : "Your details";
+  },
+
   submitButton() {
-    const SUBMIT = /^(submit|submit application|send application|apply)$/i;
-    return [...this.formRoot().querySelectorAll("oc-button, spl-button, button")].find((b) => SUBMIT.test(OA.text(b)) && !b.closest("[data-test='apply-with-resume-container']")) || null;
+    return this.footerButton(/^(submit|submit application|send application)$/i);
   },
 
   isConfirmation() {

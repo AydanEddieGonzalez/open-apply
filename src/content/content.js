@@ -361,13 +361,18 @@
 
   // Scrolls a field (or a section's first entry) into view and pulses it, for the side panel's checklist.
   function reveal({ id, section }) {
-    const el = id
-      ? document.querySelector(`[data-oa-id="${CSS.escape(id)}"]`)
-      : section && document.querySelector(`[data-oa-section="${CSS.escape(section)}"]`);
+    const sel = id ? `[data-oa-id="${CSS.escape(id)}"]` : section && `[data-oa-section="${CSS.escape(section)}"]`;
+    if (!sel) return false;
+    // Fields inside web components (SmartRecruiters) are in shadow roots the page's query can't see.
+    let el = document.querySelector(sel);
+    if (!el && id) {
+      for (const r of OA.openRoots(document)) if ((el = r.querySelector(sel))) break;
+    }
     if (!el || !el.isConnected) return false;
-    // Hidden inputs (file uploads, styled radios) show through their wrapper.
+    // Hidden inputs (file uploads, styled radios) show through their wrapper, out through shadow roots too.
+    const up = (n) => n.parentElement || n.parentNode?.host || null;
     let target = el;
-    while (target.parentElement && !OA.isVisible(target) && target !== document.body) target = target.parentElement;
+    while (up(target) && !OA.isVisible(target) && target !== document.body) target = up(target);
     // A radio / checkbox group reads better as a whole than as its first box.
     if (el.type === "radio" || el.type === "checkbox") target = el.closest("fieldset, [role='radiogroup'], [data-automation-id^='formField']") || target;
     target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -376,10 +381,24 @@
       const r = target.getBoundingClientRect();
       if (r.bottom < 0 || r.top > innerHeight) target.scrollIntoView({ behavior: "auto", block: "center" });
     }, 600);
-    target.classList.remove("oa-flash");
-    void target.offsetWidth; // restart the pulse when clicked twice
-    target.classList.add("oa-flash");
-    setTimeout(() => target.classList.remove("oa-flash"), 1700);
+    if (target.getRootNode() === document) {
+      target.classList.remove("oa-flash");
+      void target.offsetWidth; // restart the pulse when clicked twice
+      target.classList.add("oa-flash");
+      setTimeout(() => target.classList.remove("oa-flash"), 1700);
+    } else {
+      // content.css doesn't reach into a shadow root: the same outline, set on the element itself.
+      if (!("_oaStyle" in target)) target._oaStyle = target.getAttribute("style"); // the site's own, kept across clicks
+      target.style.setProperty("outline", "3px solid #2f6fe0", "important");
+      target.style.setProperty("outline-offset", "3px", "important");
+      clearTimeout(target._oaFlash);
+      target._oaFlash = setTimeout(() => {
+        const was = target._oaStyle;
+        delete target._oaStyle;
+        if (was === null) target.removeAttribute("style");
+        else target.setAttribute("style", was);
+      }, 1700);
+    }
     if (!id || el.type === "file" || el.type === "hidden") return true;
     try {
       el.focus({ preventScroll: true });

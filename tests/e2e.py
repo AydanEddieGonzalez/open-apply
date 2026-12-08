@@ -731,7 +731,6 @@ def _fixture(name):
         return f.read()
 GMAIL_FEED = _fixture("gmail-feed.xml")
 PAGES[SR_FORM_PATH] = _fixture("smartrecruiters-form.html")
-PAGES[SR_FORM_PATH + "/screening"] = _fixture("smartrecruiters-screening.html")
 GMAIL_PRINT = _fixture("gmail-print.html")
 MAIL_REQUESTS = []  # full request paths (with query) under /mail/
 
@@ -1822,15 +1821,23 @@ def main():
         saved = sw.evaluate("""async () => Object.values(await chrome.storage.local.get(null)).map((v) => v && v.job).find((j) => j && j.title === "Robotics Software Intern") || null""")
         check(saved and saved.get("company") == "Bluefin Robotics" and "robot arms" in (saved.get("description") or ""), f"smartrecruiters: company and description from the public API ({saved and saved.get('company')})")
 
-        # Step 2, "Preliminary questions": each question's <label> only shows "*" (the question is text put
-        # in the component), and the Yes/No answers are custom radios slotted into the group.
-        sr.goto(sr_url + "/screening")
-        sr.wait_for_timeout(1500)
+        # "Show me" in the side panel finds a field inside a shadow root (the City box).
         msg = lambda m: sw.evaluate("""async (m) => { const [tab] = await chrome.tabs.query({url: "https://jobs.smartrecruiters.com/*"});
             return chrome.tabs.sendMessage(tab.id, m); }""", m)
-        msg({"type": "oa:fill"})
+        city_f = next((f for f in (msg({"type": "oa:fields"}) or {}).get("fields", []) if f["label"].startswith("City")), None)
+        rev = msg({"type": "oa:reveal", "id": city_f["id"]}) if city_f else None
+        check(rev and rev.get("ok"), "smartrecruiters: Show me finds the City box inside its shadow root")
+        sub = msg({"type": "oa:submit", "confirm": False})
+        check(sub and not sub.get("ok") and "last step" in (sub.get("error") or ""), f"smartrecruiters: Submit waits for the last step ({sub})")
+
+        # Continue presses Next (an spl-button: its <button> is in a shadow root). Step 2 comes up with no page
+        # load (.../screening), and gets filled: each question's <label> only shows "*" (the question is text
+        # put in the component), and the Yes/No answers are custom radios slotted into the group.
+        cont = msg({"type": "oa:continue"})
+        check(cont and cont.get("ok") and cont.get("reviewStep") and sr.url.endswith("/screening"), f"smartrecruiters: Continue went to step 2 and filled it ({str(cont)[:120]})")
         sr.wait_for_timeout(500)
-        labels = [f["label"] for f in (msg({"type": "oa:fields"}) or {}).get("fields", [])]
+        step2 = (msg({"type": "oa:fields"}) or {}).get("fields", [])
+        labels = [f["label"] for f in step2]
         for want in ["legally authorized to work", "require sponsorship", "referred by a Bluefin employee", "privacy notice of Bluefin"]:
             check(any(want in l for l in labels), f"smartrecruiters screening: the question {want!r} is read from the component ({[l[:40] for l in labels]})")
         check(not any(l.strip() in ("*", "") for l in labels), "smartrecruiters screening: no question is left named '*'")
@@ -1838,6 +1845,11 @@ def main():
             [...document.getElementById(id).querySelectorAll("x-radio")].filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.dataset.text).join()]))""")
         check(picked["q-auth"] == "Yes", f"smartrecruiters screening: authorized to work = Yes ({picked['q-auth']!r})")
         check(picked["q-sponsor"] == "No", f"smartrecruiters screening: needs sponsorship = No ({picked['q-sponsor']!r})")
+        auth_f = next((f for f in step2 if "legally authorized" in f["label"]), None)
+        rev = msg({"type": "oa:reveal", "id": auth_f["id"]}) if auth_f else None
+        check(rev and rev.get("ok"), "smartrecruiters screening: Show me finds a Yes/No question inside the form's shadow roots")
+        sub = msg({"type": "oa:submit", "confirm": False})
+        check(sub and (sub.get("ok") or "Fill these in first" in (sub.get("error") or "")), f"smartrecruiters screening: Submit is found on the last step ({sub})")
         sr.close()
 
         # Workday My Information: filled values must reach Workday's form state, so Save and Continue works.
