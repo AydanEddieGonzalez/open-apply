@@ -644,6 +644,51 @@ def safety_check(ctx, sw, files, only=None):
     return failures
 
 
+def nested_check(ctx, sw, files):
+    """nested-shadow.html (SmartRecruiters' structure): the City search box, its listbox, and its options
+    each sit in a different shadow root, and the upload boxes' real labels are section titles outside
+    their shadow roots. The city must be picked from the list (the right state, not the first Berkeley),
+    the resume must go into the Resume box only, and the Easy Apply box and profile photo stay empty.
+    Returns a list of failure messages."""
+    name = "nested-shadow.html"
+    CURRENT["key"] = {"page": name, "fields": []}
+    url = f"https://{HOST}/sites/{name}"
+    page = ctx.new_page()
+    failures = []
+    try:
+        page.goto(url)
+        page.wait_for_timeout(800)
+        sw.evaluate("""async ([url, files]) => {
+            const [tab] = await chrome.tabs.query({ url });
+            await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files });
+            await new Promise((r) => setTimeout(r, 500));
+        }""", [url, files])
+        send(sw, url, {"type": "oa:fill"})
+        page.wait_for_timeout(500)
+        got = page.evaluate("""() => {
+            const drop = (id) => document.getElementById(id).shadowRoot.querySelector("input[type=file]").files.length;
+            const box = document.getElementById("city-box");
+            const city = box.shadowRoot.querySelector("x-field").shadowRoot.getElementById("city");
+            return { picked: box.dataset.picked || "", cityValue: city.value, cityInvalid: city.getAttribute("aria-invalid"),
+                     menuOpen: !box.shadowRoot.getElementById("menu-city").hidden,
+                     resume: drop("resume-drop"), easy: drop("easy-drop"), avatar: document.getElementById("avatar").files.length };
+        }""")
+        if got["picked"] != "Berkeley, CA, US":
+            failures.append(f"nested: city not picked from the list (picked={got['picked']!r}, box={got['cityValue']!r}, invalid={got['cityInvalid']})")
+        if got["menuOpen"]:
+            failures.append("nested: the city menu was left open")
+        if got["resume"] != 1:
+            failures.append(f"nested: the Resume box got {got['resume']} files")
+        if got["easy"] or got["avatar"]:
+            failures.append(f"nested: a file went into the wrong box (easy apply {got['easy']}, profile photo {got['avatar']})")
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+    return failures
+
+
 def ai_log_report(key):
     lines = []
     for f in key["fields"]:
@@ -719,7 +764,7 @@ def main():
     if args.only:
         want = args.only if args.only.endswith(".html") else args.only + ".html"
         keys = {k: v for k, v in keys.items() if k == want}
-        if not keys and want not in ("date-edge.html", "thanks-posting.html", *SAFETY_PAGES):  # no key: --only runs its own check
+        if not keys and want not in ("date-edge.html", "thanks-posting.html", "nested-shadow.html", *SAFETY_PAGES):  # no key: --only runs its own check
             sys.exit(f"no answer key for {args.only}")
     for f in os.listdir(SITES):  # every page, iframe helpers included (they have no key)
         if f.endswith(".html"):
@@ -766,6 +811,7 @@ def main():
         goto_failures += thanks_check(ctx, sw, files) if not args.only or args.only.startswith("thanks-posting") else []
         only = (args.only if args.only.endswith(".html") else args.only + ".html") if args.only else None
         goto_failures += safety_check(ctx, sw, files, only) if not only or only in SAFETY_PAGES else []
+        goto_failures += nested_check(ctx, sw, files) if not only or only == "nested-shadow.html" else []
         spare.close()
         ctx.close()
 

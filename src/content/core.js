@@ -198,6 +198,17 @@
     return OA.isRealLabel(t) && t.length <= 80 ? t : "";
   }
 
+  // The text a site put inside the web component(s) around a field, outside their shadow roots
+  // (the question a <slot> shows). The nearest component with any text, up to three out.
+  OA.hostText = (el) => {
+    let r = el.getRootNode();
+    for (let i = 0; i < 3 && r?.host; i++, r = r.host.getRootNode()) {
+      const t = (r.host.textContent || "").replace(/\s+/g, " ").trim();
+      if (t) return t.slice(0, 600);
+    }
+    return "";
+  };
+
   OA.labelFor = (el) => {
     const parts = [];
     const add = (t) => {
@@ -220,6 +231,15 @@
           ":scope > label, :scope > legend, :scope > [class*='label' i], :scope > [class*='question' i], :scope > [data-automation-id*='label' i]"
         );
         if (lab && !lab.contains(el)) add(OA.text(lab));
+      }
+    }
+    // A field inside a web component whose <label> only shows "*": the question is text the site put in
+    // the component itself, shown through a <slot> (SmartRecruiters' screening questions).
+    if (el.getRootNode() !== document) {
+      const shown = parts.join(" ");
+      if (/^[\s*:]*$/.test(shown)) {
+        const q = OA.hostText(el);
+        if (q) parts.splice(0, parts.length, q + (shown.includes("*") ? " *" : ""));
       }
     }
     // Unknown sites: a lone "*" or "Required" isn't a label; look at the description, the text
@@ -255,10 +275,23 @@
     }
     // Walk up: the closest label-like element (or heading) before the box that isn't a button word.
     // Closest = the last one before it, so a cover letter box doesn't take the resume's label above it.
-    let node = el.parentElement;
-    for (let i = 0; i < 6 && node; i++, node = node.parentElement) {
-      const before = [...node.querySelectorAll(":scope > label, :scope > legend, :scope > [class*='label' i], :scope > h3, :scope > h4, :scope > [id*='label' i]")]
-        .filter((lab) => !lab.contains(el) && lab.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && !lab.querySelector("input, button"))
+    // Out through shadow roots too: an upload component (SmartRecruiters' dropzone) keeps its input and
+    // "Choose a file" label in its own shadow root, with the real label ("Resume *") outside it.
+    // Such a section title is often a component that draws its heading in its own shadow root.
+    const up = (n) => n.parentElement || n.parentNode?.host || null;
+    const headingHost = (c) => !!c.shadowRoot?.querySelector("h1, h2, h3, h4, h5, h6") && OA.text(c).length < 80;
+    // The box itself, or the host it sits in, as seen from the tree a label candidate is in.
+    const inTree = (root) => {
+      let x = el;
+      while (x && x.getRootNode() !== root) x = x.getRootNode().host || null;
+      return x;
+    };
+    let node = up(el);
+    for (let i = 0; i < 6 && node; i++, node = up(node)) {
+      const me = inTree(node.getRootNode());
+      if (!me) break;
+      const before = [...node.querySelectorAll(":scope > label, :scope > legend, :scope > [class*='label' i], :scope > h3, :scope > h4, :scope > [id*='label' i]"), ...[...node.children].filter(headingHost)]
+        .filter((lab) => !lab.contains(me) && lab.compareDocumentPosition(me) & Node.DOCUMENT_POSITION_FOLLOWING && !lab.querySelector("input, button"))
         .map((lab) => OA.text(lab).replace(/\s+/g, " ").trim())
         .filter((t) => t && !UPLOAD_WORDS_RE.test(t));
       if (before.length) return before[before.length - 1].slice(0, 500);
@@ -288,6 +321,8 @@
     const inputs = root.querySelectorAll("input, textarea, select");
     for (const el of inputs) {
       if (el.closest("[data-oa-ui]") || el.dataset.oaClaimed) continue;
+      // A honeypot: a box people never see, there to catch bots (Oracle's "honey-pot"). Never a field.
+      if (OA.HONEYPOT_RE.test(`${el.name || ""} ${el.id || ""} ${el.getAttribute("aria-label") || ""}`)) continue;
       const type = (el.type || "").toLowerCase();
       if (["hidden", "submit", "button", "reset", "image", "search"].includes(type)) continue;
       // Unknown sites: a password box is never a question for the rules or the AI.
@@ -365,10 +400,18 @@
     const lb = container.getAttribute("aria-labelledby");
     if (lb) return OA.text(byId(container, lb));
     if (container.getAttribute("aria-label")) return container.getAttribute("aria-label");
-    // Look at the container's previous sibling or parent label.
+    // The group around the choices names its question (Oracle: role=radiogroup aria-labelledby, with the
+    // options' own labels beside the radios inside it).
+    const group = els[0].closest("[role='radiogroup'][aria-labelledby], [role='group'][aria-labelledby]");
+    if (group && els.every((e) => group.contains(e))) {
+      const t = group.getAttribute("aria-labelledby").split(/\s+/).map((id) => OA.text(byId(group, id))).join(" ").trim();
+      if (t) return t;
+    }
+    // Look at the container's previous sibling or parent label. Not one option's own label ("Yes").
+    const ownLabel = (lab) => lab.matches("label[for]") && els.some((e) => e.id && e.id === lab.htmlFor);
     let node = container;
     for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
-      const lab = node.querySelector(":scope > label, :scope > [class*='label' i], :scope > [class*='question' i]");
+      const lab = [...node.querySelectorAll(":scope > label, :scope > [class*='label' i], :scope > [class*='question' i]")].find((l) => !ownLabel(l));
       if (lab && !els.some((e) => lab.contains(e))) return OA.text(lab);
       const prev = node.previousElementSibling;
       if (prev && OA.text(prev).length < 400 && !els.some((e) => prev.contains(e))) return OA.text(prev);
@@ -666,9 +709,19 @@
   // Picks the option matching value. The open menu's own options are tried first, so an answer worded
   // differently from the option ("Yes, I'm a US citizen" vs "Yes") still lands; typing to search is for
   // menus that only load results as you type (School, Location).
+  // An option drawn in a shadow root shows its words through a <slot>, and innerText leaves slotted
+  // text out: read the component it's drawn in instead (SmartRecruiters' location list).
+  const optText = (o) => {
+    let t = OA.text(o);
+    for (let h = o; !t && h; ) {
+      h = h.getRootNode().host || null;
+      t = h ? (h.textContent || "").replace(/\s+/g, " ").trim() : "";
+    }
+    return t;
+  };
   OA.fillCombobox = async (input, value) => {
     const pick = (opts) => {
-      const idx = OA.matchOption(opts.map(OA.text), value);
+      const idx = OA.matchOption(opts.map(optText), value);
       return idx >= 0 ? opts[idx] : null;
     };
     let optionEl = pick(await openMenu(input, 1200));
@@ -691,7 +744,7 @@
 
   OA.readComboOptions = async (input) => {
     const opts = await openMenu(input);
-    const labels = opts.map(OA.text).filter(Boolean).slice(0, 60);
+    const labels = opts.map(optText).filter(Boolean).slice(0, 60);
     closeMenu(input);
     await OA.sleep(100);
     return labels;
@@ -711,15 +764,39 @@
     }
     return true;
   };
+  // An id looked up from the element's own root outward: web components (SmartRecruiters) put the
+  // search box in one shadow root and the listbox it controls in the component around it.
+  const idOutward = (el, id) => {
+    for (let r = el.getRootNode(); r; r = r.host?.getRootNode() || null) {
+      let hit = null;
+      try {
+        hit = r.getElementById?.(id) ?? r.querySelector("#" + CSS.escape(id));
+      } catch {}
+      if (hit) return hit;
+    }
+    return null;
+  };
+  // Options inside a list, also when each one draws its role=option in its own shadow root.
+  const deepOptions = (list) => {
+    const out = [...list.querySelectorAll(OPTION_SEL)];
+    if (out.length) return out;
+    const walk = (root) => root.querySelectorAll("*").forEach((n) => {
+      if (!n.shadowRoot) return;
+      out.push(...n.shadowRoot.querySelectorAll(OPTION_SEL));
+      walk(n.shadowRoot);
+    });
+    walk(list);
+    return out;
+  };
   function visibleOptions(input) {
     if (input) {
       const ids = [input.getAttribute("aria-controls"), input.getAttribute("aria-owns")].filter(Boolean).join(" ").split(/\s+/).filter(Boolean);
       if (input.id) ids.push(`react-select-${input.id}-listbox`);
-      const lists = [...new Set(ids.map((id) => document.getElementById(id)).filter(Boolean))];
+      const lists = [...new Set(ids.map((id) => document.getElementById(id) || (OA.rootOf(input) !== document ? idOutward(input, id) : null)).filter(Boolean))];
       // react-select without those ids: the menu sits next to the control, inside the same shell.
       const shell = input.closest(".select__control")?.parentElement;
       if (!lists.length && shell) lists.push(...shell.parentElement.querySelectorAll(".select__menu, [role='listbox']"));
-      if (lists.length) return lists.flatMap((l) => [...l.querySelectorAll(OPTION_SEL)]).filter(onScreen);
+      if (lists.length) return lists.flatMap(deepOptions).filter(onScreen);
       // A react-select's options are only ever in its own menu: none open means none.
       if (isMenuCombo(input)) return [];
     }
@@ -740,7 +817,7 @@
   const escape = (el) =>
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true }));
   const isChecked = (el) => el.getAttribute("aria-checked") === "true";
-  const ariaText = (el) => OA.text(el) || (el.getAttribute("aria-label") || "").trim();
+  const ariaText = (el) => OA.text(el) || (el.getAttribute("aria-label") || "").trim() || OA.text(el.shadowRoot?.querySelector("label"));
   const idsText = (el, attr) =>
     (el.getAttribute(attr) || "").split(/\s+/).filter(Boolean).map((id) => OA.text(byId(el, id))).filter(Boolean).join(" ");
   const shownListboxes = (el) =>
@@ -836,9 +913,17 @@
   }
 
   function ariaRadioGroup(group) {
-    const radios = [...group.querySelectorAll("[role='radio']")].filter((r) => OA.isVisible(r));
+    // The radios can be slotted in from outside the group's shadow root (SmartRecruiters' spl-radio).
+    let radios = [...group.querySelectorAll("[role='radio']")];
+    if (!radios.length) {
+      radios = [...group.querySelectorAll("slot")]
+        .flatMap((s) => s.assignedElements({ flatten: true }))
+        .flatMap((e) => (e.matches("[role='radio']") ? [e] : [...e.querySelectorAll("[role='radio']")]));
+    }
+    radios = radios.filter((r) => OA.isVisible(r));
     if (!radios.length) return null;
-    const label = idsText(group, "aria-labelledby") || (group.getAttribute("aria-label") || "").trim() || OA.labelFor(group);
+    let label = idsText(group, "aria-labelledby") || (group.getAttribute("aria-label") || "").trim() || OA.labelFor(group);
+    if (/^[\s*:]*$/.test(label) && group.getRootNode() !== document) label = (OA.hostText(group) || label) + (label.includes("*") ? " *" : "");
     const checked = () => radios.find(isChecked);
     return {
       id: tag(group), kind: "radio", aria: true, label, name: "", required: OA.isRequired(group, label), el: group,
@@ -1220,7 +1305,9 @@
     { re: /current (company|employer)|most recent (company|employer)/i, get: (p) => p.currentCompany },
     { re: /current (job )?title|current role|most recent title/i, get: (p) => p.currentTitle },
     { re: /zip|postal/i, get: (p) => p.zip },
-    { re: /\bcity\b/i, get: (p) => p.city },
+    // A city search box that lists every town of that name ("Berkeley, MO, US" first; unknown sites and
+    // SmartRecruiters): search with the state too, so the right one is picked.
+    { re: /\bcity\b/i, get: (p, _label, f) => (OA.cityWithState && f?.kind === "combobox" && p.city && p.state ? `${p.city}, ${p.state}` : p.city) },
     { re: /\bstate\b|province|region/i, get: (p) => p.state },
     { re: /country/i, get: (p) => p.country },
     { re: /street|address line|^address/i, get: (p) => p.address },
@@ -1284,12 +1371,15 @@
     if (OTHER_PERSON_RE.test(label) || OTHER_PERSON_SECTION_RE.test(sectionOf(label))) return undefined;
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
+    // A long disclaimer that names several of race, gender, veteran status, disability... asks about
+    // one of them, and the words don't say which: the AI reads it with the dropdown's options.
+    if (longLabel && RULES.filter((r) => r.eeo && r.re.test(label)).length > 1) return undefined;
     for (const rule of RULES) {
       if (longLabel && !rule.eeo && !/sponsor|authori|18/.test(rule.re.source)) continue;
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
         // A school's or employer's name, email, or phone ("Employment history · Phone") isn't the user's.
         if (rule.person && SCHOOL_WORK_SECTION_RE.test(sectionOf(label))) return undefined;
-        const v = rule.get(profile, label || name);
+        const v = rule.get(profile, label || name, field);
         if (v) return v;
         return undefined;
       }
@@ -1317,6 +1407,11 @@
     return opts.some((o) => AGREE_OPTION_RE.test(o)) || opts.every((o) => /^(yes|no)\b/i.test(o.trim()));
   };
 
+  OA.HONEYPOT_RE = /honey.?pot/i;
+  // A sign-up for marketing (emails, newsletters, job alerts, a talent community): never ticked, even
+  // with auto-consent on, which is for the agreements an application requires.
+  OA.isOptInField = (f) =>
+    f.kind === "checkbox" && /\b(marketing|newsletters?|promotional|job alerts?|talent (community|network)|receive (emails|updates|communications|news))\b/i.test(f.label || "");
   OA.isResumeField = (f) => /resume|cv\b|curriculum/i.test(f.label + " " + f.name) && !/cover/i.test(f.label + " " + f.name);
   OA.isCoverLetterField = (f) => /cover.?letter/i.test(f.label + " " + f.name);
   // Upload fields that want some other document. A lone file field only gets the resume when it isn't one of these.

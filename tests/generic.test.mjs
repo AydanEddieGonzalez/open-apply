@@ -209,3 +209,11 @@ test("a thank-you counts on an unknown site only once the form is gone, and stay
     delete globalThis.getComputedStyle;
   }
 });
+
+test("a long disclaimer naming several EEO categories gets no profile answer; one naming one still does", () => {
+  const p = { race: "Asian", gender: "Male", veteran: "I am not a protected veteran", disability: "No" };
+  const several = "If you are applying for a job outside of the U.S. and do not wish to participate, please select Decline to Self-Identify. We do not discriminate on the basis of race, religion, color, gender, gender identity, veteran status, or disability, and the information you give is voluntary.";
+  assert.equal(OA.ruleValue({ label: several, name: "" }, p), undefined);
+  const one = "Are you a protected veteran? Please choose the option that applies to you from the list below, as defined under VEVRAA and the related regulations of the Department of Labor, if you wish to answer.";
+  assert.equal(OA.ruleValue({ label: one, name: "" }, p), "I am not a protected veteran");
+});

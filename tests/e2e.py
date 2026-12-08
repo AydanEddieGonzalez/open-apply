@@ -648,7 +648,14 @@ GLOBEX_JOB = {"id": 7, "title": "Machine Learning Intern",
                          "&lt;li&gt;Familiarity with SQL and Docker&lt;/li&gt;&lt;li&gt;Pursuing a Bachelor degree&lt;/li&gt;&lt;/ul&gt;"
                          "&lt;script&gt;alert(1)&lt;/script&gt;",
               "pay_input_ranges": [{"min_cents": 4000, "max_cents": 5000, "currency_type": "USD"}]}
+SR_UUID = "0b9c1a52-6f0e-4d2a-9a1b-2c3d4e5f6a7b"
+SR_FORM_PATH = f"/oneclick-ui/company/BluefinRobotics/publication/{SR_UUID}"
 JSON_PAGES = {
+    # SmartRecruiters' public posting API (made-up company): the form page has no company name or description.
+    f"/v1/companies/BluefinRobotics/postings/{SR_UUID}": {
+        "name": "Robotics Software Intern", "company": {"name": "Bluefin Robotics Inc.", "identifier": "BluefinRobotics"},
+        "location": {"fullLocation": "Boulder, CO, United States"},
+        "jobAd": {"sections": {"jobDescription": {"text": "<p>Write Python for our robot arms.</p>"}}}},
     "/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json": LISTINGS,
     "/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json": [],
     "/v1/boards/globex/jobs/7": GLOBEX_JOB,
@@ -723,6 +730,14 @@ def _fixture(name):
     with open(os.path.join(ROOT, "tests", "fixtures", name), encoding="utf-8") as f:
         return f.read()
 GMAIL_FEED = _fixture("gmail-feed.xml")
+PAGES[SR_FORM_PATH] = _fixture("smartrecruiters-form.html")
+ORC_HOST = "bluefin.fa.us2.oraclecloud.com"
+ORC_JOB = "/hcmUI/CandidateExperience/en/sites/CX/job/1001"
+PAGES[ORC_JOB + "/apply/email"] = _fixture("oracle-apply.html")
+# Oracle's public job endpoint, on the career site's own host (the page reads it; no cross-site request).
+JSON_PAGES["/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"] = {"items": [{
+    "Title": "Robotics Software Intern", "PrimaryLocation": "Boulder, CO, United States",
+    "ExternalDescriptionStr": "<p>Program our <b>robot arms</b> in C++.</p>", "ExternalQualificationsStr": "<ul><li>Python</li></ul>"}]}
 GMAIL_PRINT = _fixture("gmail-print.html")
 MAIL_REQUESTS = []  # full request paths (with query) under /mail/
 
@@ -751,6 +766,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in JSON_PAGES:
             self.send_response(200)
             self.send_header("content-type", "application/json")
+            self.send_header("access-control-allow-origin", "*")  # like SmartRecruiters' public API
             self.end_headers()
             self.wfile.write(json.dumps(JSON_PAGES[path]).encode())
             return
@@ -794,7 +810,8 @@ def main():
             f"--host-resolver-rules=MAP job-boards.greenhouse.io 127.0.0.1:{port}, MAP jobs.lever.co 127.0.0.1:{port}, "
             f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
             f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
-            f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}",
+            f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}, "
+            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}",
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -1780,6 +1797,109 @@ def main():
         check(gh_frame.eval_on_selector("#first_name", "e => e.value") == "Aydan", "#17 iframe form filled")
         check(sum("Tailor" in c for c in llm_calls) - tailors_before <= 1, "#17 one fill, not two")
         co.close()
+
+        # SmartRecruiters: every field in shadow roots. The resume goes into Easy Apply first (the site reads
+        # it and fills the form), the Resume box gets it back after the site redraws it, the City search box
+        # gets the user's Berkeley (not the first one listed), and the company comes from the public API.
+        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            Object.assign(profile, { city: 'Berkeley', state: 'CA' }); await chrome.storage.local.set({ profile }); }""")
+        sr_url = "https://jobs.smartrecruiters.com" + SR_FORM_PATH
+        sr = ctx.new_page()
+        sr.goto(sr_url)
+        sr.wait_for_timeout(1500)
+        det = sw.evaluate("""async () => { const [tab] = await chrome.tabs.query({url: "https://jobs.smartrecruiters.com/*"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:detect"}); }""")
+        check(det and det.get("adapter") == "smartrecruiters" and det.get("isApplicationPage"), f"smartrecruiters: adapter detected ({det and det.get('adapter')})")
+        sw.evaluate("""async () => { const [tab] = await chrome.tabs.query({url: "https://jobs.smartrecruiters.com/*"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:fill"}); }""")
+        sr.wait_for_timeout(1000)
+        got = sr.evaluate("""() => {
+            const drop = (id) => document.getElementById(id).shadowRoot.querySelector("input[type=file]").files.length;
+            const box = document.getElementById("city-box");
+            return { easy: drop("easy-drop"), resume: drop("resume-drop"), avatar: document.getElementById("avatar").files.length,
+                     parsed: !!document.body.dataset.parsed, first: document.getElementById("first").value,
+                     email: document.getElementById("email").value, city: box.dataset.picked || "" };
+        }""")
+        check(got["easy"] == 1 and got["parsed"], "smartrecruiters: the resume went into Easy Apply first, for the site to read")
+        check(got["resume"] == 1, "smartrecruiters: the Resume box has the resume after the site redrew it")
+        check(got["avatar"] == 0, "smartrecruiters: the profile photo box is left alone")
+        check(got["first"] == "Parsed" and got["email"] == "aydan@example.com", "smartrecruiters: what the site read is kept, the rest filled from the profile")
+        check(got["city"] == "Berkeley, CA, US", f"smartrecruiters: City picked the user's Berkeley ({got['city']!r})")
+        saved = sw.evaluate("""async () => Object.values(await chrome.storage.local.get(null)).map((v) => v && v.job).find((j) => j && j.title === "Robotics Software Intern") || null""")
+        check(saved and saved.get("company") == "Bluefin Robotics" and "robot arms" in (saved.get("description") or ""), f"smartrecruiters: company and description from the public API ({saved and saved.get('company')})")
+
+        # "Show me" in the side panel finds a field inside a shadow root (the City box).
+        msg = lambda m: sw.evaluate("""async (m) => { const [tab] = await chrome.tabs.query({url: "https://jobs.smartrecruiters.com/*"});
+            return chrome.tabs.sendMessage(tab.id, m); }""", m)
+        city_f = next((f for f in (msg({"type": "oa:fields"}) or {}).get("fields", []) if f["label"].startswith("City")), None)
+        rev = msg({"type": "oa:reveal", "id": city_f["id"]}) if city_f else None
+        check(rev and rev.get("ok"), "smartrecruiters: Show me finds the City box inside its shadow root")
+        sub = msg({"type": "oa:submit", "confirm": False})
+        check(sub and not sub.get("ok") and "last step" in (sub.get("error") or ""), f"smartrecruiters: Submit waits for the last step ({sub})")
+
+        # Continue presses Next (an spl-button: its <button> is in a shadow root). Step 2 comes up with no page
+        # load (.../screening), and gets filled: each question's <label> only shows "*" (the question is text
+        # put in the component), and the Yes/No answers are custom radios slotted into the group.
+        cont = msg({"type": "oa:continue"})
+        check(cont and cont.get("ok") and cont.get("reviewStep") and sr.url.endswith("/screening"), f"smartrecruiters: Continue went to step 2 and filled it ({str(cont)[:120]})")
+        sr.wait_for_timeout(500)
+        step2 = (msg({"type": "oa:fields"}) or {}).get("fields", [])
+        labels = [f["label"] for f in step2]
+        for want in ["legally authorized to work", "require sponsorship", "referred by a Bluefin employee", "privacy notice of Bluefin"]:
+            check(any(want in l for l in labels), f"smartrecruiters screening: the question {want!r} is read from the component ({[l[:40] for l in labels]})")
+        check(not any(l.strip() in ("*", "") for l in labels), "smartrecruiters screening: no question is left named '*'")
+        picked = sr.evaluate("""() => Object.fromEntries(["q-auth", "q-sponsor"].map((id) => [id,
+            [...document.getElementById(id).querySelectorAll("x-radio")].filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.dataset.text).join()]))""")
+        check(picked["q-auth"] == "Yes", f"smartrecruiters screening: authorized to work = Yes ({picked['q-auth']!r})")
+        check(picked["q-sponsor"] == "No", f"smartrecruiters screening: needs sponsorship = No ({picked['q-sponsor']!r})")
+        auth_f = next((f for f in step2 if "legally authorized" in f["label"]), None)
+        rev = msg({"type": "oa:reveal", "id": auth_f["id"]}) if auth_f else None
+        check(rev and rev.get("ok"), "smartrecruiters screening: Show me finds a Yes/No question inside the form's shadow roots")
+        sub = msg({"type": "oa:submit", "confirm": False})
+        check(sub and (sub.get("ok") or "Fill these in first" in (sub.get("error") or "")), f"smartrecruiters screening: Submit is found on the last step ({sub})")
+        sr.close()
+
+        # Oracle Recruiting Cloud: the email page (with a hidden honeypot), then NEXT to one page with every
+        # section. The resume goes into "Import your profile" first; Address Line 1 keeps what's typed; the ZIP
+        # pick fills City, State, County; Title isn't guessed; the marketing opt-in is never ticked; the
+        # E-Signature follows auto-consent; job details come from the site's own endpoint.
+        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            Object.assign(profile, { address: '2495 Bancroft Way', city: 'Berkeley', state: 'CA', zip: '94704' }); await chrome.storage.local.set({ profile }); }""")
+        auto_consent = bool(sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings.autoConsent"))
+        orc = ctx.new_page()
+        orc.goto(f"https://{ORC_HOST}{ORC_JOB}/apply/email")
+        orc.wait_for_timeout(1500)
+        om = lambda m: sw.evaluate("""async (m) => { const [tab] = await chrome.tabs.query({url: "https://*.oraclecloud.com/*"});
+            return chrome.tabs.sendMessage(tab.id, m); }""", m)
+        det = om({"type": "oa:detect"})
+        check(det and det.get("adapter") == "oracle" and det.get("isApplicationPage") and det.get("multiStep"), f"oracle: adapter detected on the email page ({det and det.get('adapter')})")
+        om({"type": "oa:fill"})
+        got = orc.evaluate("""() => ({ email: document.getElementById("primary-email-0").value, honey: document.getElementById("honey-pot-1").value,
+            terms: document.getElementById("legal-disclaimer-checkbox").checked })""")
+        check(got["email"] == "aydan@example.com", "oracle: the email page gets the profile's email")
+        check(got["honey"] == "", "oracle: the hidden honeypot is never filled")
+        check(got["terms"] == auto_consent, f"oracle: the terms box follows auto-consent ({got['terms']} vs {auto_consent})")
+        cont = om({"type": "oa:continue"})
+        check(cont and cont.get("ok") and cont.get("reviewStep") and orc.url.endswith("/apply/section/1"), f"oracle: Continue presses NEXT and fills the form ({str(cont)[:120]})")
+        orc.wait_for_timeout(500)
+        got = orc.evaluate("""() => { const v = (id) => document.getElementById(id).value; const files = (sel) => document.querySelector(sel).files.length;
+            return { first: v("firstName-21"), known: v("knownAs-22"), last: v("lastName-24"), title: v("title-25"), addr: v("addressLine1-28"),
+                     zip: v("postalCode-31"), city: v("city-32"), county: v("region1-35"), auth: document.getElementById("q-auth-y").checked,
+                     imported: !!document.body.dataset.imported, importFile: files(".apply-flow-profile-import-awli__file-upload"), resume: files("#attachment-upload-2"),
+                     optIn: document.getElementById("opt-in").checked, esign: v("fullName-4") }; }""")
+        check(got["first"] == "Aydan" and got["known"] == "Aydan" and got["last"] == "Gonzalez", "oracle: name, preferred name, last name filled")
+        check(got["title"] == "", "oracle: Title (Mr., Ms.) is left alone")
+        check(got["addr"] == "2495 Bancroft Way", f"oracle: Address Line 1 keeps the street ({got['addr']!r})")
+        check(got["zip"] == "94704" and got["city"] == "BERKELEY" and got["county"] == "ALAMEDA", f"oracle: ZIP picked from its list, and the site filled City and County ({got['zip']}, {got['city']}, {got['county']})")
+        check(got["auth"], "oracle: authorized to work = Yes")
+        check(got["importFile"] == 1 and got["imported"] and got["resume"] == 1, "oracle: the resume went into Import your profile (for the site to read) and Upload Resume")
+        check(not got["optIn"], "oracle: the marketing opt-in is never ticked")
+        check(got["esign"] == ("Aydan Gonzalez" if auto_consent else ""), f"oracle: the E-Signature follows auto-consent ({got['esign']!r})")
+        saved = sw.evaluate("""async () => Object.values(await chrome.storage.local.get(null)).map((v) => v && v.job).find((j) => j && /robot arms/.test(j.description || "") && j.company === "Bluefin Robotics") || null""")
+        check(bool(saved), "oracle: company from the page title, description from the site's own job endpoint")
+        sub = om({"type": "oa:submit", "confirm": False})
+        check(sub and (sub.get("ok") or "Fill these in first" in (sub.get("error") or "")), f"oracle: Submit is found on the form ({str(sub)[:120]})")
+        orc.close()
 
         # Workday My Information: filled values must reach Workday's form state, so Save and Continue works.
         sw.evaluate("""async () => {

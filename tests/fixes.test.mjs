@@ -697,3 +697,12 @@ test("a how-did-you-hear question that lists LinkedIn or a website gets the sour
   assert.equal(rule("LinkedIn profile URL", p), "https://linkedin.com/in/x");
   assert.equal(rule("Personal website", p), "https://x.dev");
 });
+
+test("honeypots are never fields; marketing sign-ups are never ticked", () => {
+  assert.ok(OA.HONEYPOT_RE.test("honey-pot honey-pot-1"));
+  assert.ok(!OA.HONEYPOT_RE.test("phone phone-1"));
+  assert.equal(OA.isOptInField({ kind: "checkbox", label: "I agree to receive marketing communications" }), true);
+  assert.equal(OA.isOptInField({ kind: "checkbox", label: "Sign me up for job alerts" }), true);
+  assert.equal(OA.isOptInField({ kind: "checkbox", label: "I agree with the terms and conditions *" }), false);
+  assert.equal(OA.isOptInField({ kind: "text", label: "How did you hear about our newsletter?" }), false);
+});

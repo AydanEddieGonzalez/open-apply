@@ -22,7 +22,7 @@ It autofills job applications from a saved profile. It also tailors the resume p
 ## Architecture
 
 ```
-manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/Ashby/Workday hosts
+manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/Ashby/Workday/SmartRecruiters hosts and Oracle Recruiting Cloud's /hcmUI/CandidateExperience/ pages
 src/background.js          service worker (ES module). Message router `handlers` + queue runner
 src/lib/llm.js             complete()/completeJSON() for anthropic | openai | gemini; parseJSONLoose(). Takes `effort` (low/medium per call; fast calls use the lowest) and `stable` (the candidate block prompts put first: cached on Anthropic, a reused prefix on OpenAI/Gemini). completeJSON retries once on bad JSON (never a search)
 src/lib/vault.js           job-site account passwords: siteKey(url) (Workday per employer), generatePassword(), AES-GCM with a non-extractable device key in IndexedDB; entries in storage `vault`
@@ -172,7 +172,7 @@ Templates (`letter-templates.js`; design: `docs/superpowers/specs/2026-12-06-cov
 The CV is a Documents kind `"cv"`. The newest is the one in use (`isDefault`), read by `parseResume` into `profile.cv` via `sectionsFromParsed`. Deleting the CV in use reads the next one, or clears `profile.cv`.
 
 ### Per-job artifacts
-These are keyed by `jobKey(url)`, which strips the query (except job-id params, and a Greenhouse embed's `token=`), hash, and any trailing `/apply...` or `/application...`, so a posting page and its form share one record. It also merges `job-boards.` into `boards.` (Greenhouse) and drops Workday's `/en-US/` locale; records saved under the old key are still read and move to the new one on the next save, which deletes the old key (`getAllJobArtifacts` also lists each job once and removes leftover old copies). Records hold the tailored resume text and PDF, cover letter, match score, and scraped job info. The job description is captured on the posting page and reused on the form page. `saveJob` only fills empty fields, except for Workday: `workdayPosting()` in background.js fetches the posting from Workday's public CXS endpoint (`fetchWorkdayPosting` in jobs.js, `/apply...` stripped) once per job (`job.fromApi`, 5s timeout), and its title, company, and description replace the page's. The company comes from `hiringOrganization.name`, the legal entity, cleaned up by `workdayCompany` ("T-Mobile USA, Inc." becomes "T-Mobile"). It's used only when it matches the tenant id; a subsidiary like "IL00 Mellanox Technologies, Ltd." on NVIDIA's site doesn't. `repairSavedJob` then fixes the title and company on an existing tracker row and queue item (never adds one). The apply steps have no description, and their `h1` is the careers banner, so the adapter leaves the title empty there. Auto-tailor is skipped when there's no description.
+These are keyed by `jobKey(url)`, which strips the query (except job-id params, and a Greenhouse embed's `token=`), hash, and any trailing `/apply...` or `/application...`, so a posting page and its form share one record. It also merges `job-boards.` into `boards.` (Greenhouse) and drops Workday's `/en-US/` locale; records saved under the old key are still read and move to the new one on the next save, which deletes the old key (`getAllJobArtifacts` also lists each job once and removes leftover old copies). Records hold the tailored resume text and PDF, cover letter, match score, and scraped job info. The job description is captured on the posting page and reused on the form page. `saveJob` only fills empty fields, except for Workday and SmartRecruiters: `atsPosting()` in background.js fetches the posting from Workday's public CXS endpoint (`fetchWorkdayPosting` in jobs.js, `/apply...` stripped) once per job (`job.fromApi`, 5s timeout), and its title, company, and description replace the page's. The company comes from `hiringOrganization.name`, the legal entity, cleaned up by `workdayCompany` ("T-Mobile USA, Inc." becomes "T-Mobile"). It's used only when it matches the tenant id; a subsidiary like "IL00 Mellanox Technologies, Ltd." on NVIDIA's site doesn't. `repairSavedJob` then fixes the title and company on an existing tracker row and queue item (never adds one). The apply steps have no description, and their `h1` is the careers banner, so the adapter leaves the title empty there. SmartRecruiters' form page (`/oneclick-ui/company/<Company>/publication/<uuid>`) has no description or company name either, so `fetchSmartRecruitersPosting` reads its public API (`api.smartrecruiters.com/v1/companies/<Company>/postings/<id or uuid>`, which allows cross-site reads), with the same `workdayCompany` clean-up ("Veolia Environnement SA" becomes "Veolia Environnement"). Auto-tailor is skipped when there's no description.
 - Tailored resumes record `tailoredBody` (`resumeBodyHash`: the resume from the first `##` on). Only a body change makes them stale. A changed name or contact line is swapped in by `getArtifacts` with a new PDF and no AI call (not for hand-edited ones).
 
 ### Queue
@@ -277,6 +277,45 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
      - Text typed into a react-select is not a value; only the picked `single-value` is.
    - Ashby's class names are hashed (`_yesno_abc12`), so the adapter matches `[class*='yesno' i]`. Checked live on a real Ashby form (Netic, Dec 2026): the yes/no match works. Ashby also has stable `ashby-application-form-*` classes. The form is `.ashby-application-form-container`. Ashby's own "Autofill from resume" box (`ashby-application-form-autofill-pane`) sits above it and must be skipped. Checkbox groups name each box after its own option, so they're grouped by their fieldset (`choiceGroup` in core.js).
    - Workday's `data-automation-id` selectors and the step flow are the most fragile.
+   - SmartRecruiters (`adapters/smartrecruiters.js`), checked live on a real form (Veolia, Dec 2026):
+     - Every field sits in a web component's shadow root, several deep: the City search box, its listbox,
+       and each option are in three different ones, and an option's words come through a `<slot>`.
+       `visibleOptions` looks the listbox up outward from the box and reads options from their component.
+     - Its Easy Apply box reads a resume and fills the form, Experience and Education entries included,
+       so the resume goes there first, then `afterResumeUploadDelay`, then the Resume box gets the file
+       again if the site redrew it empty (content.js, after the wait).
+     - Its City box lists every town of a name ("Berkeley, MO, US" first), so `cityWithState` searches
+       "City, ST".
+     - Step 2 (`/screening`, "Preliminary questions"): each question's `<label>` only shows "*"; the
+       question is a `<span>` the site puts in the component, so `labelFor` falls back to `OA.hostText`
+       for a field in a shadow root whose label is only "*". Yes/No answers are `spl-radio` (role=radio)
+       slotted into the group's fieldset; the adapter adds `OA.ariaFields`, and `ariaRadioGroup` reads
+       slotted radios. Its EEO dropdowns' "labels" are whole disclaimers naming several categories, so
+       `ruleValue` gives no profile answer to a long label matching more than one EEO rule (the AI reads it
+       with the options).
+     - `multiStep`: `nextButton()` / `submitButton()` are the footer's spl-button components (the real
+       `<button>` is in their shadow root; the site's click handler is on the component). Next moves to
+       `/screening` with no page load; `isReviewStep()` is "no Next button". Not yet seen live: the
+       confirmation page.
+     - Easy Apply is skipped once the form has Experience or Education entries: reading the resume
+       again would redo or duplicate them.
+   - Oracle Recruiting Cloud (`adapters/oracle.js`, `*.oraclecloud.com/hcmUI/CandidateExperience/*`), checked
+     live on a real form (Texas Instruments, Dec 2026); 64 employers in the job lists use it:
+     - Apply -> `/apply/email` (email, a hidden `honey-pot` box, the terms box, NEXT; no code for a new
+       email) -> `/apply/section/1`, one page with every section and one Submit. `multiStep`: NEXT is the
+       email page's `nextButton()`. Plain HTML, no shadow roots.
+     - Job details: the form has no description, and Oracle's public job endpoint
+       (`/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails`) has no CORS headers, so the
+       adapter's `jobDetails()` reads it from the page itself (same site) and `currentJob` merges it. The
+       company comes from the tab title ("<Title> - <Company> Careers").
+     - The resume goes into "Import your profile from resume" first (Oracle reads it into profile items,
+       like Education), not again once the form has profile items. Address Line 1 is a text box (its
+       suggestions list would erase a street that isn't in it). Title (Mr., Ms.) is never filled. The
+       E-Signature's "Full Name" is labelled as a signature, so it follows auto-consent.
+     - Not yet seen live: what the resume import fills, the "Add Education" form, the confirmation page,
+       and the code page a returning email may get.
+   - On every site: a honeypot (`OA.HONEYPOT_RE`, name/id/aria-label "honey pot") is never a field, and a
+     marketing sign-up checkbox (`OA.isOptInField`) is never ticked, even with auto-consent on.
 2. **Keep model IDs current.** The defaults (`claude-sonnet-5-5` / `claude-haiku-4-5`, `gpt-6.2-sol` / `gpt-6-luna`, `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) and the dropdown lists in `models.js` were checked against the provider pages on 2026-12-06. When a provider retires a model, add it to `RETIRED` with the listed replacement, and update the name checks in `llm.js` (`isOpenaiReasoning`, `openaiFastEffort`, `geminiFastThinking`) for new families. GPT-6's JSON mode over Chat Completions (`response_format: json_object`) isn't confirmed in OpenAI's docs; check it with a real key.
 3. Workday dates (`typeDate` in sections.js): a month part is entered together with its year, each part is focused right before its keys (no click; a scripted click moved focus to the year and "09" became 2009), old digits are cleared with Backspace, and the date is marked filled only if the box then shows it. The e2e mock routes keys by focus like the live widget appears to; confirm on a live form.
 4. Verify the `sections` configs live: Workday "My Experience" (Add / Add Another, MM/YYYY date spinbuttons, school and field-of-study prompts) and Greenhouse employment/education ids. They're written from known DOM patterns and tested only against a mock Greenhouse form.
@@ -285,7 +324,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 7. Verify the community feed URLs in `DEFAULT_SETTINGS.jobFeeds` each season; the repos rename yearly (they're editable in Settings → Job lists).
 8. **Inbox check live test.** Two things are owner-verified only from a DevTools console so far, not from the extension itself: that the service worker's `fetch` with `credentials: "include"` carries the Gmail cookies (feed and print view), and that reading the feed and print view leaves emails unread. Check both from a loaded extension with a real account.
 9. **Unknown sites** (generic adapter):
-   - Outlines don't show inside shadow roots (`content.css` only styles the page), and the side panel's "Show me" (`reveal`) can't find fields in shadow roots or iframes.
+   - Outlines (green/purple/yellow) don't show inside shadow roots (`content.css` only styles the page). The side panel's "Show me" (`reveal`) does find fields in open shadow roots (it searches `OA.openRoots` and sets its outline inline there), but not in iframes.
    - Multi-step forms are filled one step at a time: the user presses Next, then Autofill again.
    - Only the Workable fixture and the first steps of Jobvite and Oracle were copied from live pages. The rest were built from known patterns (each header says which); re-check them against live sites.
 10. Chrome Web Store: the submission material is in place (`store/`, `docs/privacy.html`, `npm run package`). First listing goes in **Unlisted**, then Public once it holds up on real sites. Before submitting: put the owner's OpenApply contact email in `docs/privacy.html` (replacing `CONTACT_EMAIL`) and turn on GitHub Pages (branch `main`, folder `/docs`).
