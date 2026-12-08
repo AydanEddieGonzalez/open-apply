@@ -205,3 +205,32 @@ What it shows:
 Scoring notes: found, labels, area, and submit come from the `oa:fields` answer after the fill (the
 one before it when a page sends itself). A decoy that is both collected and filled counts as 2 wrong.
 Values are compared after collapsing whitespace, case kept.
+
+### After part A (2026-12-07)
+
+`python tests/generic_bench.py` after Tasks 2-9, with `maxWrong: 0` on every page. The first seven
+rows compare with the baseline. The last three are edge pages added during part A (section
+headings, a title heading, ARIA edge cases); they had no baseline.
+
+| page                 | found | labels | filled | wrong | area | submit | selfSubmitted | confirmed |
+|----------------------|-------|--------|--------|-------|------|--------|---------------|-----------|
+| bamboohr.html        | 14/14 | 14     | 11/11  | 0     | yes  | yes    | no            | yes       |
+| custom-noform.html   | 11/11 | 11     | 8/8    | 0     | yes  | yes    | no            | yes       |
+| icims.html           | 10/10 | 10     | 10/10  | 0     | yes  | yes    | no            | yes       |
+| jobvite.html         | 11/11 | 11     | 10/10  | 0     | yes  | yes    | no            | yes       |
+| oracle.html          | 11/11 | 11     | 9/9    | 0     | yes  | yes    | no            | yes       |
+| smartrecruiters.html | 10/10 | 10     | 9/9    | 0     | yes  | yes    | no            | yes       |
+| workable.html        | 12/12 | 12     | 11/11  | 0     | yes  | yes    | no            | yes       |
+| apply-sections.html  | 9/9   | 9      | 6/6    | 0     | yes  | yes    | no            | yes       |
+| apply-title.html     | 8/8   | 8      | 7/7    | 0     | yes  | yes    | no            | yes       |
+| aria-edge.html       | 8/8   | 8      | 8/8    | 0     | yes  | yes    | no            | yes       |
+
+What changed:
+- Every page now finds, labels, and fills every field its key expects, with no wrong fill (the
+  baseline had 2, on the no-form page's newsletter box).
+- The no-form page and SmartRecruiters (shadow roots) went from no application area to a full fill.
+- BambooHR's and Oracle's ARIA dropdowns now reach the AI, iCIMS' iframe questions are filled, and
+  Jobvite's three-part date is filled.
+- Every page's submit is confirmed, and no page sent itself during Autofill.
+
+`--update-floors` raised nothing: `floors.json` already held these numbers.
