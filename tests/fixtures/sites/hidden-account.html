@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): an application <form> with a collapsed "Create an account
+     (optional)" section whose password boxes are display:none, and a nav "Apply" link. The hidden
+     password boxes must not stop the form being the area: it's found, its email filled, and the nav
+     link never clicked. Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Technician - Northwind Labs</title>
+</head>
+<body>
+<nav><a href="#" id="nav-apply">Apply</a></nav>
+<main>
+  <h1>Field Technician</h1>
+  <form id="app" novalidate>
+    <label>First name <input name="first_name" type="text"></label><br>
+    <label>Email <input id="email" name="email" type="email"></label><br>
+    <label>Phone <input name="phone" type="tel"></label><br>
+    <label>Resume <input name="resume" type="file"></label><br>
+    <details>
+      <summary>Create an account (optional)</summary>
+      <div id="account" style="display:none">
+        <label>Password <input id="pw" name="password" type="password"></label><br>
+        <label>Confirm password <input id="pw2" name="password2" type="password"></label>
+      </div>
+    </details>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+<script>
+  document.getElementById("nav-apply").addEventListener("click", (e) => { e.preventDefault(); document.body.dataset.navApply = "1"; });
+  document.getElementById("app").addEventListener("submit", (e) => e.preventDefault());
+</script>
+</body>
+</html>

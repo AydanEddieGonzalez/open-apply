@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): a posting whose own text thanks you, before a Submit, while the
+     form is disabled for the send, and after the site turns the Submit down. None is a confirmation. Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Data Analyst - Northwind Labs</title>
+</head>
+<body>
+<h1>Data Analyst</h1>
+<p>Thanks for your interest in Northwind Labs. We build forecasting tools for regional grocery chains.</p>
+<p>Thank you for applying to work with us. Every application is read by a person on the team.</p>
+<form id="app" novalidate>
+  <label>First name <input name="first_name" type="text" required></label><br>
+  <label>Last name <input name="last_name" type="text" required></label><br>
+  <label>Email <input name="email" type="email" required></label><br>
+  <label>Phone <input name="phone" type="tel" required></label><br>
+  <label>Resume <input name="resume" type="file"></label><br>
+  <p id="error" hidden>Please check the form and try again.</p>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  // The site sends for a moment (every field and the button disabled), then turns the Submit down:
+  // the form stays, with an error. It never thanks you.
+  document.getElementById("app").addEventListener("submit", (e) => {
+    e.preventDefault();
+    document.body.dataset.submitTried = "1";
+    const parts = [...e.target.querySelectorAll("input, button")];
+    for (const el of parts) el.disabled = true;
+    setTimeout(() => {
+      for (const el of parts) el.disabled = false;
+      document.getElementById("error").hidden = false;
+    }, 1500);
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): a real <form> and, outside it, one language picker with no
+     button near it. Nothing marks the picker as a decoy, so <body> has one field more than the form;
+     the form, holding most of them, must still be the area and the picker left alone.
+     Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Technician - Northwind Labs</title>
+</head>
+<body>
+<main>
+  <h1>Field Technician</h1>
+  <form id="app" novalidate>
+    <label>First name <input name="first_name" type="text"></label><br>
+    <label>Email <input id="email" name="email" type="email"></label><br>
+    <label>Phone <input name="phone" type="tel"></label><br>
+    <label>Resume <input name="resume" type="file"></label><br>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+<footer><select id="lang" aria-label="Language"><option value="">Language</option><option>English</option><option>Español</option></select></footer>
+<script>
+  document.getElementById("app").addEventListener("submit", (e) => e.preventDefault());
+</script>
+</body>
+</html>

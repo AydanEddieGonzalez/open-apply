@@ -1,0 +1,164 @@
+<!doctype html>
+<!-- BambooHR look-alike (hosted careers page, "Apply for This Job" form). Structure written 2026-12-07
+     from known patterns of BambooHR's Fabric UI: fab-FormField rows, fab-Label[for], fab-TextInput,
+     select buttons with aria-haspopup=listbox whose menu is portaled to the end of <body>. No live
+     posting was reachable; structure from known patterns, re-check live. Made-up company "Kestrel
+     Analytics", made-up copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analytics Engineer - Kestrel Analytics</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #222; }
+  .fab-Page { max-width: 720px; margin: 0 auto; padding: 24px; }
+  .fab-FormSection { border-top: 1px solid #ddd; padding: 12px 0; }
+  .fab-FormField { display: grid; gap: 4px; margin: 12px 0; }
+  .fab-Label--required::after { content: "*"; color: #c20; margin-left: 2px; }
+  .fab-TextInput, .fab-Textarea { font: inherit; padding: 6px 8px; }
+  .fab-SelectToggle { font: inherit; text-align: left; padding: 6px 8px; min-width: 240px; }
+  .fab-SelectToggle__content:empty::before { content: attr(data-placeholder); color: #777; }
+  .fab-MenuList { position: absolute; background: #fff; border: 1px solid #ccc; list-style: none; margin: 0; padding: 4px 0; min-width: 240px; }
+  .fab-MenuOption { padding: 6px 10px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="fab-Page">
+  <h1 class="fab-Text">Analytics Engineer</h1>
+  <p>Kestrel Analytics helps wildlife groups count migrating birds from radar data.</p>
+
+  <form id="careerApplicationForm" class="fab-Form" novalidate>
+    <div class="fab-FormSection">
+      <div class="fab-FormField">
+        <label class="fab-Label fab-Label--required" for="firstName">First Name</label>
+        <input class="fab-TextInput" id="firstName" name="firstName" type="text">
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label fab-Label--required" for="lastName">Last Name</label>
+        <input class="fab-TextInput" id="lastName" name="lastName" type="text">
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label fab-Label--required" for="email">Email</label>
+        <input class="fab-TextInput" id="email" name="email" type="email">
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label fab-Label--required" for="phone">Phone</label>
+        <input class="fab-TextInput" id="phone" name="phone" type="tel">
+      </div>
+    </div>
+
+    <div class="fab-FormSection">
+      <div class="fab-FormField">
+        <label class="fab-Label fab-Label--required" for="resumeFileId">Resume</label>
+        <input class="fab-FileInput" id="resumeFileId" name="resumeFileId" type="file" accept=".pdf,.doc,.docx">
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label" for="linkedinUrl">LinkedIn Profile URL</label>
+        <input class="fab-TextInput" id="linkedinUrl" name="linkedinUrl" type="text">
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label" for="websiteUrl">Website, Blog, or Portfolio</label>
+        <input class="fab-TextInput" id="websiteUrl" name="websiteUrl" type="text">
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label" for="collegeId">College/University</label>
+        <input class="fab-TextInput" id="collegeId" name="collegeId" type="text">
+      </div>
+      <div class="fab-FormField">
+        <span class="fab-Label" id="educationLevelId-label">Highest Education Obtained</span>
+        <button type="button" class="fab-SelectToggle" id="educationLevelId" aria-haspopup="listbox" aria-expanded="false" aria-controls="educationLevelId-menu" aria-labelledby="educationLevelId-label">
+          <span class="fab-SelectToggle__content" data-placeholder="-Select-"></span>
+        </button>
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label" for="desiredPay">Desired Pay</label>
+        <input class="fab-TextInput" id="desiredPay" name="desiredPay" type="text">
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label" for="referredBy">Referred By</label>
+        <input class="fab-TextInput" id="referredBy" name="referredBy" type="text">
+      </div>
+    </div>
+
+    <div class="fab-FormSection">
+      <h2 class="fab-Text">Additional Questions</h2>
+      <div class="fab-FormField">
+        <span class="fab-Label fab-Label--required" id="customQuestion1-label">Are you legally eligible to work in the United States?</span>
+        <button type="button" class="fab-SelectToggle" id="customQuestion1" aria-haspopup="listbox" aria-expanded="false" aria-controls="customQuestion1-menu" aria-labelledby="customQuestion1-label">
+          <span class="fab-SelectToggle__content" data-placeholder="-Select-"></span>
+        </button>
+      </div>
+      <div class="fab-FormField">
+        <span class="fab-Label" id="genderId-label">Gender</span>
+        <button type="button" class="fab-SelectToggle" id="genderId" aria-haspopup="listbox" aria-expanded="false" aria-controls="genderId-menu" aria-labelledby="genderId-label">
+          <span class="fab-SelectToggle__content" data-placeholder="-Select-"></span>
+        </button>
+      </div>
+      <div class="fab-FormField">
+        <label class="fab-Label" for="customQuestion2">What radar or sensor data have you worked with?</label>
+        <textarea class="fab-Textarea" id="customQuestion2" name="customQuestion2" rows="4"></textarea>
+      </div>
+    </div>
+
+    <button type="submit" id="submitApplication" class="fab-Button fab-Button--primary">Submit Application</button>
+  </form>
+</div>
+
+<!-- Menus are portaled here, outside the form, like the real select. -->
+<ul class="fab-MenuList" id="educationLevelId-menu" role="listbox" hidden>
+  <li class="fab-MenuOption" role="option" aria-selected="false">High School</li>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Some College</li>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Bachelor's Degree</li>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Master's Degree</li>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Doctorate</li>
+</ul>
+<ul class="fab-MenuList" id="customQuestion1-menu" role="listbox" hidden>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Yes</li>
+  <li class="fab-MenuOption" role="option" aria-selected="false">No</li>
+</ul>
+<ul class="fab-MenuList" id="genderId-menu" role="listbox" hidden>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Male</li>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Female</li>
+  <li class="fab-MenuOption" role="option" aria-selected="false">Non-binary</li>
+</ul>
+
+<script>
+  const closeAll = () => {
+    for (const l of document.querySelectorAll(".fab-MenuList")) l.hidden = true;
+    for (const t of document.querySelectorAll(".fab-SelectToggle")) t.setAttribute("aria-expanded", "false");
+  };
+  // A click opens the menu under its button; picking an option shows it on the button and closes it.
+  for (const t of document.querySelectorAll(".fab-SelectToggle")) {
+    const menu = document.getElementById(t.getAttribute("aria-controls"));
+    t.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = menu.hidden;
+      closeAll();
+      if (open) {
+        const r = t.getBoundingClientRect();
+        menu.style.left = r.left + window.scrollX + "px";
+        menu.style.top = r.bottom + window.scrollY + "px";
+        menu.hidden = false;
+        t.setAttribute("aria-expanded", "true");
+      }
+    });
+    for (const o of menu.querySelectorAll("[role=option]")) {
+      o.addEventListener("click", (e) => {
+        e.stopPropagation();
+        for (const x of menu.querySelectorAll("[role=option]")) x.setAttribute("aria-selected", String(x === o));
+        t.querySelector(".fab-SelectToggle__content").textContent = o.textContent.trim();
+        closeAll();
+      });
+    }
+  }
+  document.addEventListener("click", closeAll);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); }, true);
+  // Submit shows the confirmation in place and never navigates.
+  const form = document.getElementById("careerApplicationForm");
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.innerHTML = "<h2>Application submitted</h2><p>Thanks for your interest in Kestrel Analytics. Your application was received and our team will be in touch.</p>";
+  });
+</script>
+</body>
+</html>

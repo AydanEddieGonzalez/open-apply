@@ -55,7 +55,148 @@
     return r.width > 0 || r.height > 0 || el.offsetParent !== null;
   };
 
+  // Button words, for finding an application area on unknown sites. Whole text only: "Apply filters"
+  // and "Submit a referral" aren't a form's submit button.
+  OA.SUBMIT_TEXT_RE = /^(submit|submit (my )?application|send application|apply|apply now|complete application|finish)!?$/i;
+  OA.NEXT_TEXT_RE = /^(next|continue|save (and|&) continue|next step)$/i;
+  // A box holding one of these is a header search, a newsletter, or a sign-in, not the application.
+  OA.DECOY_BUTTON_RE = /^(subscribe|sign up|search|sign in|log in|login|go)$/i;
+
+  // ---------------- Shadow roots and frames ----------------
+
+  // The document or open shadow root an element lives in. Ids and label[for] are looked up there:
+  // a field inside a web component's shadow root (or a same-origin iframe) has its label beside it.
+  OA.rootOf = (el) => el.getRootNode();
+  const byId = (el, id) => {
+    const r = OA.rootOf(el);
+    try {
+      return r.getElementById?.(id) ?? r.querySelector("#" + CSS.escape(id));
+    } catch {
+      return null;
+    }
+  };
+  const labelOf = (el) => {
+    if (!el.id) return null;
+    try {
+      return OA.rootOf(el).querySelector(`label[for="${CSS.escape(el.id)}"]`);
+    } catch {
+      return null;
+    }
+  };
+
+  // Every open shadow root under root (recursively), plus the document of each same-origin iframe
+  // under it and the roots inside those. A cross-origin frame throws or gives null, and is skipped.
+  OA.openRoots = (root) => {
+    const out = [];
+    const walk = (r) => {
+      for (const el of r.querySelectorAll("*")) {
+        if (el.shadowRoot) {
+          out.push(el.shadowRoot);
+          walk(el.shadowRoot);
+        }
+        if (el.tagName === "IFRAME") {
+          let doc = null;
+          try {
+            doc = el.contentDocument;
+          } catch {}
+          if (doc?.documentElement) {
+            out.push(doc);
+            walk(doc);
+          }
+        }
+      }
+    };
+    walk(root);
+    return out;
+  };
+
   // ---------------- Label detection ----------------
+
+  // Text that says what a field is, not just that it's required.
+  OA.isRealLabel = (text) => {
+    const t = (text || "").replace(/\s+/g, " ").trim();
+    return !!t && t.length <= 120 && !/^\*?\s*(\(?(required|optional)\)?)?\s*\*?$/i.test(t);
+  };
+  // Labels that mean nothing without their section ("Name" under "Emergency contact").
+  OA.GENERIC_LABEL_RE = /^(name|email|email address|phone|phone number|date|start|start date|end|end date|title|company|school)$/i;
+  OA.APPLICANT_HEADING_RE = /personal|contact (info|details|information)|your (info|details)|about you|applicant|candidate/i;
+  OA.SECTION_SEP = " \u00B7 ";
+  const isGenericLabel = (label) => OA.GENERIC_LABEL_RE.test((label || "").replace(/[*:]/g, "").replace(/\s+/g, " ").trim());
+  OA.withSection = (label, heading) => {
+    heading = (heading || "").replace(/\s+/g, " ").trim();
+    if (!heading || !isGenericLabel(label) || OA.APPLICANT_HEADING_RE.test(heading)) return label;
+    return `${heading}${OA.SECTION_SEP}${label}`;
+  };
+  // The heading of a label made by withSection ("" when there's none).
+  const SCHOOL_WORK_SECTION_RE = /\b(education|experience|employment|work history|school)\b/i;
+  const sectionOf = (label) => {
+    const i = (label || "").indexOf(OA.SECTION_SEP);
+    return i < 0 ? "" : label.slice(0, i);
+  };
+
+  const HEADING_SEL = "h1, h2, h3, h4, legend, [role='heading']";
+  const AREA_FIELD_SEL = "input:not([type='hidden']), textarea, select, [role='combobox'], [role='radiogroup'], [role='checkbox'], [role='switch']";
+  // A heading that titles the form rather than a section: "Apply for ...", or one naming the job.
+  OA.isTitleHeading = (text, jobTitle) => {
+    const t = (text || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const job = (jobTitle || "").replace(/\s+/g, " ").trim().toLowerCase();
+    return /^apply\b/.test(t) || (!!job && t.includes(job));
+  };
+  // The nearest heading before el inside the application area (generic.js keeps it in
+  // OA.applyArea, and the job title in OA.applyJobTitle): the last one before it in the closest box
+  // that has any. The area's leading heading (before its first field) is the form's title, not a
+  // section, when it reads like one: "Apply for ...", the job title, or the page's h1. There's no
+  // section without a known area.
+  function sectionHeading(el) {
+    const area = OA.applyArea;
+    if (!area || !area.contains(el)) return "";
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      const before = [...node.querySelectorAll(HEADING_SEL)].filter((h) => !h.contains(el) && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (before.length) {
+        const h = before[before.length - 1];
+        const first = area.querySelector(AREA_FIELD_SEL);
+        const text = OA.text(h);
+        const leading = first && h.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING;
+        if (leading && (h === h.ownerDocument.querySelector("h1") || OA.isTitleHeading(text, OA.applyJobTitle?.()))) return "";
+        return text;
+      }
+      if (node === area) break;
+    }
+    return "";
+  }
+  // Text right before el (its previous sibling, else its parent's), when it reads as a label.
+  function precedingText(el) {
+    const prev = el.previousElementSibling || el.parentElement?.previousElementSibling;
+    if (!prev || prev.matches("input, textarea, select") || prev.querySelector("input, textarea, select")) return "";
+    const forId = prev.tagName === "LABEL" && prev.getAttribute("for");
+    if (forId && forId !== el.id) return "";
+    const t = OA.text(prev);
+    return OA.isRealLabel(t) ? t : "";
+  }
+  // A checkbox or switch's words when nothing labels it: its own text (a role=checkbox holding
+  // "I agree to ..."), else the text right after it, up to the next field or line break. Agreement
+  // boxes are often written this way, and an unlabeled one would skip the consent check.
+  function toggleText(el) {
+    if (el.type !== "checkbox" && !/^(checkbox|switch)$/.test(el.getAttribute("role") || "")) return "";
+    const clean = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (el.tagName !== "INPUT") {
+      const own = clean(OA.text(el));
+      if (OA.isRealLabel(own.slice(0, 120))) return own;
+    }
+    let t = "";
+    for (let n = el.nextSibling; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && (n.tagName === "BR" || n.matches(AREA_FIELD_SEL) || n.querySelector(AREA_FIELD_SEL))) break;
+      if (n.nodeType === 1 || n.nodeType === 3) t += " " + (n.nodeType === 1 ? OA.text(n) : n.textContent);
+    }
+    t = clean(t);
+    return OA.isRealLabel(t.slice(0, 120)) ? t : "";
+  }
+  function describedBy(el) {
+    const ids = el.getAttribute("aria-describedby");
+    if (!ids) return "";
+    const t = ids.split(/\s+/).map((id) => OA.text(byId(el, id))).filter(Boolean).join(" ");
+    return OA.isRealLabel(t) && t.length <= 80 ? t : "";
+  }
 
   OA.labelFor = (el) => {
     const parts = [];
@@ -64,14 +205,10 @@
       if (t && !parts.includes(t)) parts.push(t);
     };
     if (el.getAttribute("aria-labelledby")) {
-      for (const id of el.getAttribute("aria-labelledby").split(/\s+/)) add(OA.text(document.getElementById(id)));
+      for (const id of el.getAttribute("aria-labelledby").split(/\s+/)) add(OA.text(byId(el, id)));
     }
-    if (el.id) {
-      try {
-        const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-        if (l) add(OA.text(l));
-      } catch {}
-    }
+    const forLabel = labelOf(el);
+    if (forLabel) add(OA.text(forLabel));
     const wrapLabel = el.closest("label");
     if (wrapLabel && !parts.length) add(OA.text(wrapLabel));
     add(el.getAttribute("aria-label"));
@@ -83,6 +220,20 @@
           ":scope > label, :scope > legend, :scope > [class*='label' i], :scope > [class*='question' i], :scope > [data-automation-id*='label' i]"
         );
         if (lab && !lab.contains(el)) add(OA.text(lab));
+      }
+    }
+    // Unknown sites: a lone "*" or "Required" isn't a label; look at the description, the text
+    // before the field, and the section heading.
+    if (OA.generic) {
+      if (parts.length && !OA.isRealLabel(parts.join(" ")) && parts.join(" ").length <= 120) parts.length = 0;
+      if (!parts.length) add(describedBy(el));
+      if (!parts.length) add(toggleText(el));
+      if (!parts.length) add(precedingText(el));
+      if (parts.length) {
+        const label = parts.join(" ");
+        const withHeading = isGenericLabel(label) ? OA.withSection(label, sectionHeading(el)) : label;
+        parts.length = 0;
+        parts.push(withHeading);
       }
     }
     if (!parts.length) add(el.getAttribute("placeholder"));
@@ -99,7 +250,7 @@
     const group = el.closest("[role='group'][aria-labelledby], fieldset");
     if (group) {
       const ids = group.getAttribute("aria-labelledby");
-      const t = ids ? ids.split(/\s+/).map((id) => OA.text(document.getElementById(id))).join(" ") : OA.text(group.querySelector(":scope > legend"));
+      const t = ids ? ids.split(/\s+/).map((id) => OA.text(byId(group, id))).join(" ") : OA.text(group.querySelector(":scope > legend"));
       if (t?.trim()) return t.replace(/\s+/g, " ").trim().slice(0, 500);
     }
     // Walk up: the closest label-like element (or heading) before the box that isn't a button word.
@@ -139,6 +290,8 @@
       if (el.closest("[data-oa-ui]") || el.dataset.oaClaimed) continue;
       const type = (el.type || "").toLowerCase();
       if (["hidden", "submit", "button", "reset", "image", "search"].includes(type)) continue;
+      // Unknown sites: a password box is never a question for the rules or the AI.
+      if (OA.generic && type === "password") continue;
       // Stand-ins a widget hides from everyone (react-select's "required" input next to each Greenhouse
       // dropdown): not a question of their own. Listing them doubled every dropdown in the checklist.
       if (el.getAttribute("aria-hidden") === "true" && el.tabIndex < 0 && type !== "file" && type !== "checkbox" && type !== "radio") continue;
@@ -210,7 +363,7 @@
     const legend = container.querySelector("legend");
     if (legend) return OA.text(legend);
     const lb = container.getAttribute("aria-labelledby");
-    if (lb) return OA.text(document.getElementById(lb));
+    if (lb) return OA.text(byId(container, lb));
     if (container.getAttribute("aria-label")) return container.getAttribute("aria-label");
     // Look at the container's previous sibling or parent label.
     let node = container;
@@ -224,10 +377,8 @@
   }
 
   function optionLabel(input) {
-    if (input.id) {
-      const l = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
-      if (l) return OA.text(l);
-    }
+    const l = labelOf(input);
+    if (l) return OA.text(l);
     const wrap = input.closest("label");
     if (wrap) return OA.text(wrap);
     if (input.getAttribute("aria-label")) return input.getAttribute("aria-label");
@@ -312,6 +463,39 @@
       }
     });
     return bestScore >= 0.5 ? best : -1;
+  };
+
+  // ---------------- Dates ----------------
+
+  OA.MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  // "June", "Jun", "Sept" -> 6, 6, 9. At least three letters, so "Ju" isn't a month.
+  const monthNumber = (name) => {
+    const n = String(name || "").toLowerCase().replace(/\.$/, "");
+    return n.length >= 3 ? OA.MONTHS.findIndex((m) => m.startsWith(n)) + 1 : 0;
+  };
+
+  // { y, m, d } from a date the profile or the AI wrote, d null when there's no day. Null for anything
+  // that isn't a real date ("ASAP", "Summer 2027", "Next week", February 30th).
+  OA.dateParts = (value) => {
+    const s = String(value ?? "").trim();
+    let y, m, d = null, x;
+    if ((x = s.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/))) [y, m, d] = [+x[1], +x[2], x[3] ? +x[3] : null];
+    else if ((x = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) [y, m, d] = [+x[3], +x[1], +x[2]];
+    else if ((x = s.match(/^(\d{1,2})\/(\d{4})$/))) [y, m] = [+x[2], +x[1]];
+    else if ((x = s.match(/^([a-z]+)\.?\s+(?:(\d{1,2}),?\s+)?(\d{4})$/i))) [y, m, d] = [+x[3], monthNumber(x[1]), x[2] ? +x[2] : null];
+    else return null;
+    if (!(m >= 1 && m <= 12) || y < 1900 || y > 2100) return null;
+    if (d !== null && !(d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate())) return null;
+    return { y, m, d };
+  };
+
+  const pad2 = (n) => String(n).padStart(2, "0");
+  // What a native <input type=date> ("YYYY-MM-DD", the 1st when there's no day) or type=month
+  // ("YYYY-MM") takes. Null when the value isn't a date.
+  OA.isoDate = (value, type) => {
+    const p = OA.dateParts(value);
+    if (!p) return null;
+    return type === "month" ? `${p.y}-${pad2(p.m)}` : `${p.y}-${pad2(p.m)}-${pad2(p.d ?? 1)}`;
   };
 
   // Asks the page-side helper (workday-main.js, Workday only) to call a widget's own React handler.
@@ -402,9 +586,10 @@
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     if (setter) setter.call(el, text);
     else el.value = text;
-    const input = el.tagName === "SELECT" ? new Event("input", { bubbles: true }) : new InputEvent("input", { bubbles: true, inputType: "insertText", data: text });
+    // composed: a field inside a shadow root lets the page's listeners outside it hear the events too.
+    const input = el.tagName === "SELECT" ? new Event("input", { bubbles: true, composed: true }) : new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text });
     el.dispatchEvent(input);
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
     if (commit) OA.leave(el);
   };
 
@@ -542,6 +727,295 @@
     return [...document.querySelectorAll(OPTION_SEL)].filter((o) => onScreen(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']"));
   }
 
+  // ---------------- ARIA widgets (unknown sites) ----------------
+
+  // Custom forms built from divs and buttons: a dropdown (role=combobox, or a button that opens a
+  // listbox), a radio group, a lone checkbox or switch. Each becomes a field of an existing kind, so
+  // the consent check, the rules, and the AI treat it like the native one. Only the generic adapter
+  // asks for these (its extraFields); the known sites' adapters handle their own widgets.
+  const ARIA_PLACEHOLDER_RE = /^(select|choose|please select|--)/i;
+  // A hidden form input inside a custom widget only carries its value: the widget is still the field.
+  const NATIVE_SEL = "input:not([type='hidden']), textarea, select";
+  // A composed Escape: heard by the page's listeners even from inside a shadow root.
+  const escape = (el) =>
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true }));
+  const isChecked = (el) => el.getAttribute("aria-checked") === "true";
+  const ariaText = (el) => OA.text(el) || (el.getAttribute("aria-label") || "").trim();
+  const idsText = (el, attr) =>
+    (el.getAttribute(attr) || "").split(/\s+/).filter(Boolean).map((id) => OA.text(byId(el, id))).filter(Boolean).join(" ");
+  const shownListboxes = (el) =>
+    [...new Set([document, OA.rootOf(el)])].flatMap((r) => [...r.querySelectorAll("[role='listbox']")]).filter((l) => OA.isVisible(l));
+
+  // The dropdown's own listbox while it's open: the one it names (aria-controls / aria-owns), else
+  // the nearest listbox that wasn't showing before it was pressed.
+  // The ids a widget names as its popup.
+  const idList = (el) => `${el.getAttribute("aria-controls") || ""} ${el.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean);
+  function ariaListbox(el, before) {
+    for (const id of idList(el)) {
+      const l = byId(el, id) || document.getElementById(id);
+      // Still showing while its trigger says closed: a close animation (MUI keeps it ~200ms), not open.
+      if (l) return OA.isVisible(l) && el.getAttribute("aria-expanded") !== "false" ? l : null;
+    }
+    if (!before) return null;
+    const r = el.getBoundingClientRect();
+    const dist = (l) => {
+      const b = l.getBoundingClientRect();
+      return Math.hypot(b.left - r.left, b.top - r.bottom);
+    };
+    const fresh = shownListboxes(el).filter((l) => !before.has(l));
+    return fresh.sort((a, b) => dist(a) - dist(b))[0] || null;
+  }
+  const listOptions = (list) =>
+    [...list.querySelectorAll("[role='option']")].filter((o) => OA.isVisible(o) && o.getAttribute("aria-disabled") !== "true");
+
+  // Opens the dropdown (unless it's already open: a second press would toggle it shut) and returns
+  // { list, options, before }, or null when no listbox showed up in time.
+  async function openAriaList(el) {
+    let list = ariaListbox(el, null);
+    let before = null;
+    if (!list) {
+      before = new Set(shownListboxes(el));
+      el.scrollIntoView?.({ block: "center" });
+      OA.press(el);
+      list = await OA.waitFor(() => ariaListbox(el, before), { timeout: 1500 });
+    }
+    if (!list) return null;
+    // Options can arrive a moment after the list itself.
+    await OA.waitFor(() => listOptions(list).length > 0, { timeout: 500, interval: 100 });
+    return { list, options: listOptions(list), before };
+  }
+  // Closes the menu. A list can stay mounted for its exit animation, so wait for it to go before
+  // pressing the trigger: pressing a closing menu's trigger opens it again.
+  const listGone = (list) => !list.isConnected || !OA.isVisible(list);
+  async function closeAriaList(el, list) {
+    if (!list || listGone(list)) return;
+    if (el.getAttribute("aria-expanded") !== "false") escape(el);
+    if (await OA.waitFor(() => listGone(list), { timeout: 400, interval: 50 })) return;
+    // Escape ignored and the trigger still says open: the trigger toggles it shut.
+    if (el.getAttribute("aria-expanded") !== "false") {
+      OA.press(el);
+      await OA.waitFor(() => listGone(list), { timeout: 400, interval: 50 });
+    }
+  }
+
+  function ariaSelect(el) {
+    const label = OA.labelFor(el);
+    const shown = () => OA.text(el);
+    const hasValue = () => !!shown() && !ARIA_PLACEHOLDER_RE.test(shown());
+    return {
+      id: tag(el), kind: "select", aria: true, label, name: el.getAttribute("name") || "", required: OA.isRequired(el, label), el,
+      options: null, // read lazily: opening a menu just to list fields would flash every dropdown
+      readOptions: async () => {
+        const open = await openAriaList(el);
+        if (!open) return [];
+        const texts = open.options.map(OA.text).filter(Boolean).slice(0, 80);
+        await closeAriaList(el, open.list);
+        return texts;
+      },
+      apply: async (value) => {
+        const open = await openAriaList(el);
+        if (!open) return false;
+        const texts = open.options.map(OA.text);
+        const idx = OA.matchOption(texts, Array.isArray(value) ? value[0] : value);
+        if (idx < 0) {
+          // No option means this: close the menu and leave the dropdown empty.
+          await closeAriaList(el, open.list);
+          return false;
+        }
+        const option = open.options[idx];
+        option.scrollIntoView?.({ block: "nearest" });
+        OA.press(option);
+        const want = OA.norm(texts[idx]);
+        const ok = !!(await OA.waitFor(() => OA.norm(shown()).includes(want), { timeout: 600, interval: 100 }));
+        await closeAriaList(el, open.list);
+        return ok;
+      },
+      hasValue,
+      shownText: () => (hasValue() ? shown() : ""),
+    };
+  }
+
+  function ariaRadioGroup(group) {
+    const radios = [...group.querySelectorAll("[role='radio']")].filter((r) => OA.isVisible(r));
+    if (!radios.length) return null;
+    const label = idsText(group, "aria-labelledby") || (group.getAttribute("aria-label") || "").trim() || OA.labelFor(group);
+    const checked = () => radios.find(isChecked);
+    return {
+      id: tag(group), kind: "radio", aria: true, label, name: "", required: OA.isRequired(group, label), el: group,
+      options: radios.map(ariaText),
+      apply: async (value) => {
+        const idx = OA.matchOption(radios.map(ariaText), Array.isArray(value) ? value[0] : value);
+        if (idx < 0) return false;
+        if (!isChecked(radios[idx])) OA.press(radios[idx]);
+        return !!(await OA.waitFor(() => isChecked(radios[idx]), { timeout: 400, interval: 100 }));
+      },
+      hasValue: () => !!checked(),
+      shownText: () => (checked() ? ariaText(checked()) : ""),
+    };
+  }
+
+  function ariaCheckbox(el) {
+    const label = OA.labelFor(el);
+    return {
+      id: tag(el), kind: "checkbox", single: true, aria: true, label, name: el.getAttribute("name") || "", required: OA.isRequired(el, label), el,
+      options: ["Yes", "No"],
+      apply: async (value) => {
+        const v = Array.isArray(value) ? value[0] : value;
+        const want = v === true || OA.matchOption(["Yes", "No"], v) === 0;
+        if (isChecked(el) !== want) OA.press(el);
+        return !!(await OA.waitFor(() => isChecked(el) === want, { timeout: 400, interval: 100 }));
+      },
+      hasValue: () => isChecked(el),
+      shownText: () => (isChecked(el) ? "Yes" : ""), // an unchecked box isn't an answer
+    };
+  }
+
+  // A toggle button that belongs to a native combobox (Headless UI: an input role=combobox with an
+  // arrow button beside it for the same listbox). The input is the field; collecting the button too
+  // would answer the question twice.
+  function togglesNativeCombo(el) {
+    if (el.parentElement?.querySelector(":scope > input[role='combobox']")) return true;
+    const ids = idList(el);
+    if (!ids.length) return false;
+    return [...OA.rootOf(el).querySelectorAll("input[aria-controls], input[aria-owns]")].some((i) => idList(i).some((id) => ids.includes(id)));
+  }
+
+  OA.ariaFields = (root = document) => {
+    const fields = [];
+    const seen = new Set();
+    const usable = (el) =>
+      !seen.has(el) &&
+      !el.matches(NATIVE_SEL) &&
+      !el.querySelector(NATIVE_SEL) &&
+      !el.parentElement?.closest("[role='combobox']") && // a combobox's own toggle button: the combobox is the field
+      !el.closest("[data-oa-ui]") &&
+      el.getAttribute("aria-disabled") !== "true" &&
+      !el.disabled &&
+      OA.isVisible(el);
+    for (const r of [root, ...OA.openRoots(root)]) {
+      for (const el of r.querySelectorAll("[role='combobox'], button[aria-haspopup='listbox']")) {
+        if (!usable(el) || togglesNativeCombo(el)) continue;
+        seen.add(el);
+        fields.push(ariaSelect(el));
+      }
+      for (const g of r.querySelectorAll("[role='radiogroup']")) {
+        if (!usable(g)) continue;
+        seen.add(g);
+        const f = ariaRadioGroup(g);
+        if (f) fields.push(f);
+      }
+      // Alone: not a choice inside a menu, list, or grid (a multi-select's options).
+      for (const el of r.querySelectorAll("[role='checkbox'], [role='switch']")) {
+        if (!usable(el) || el.closest("[role='listbox'], [role='menu'], [role='grid'], [role='tree'], [role='option'], [role='radiogroup']")) continue;
+        seen.add(el);
+        fields.push(ariaCheckbox(el));
+      }
+    }
+    return fields;
+  };
+
+  // ---------------- Month / Day / Year groups (unknown sites) ----------------
+
+  // Which part of a date a select or box is: by its options (twelve month names, 1-31, years), else by
+  // its name, id, placeholder, or aria-label, split into words ("startMonth" -> start, month).
+  const DATE_HINTS = { m: ["month", "mm", "mon"], d: ["day", "dd"], y: ["year", "yyyy", "yy"] };
+  const hintWords = (el) =>
+    ["name", "id", "placeholder", "aria-label"]
+      .map((a) => el.getAttribute(a) || "")
+      .join(" ")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z]+/);
+  const optionTexts = (sel) => [...sel.options].map((o) => o.text.trim()).filter(Boolean);
+  function datePartKind(el) {
+    if (el.tagName === "SELECT") {
+      const texts = optionTexts(el);
+      const nums = texts.filter((t) => /^\d+$/.test(t)).map(Number);
+      if (texts.filter(monthNumber).length >= 12) return "m";
+      if (texts.filter((t) => /^\d{4}$/.test(t)).length >= 2) return "y";
+      if (nums.length >= 28 && Math.max(...nums) <= 31) return "d";
+    }
+    const words = hintWords(el);
+    return Object.keys(DATE_HINTS).find((k) => DATE_HINTS[k].some((h) => words.includes(h))) || null;
+  }
+
+  // The option (or text) for one part's number. A month select that lists month names is matched by
+  // name only: JS-built ones often number their values from 0 (January = "0"), so value "6" is July.
+  // Otherwise by number in the option's text, then its value. A year box that takes 2 digits (YY,
+  // maxlength 2) gets 2.
+  function datePartValue(el, kind, n) {
+    if (el.tagName !== "SELECT") {
+      if (kind !== "y") return pad2(n);
+      return el.maxLength === 2 || hintWords(el).includes("yy") ? pad2(n % 100) : String(n);
+    }
+    const opts = [...el.options];
+    if (kind === "m" && opts.filter((x) => monthNumber(x.text.trim())).length >= 12) {
+      return opts.find((x) => monthNumber(x.text.trim()) === n)?.value ?? null;
+    }
+    const o = opts.find((x) => /^\d+$/.test(x.text.trim()) && +x.text.trim() === n) || opts.find((x) => x.value !== "" && /^\d+$/.test(x.value) && +x.value === n);
+    return o ? o.value : null;
+  }
+
+  // What a part shows, or "" while it's empty. A select counts only with a number or a month name
+  // picked: placeholders often carry a value too ("Month" = "-1", "Day" = "0").
+  const partText = (el) => {
+    if (el.tagName !== "SELECT") return (el.value || "").trim();
+    const t = el.options[el.selectedIndex]?.text.trim() || "";
+    return /^\d+$/.test(t) || monthNumber(t) ? t : "";
+  };
+
+  /**
+   * A date asked as three boxes side by side (Month / Day / Year selects or inputs, one parent and
+   * nothing else in it), as one text field. Its parts are tagged data-oa-claimed="date", so
+   * collectFields leaves them out and a later call finds the same group again.
+   */
+  OA.dateGroups = (root = document) => {
+    const fields = [];
+    const seen = new Set();
+    const controls = (node) => [...node.querySelectorAll("input, select, textarea")].filter((e) => !["hidden", "submit", "button", "reset", "image"].includes((e.type || "").toLowerCase()));
+    for (const r of [root, ...OA.openRoots(root)]) {
+      for (const first of r.querySelectorAll("select, input")) {
+        const box = first.parentElement;
+        if (!box || seen.has(box)) continue;
+        seen.add(box);
+        const parts = controls(box);
+        const partLike = (p) => p.parentElement === box && (p.tagName === "SELECT" || (p.tagName === "INPUT" && ["text", "number", "tel"].includes((p.type || "text").toLowerCase())));
+        if (parts.length !== 3 || !parts.every(partLike)) continue;
+        if (box.closest("[data-oa-ui]") || parts.some((p) => (p.dataset.oaClaimed && p.dataset.oaClaimed !== "date") || p.disabled || !OA.isVisible(p))) continue;
+        const byKind = {};
+        for (const p of parts) byKind[datePartKind(p)] = p;
+        if (!byKind.m || !byKind.d || !byKind.y) continue;
+        for (const p of parts) p.dataset.oaClaimed = "date";
+        const label = OA.labelFor(box);
+        const hasValue = () => parts.every((p) => !!partText(p));
+        fields.push({
+          id: tag(box), kind: "text", label, name: "", required: parts.some((p) => p.required) || OA.isRequired(box, label), el: box, els: parts,
+          apply: async (value) => {
+            const p = OA.dateParts(Array.isArray(value) ? value[0] : value);
+            if (!p || p.d === null) return false;
+            const want = { m: p.m, y: p.y, d: p.d };
+            // Every part must have its option before any is set: a half-filled date is worse than none.
+            if (["m", "y", "d"].some((k) => datePartValue(byKind[k], k, want[k]) === null)) return false;
+            // Month and year first: some sites rebuild the day list for them.
+            for (const k of ["m", "y", "d"]) {
+              const v = datePartValue(byKind[k], k, want[k]);
+              if (v === null) return false;
+              OA.setNativeValue(byKind[k], v);
+            }
+            return hasValue();
+          },
+          hasValue,
+          answerText: () => {
+            if (!hasValue()) return "";
+            const [m, d, y] = ["m", "d", "y"].map((k) => partText(byKind[k]));
+            return monthNumber(m) ? `${m} ${d}, ${y}` : `${m}/${d}/${y}`;
+          },
+        });
+      }
+    }
+    return fields;
+  };
+
   OA.uploadFile = async (input, file) => {
     const bin = atob(file.base64);
     const bytes = new Uint8Array(bin.length);
@@ -574,9 +1048,17 @@
     const el = field.el;
     switch (field.kind) {
       case "text":
-      case "textarea":
+      case "textarea": {
+        // A native date box takes only "YYYY-MM-DD" ("YYYY-MM" for month); typed text never lands.
+        if (field.inputType === "date" || field.inputType === "month") {
+          const iso = OA.isoDate(Array.isArray(value) ? value[0] : value, field.inputType);
+          if (!iso) return false;
+          OA.setNativeValue(el, iso);
+          return el.value === iso;
+        }
         OA.setNativeValue(el, Array.isArray(value) ? value.join(", ") : String(value));
         return true;
+      }
       case "select": {
         const opts = [...el.options];
         const idx = OA.matchOption(opts.map((o) => o.text.trim()), value);
@@ -708,26 +1190,27 @@
     { re: /veteran/i, get: (p) => p.veteran, eeo: true },
     { re: /disabilit/i, get: (p) => p.disability, eeo: true },
     { re: /\bgender\b|\bsex\b/i, get: (p) => p.gender, eeo: true },
-    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName },
-    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName },
-    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" ") },
+    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName, person: true },
+    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName, person: true },
+    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" "), person: true },
     // Before the email, phone, and link rules: "How did you hear about us? (LinkedIn, email,
     // referral)" asks for a source.
     { re: /how did you (hear|find|learn)|hear about|where did you (hear|find|see)|where you (saw|found|heard)|referral source|^source\b/i, get: (p) => p.howHeard },
-    { re: /e-?mail/i, get: (p) => p.email },
+    { re: /e-?mail/i, get: (p) => p.email, person: true },
     // "Mobile" / "Cell" only as a short label or next to "phone"/"number", not "mobile development" or "excellence".
     // Fields next to the phone/address ones that must not get the phone number or street address.
     { re: /phone (device )?type|device type/i, get: () => "Mobile" },
     { re: /country (phone )?code|phone (country )?code|dialing code/i, get: (p) => p.country },
     { re: /\bextension\b|^\s*ext\.?\s*\*?$/i, get: () => OA.SKIP },
     { re: /address line ?2|^\s*(apt|apartment|suite|unit)\b/i, get: (p) => p.address2 || OA.SKIP },
-    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone },
+    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone, person: true },
     { re: /linked\s?in/i, get: (p) => p.linkedin },
     { re: /github/i, get: (p) => p.github },
     { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github },
     { re: /relocat/i, get: (p) => p.willingToRelocate },
     { re: /salary|compensation|pay (expectation|requirement)|desired pay/i, get: (p) => p.salaryExpectation },
-    { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p) => p.startDate },
+    // Not a date inside an education or work entry ("Education · Start date").
+    { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p, label) => (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) ? undefined : p.startDate) },
     { re: /\bgpa\b|grade point/i, get: (p) => p.gpa },
     { re: /graduation (year)|grad(uation)? year|class of/i, get: (p) => p.gradYear },
     { re: /graduation|expected grad/i, get: (p) => [p.gradMonth, p.gradYear].filter(Boolean).join(" ") },
@@ -791,15 +1274,21 @@
     "i"
   );
 
+  // A section about someone else ("References · Email", "Supervisor · Phone").
+  // "Manager's details" is someone else's; a bare "Manager" is often the job title's.
+  const OTHER_PERSON_SECTION_RE = /\b(emergency|references?|referr\w*|supervisor|guardian|next of kin|spouse|parent|recruiter|hiring manager|manager['\u2019]s)\b/i;
+
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";
     const name = field.name || "";
-    if (OTHER_PERSON_RE.test(label)) return undefined;
+    if (OTHER_PERSON_RE.test(label) || OTHER_PERSON_SECTION_RE.test(sectionOf(label))) return undefined;
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
     for (const rule of RULES) {
       if (longLabel && !rule.eeo && !/sponsor|authori|18/.test(rule.re.source)) continue;
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
+        // A school's or employer's name, email, or phone ("Employment history · Phone") isn't the user's.
+        if (rule.person && SCHOOL_WORK_SECTION_RE.test(sectionOf(label))) return undefined;
         const v = rule.get(profile, label || name);
         if (v) return v;
         return undefined;
@@ -852,6 +1341,13 @@
   // What sites say once an application went through. Read from the whole page: a thank-you modal or
   // toast is often added at the end of <body>, past the first few thousand characters.
   OA.THANKS_RE = /thank(s| you) for (applying|your application|submitting)|application (has been |was )?(successfully )?(submitted|received|sent)|(we('|’)ve|we have) (successfully )?received your application|successfully (submitted|applied)|your application is (in|complete)/i;
+  // Unknown sites word it in more ways. Kept apart so the four supported sites keep THANKS_RE as is;
+  // "Thanks for your interest" counts only with a received / submitted after it (postings say it too).
+  OA.GENERIC_THANKS_RE = new RegExp(
+    OA.THANKS_RE.source + "|" +
+      /application has been received|we('ve| have) received your application|you('ve| have) successfully applied|thank(s| you) for your interest\b.{0,120}\b(received|submitted)|your application (has been|was) (sent|submitted|received)/.source,
+    "i"
+  );
   OA.pageText = () => (document.body?.innerText || "").slice(0, 60000);
   OA.saysThanks = (re = OA.THANKS_RE) => re.test(OA.pageText());
   // A thank-you in a pop-up over the form (Workday can show "Application Submitted" / "Congratulations"
@@ -862,5 +1358,7 @@
     );
 
   OA.registerAdapter = (a) => OA.adapters.push(a);
+  // The review gate for unknown sites: Autopilot may press Submit only where an adapter was written for the site.
+  OA.mayAutoSubmit = (adapterName, settings) => !!settings?.autoSubmit && adapterName !== "generic";
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");
 })();

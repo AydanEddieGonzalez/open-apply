@@ -1,0 +1,184 @@
+<!doctype html>
+<!-- Workable look-alike. Structure copied 2026-12-07 from a public Workable application form (the
+     hosted apply page): data-ui attributes, hashed "styles--" classes, labels wrapping a span id'd
+     *_label with aria-labelledby, role=radio wrappers around native radios, a role=checkbox privacy box
+     around a native checkbox, and an input role=combobox. Made-up company "Northwind Labs", made-up copy,
+     no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Engineer - Northwind Labs</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #20242a; }
+  .styles--3vx-H { max-width: 720px; margin: 0 auto; padding: 24px; }
+  .styles--QXNVJ { border-top: 1px solid #dde; padding: 16px 0; }
+  .styles--3aPac { display: grid; gap: 4px; margin: 12px 0; }
+  .styles--2e9Cp { font: inherit; padding: 6px 8px; }
+  .styles--1lKzl { display: block; }
+  .styles--2uZxz { display: inline-flex; margin-right: 16px; }
+  .styles--3muiL { display: inline-block; }
+  .styles--2N29s { position: relative; }
+  .styles--1x7Lk { position: absolute; z-index: 2; background: #fff; border: 1px solid #ccd; list-style: none; margin: 0; padding: 4px 0; width: 100%; }
+  .styles--1x7Lk li { padding: 6px 10px; cursor: pointer; }
+  .styles--1x7Lk li:hover { background: #eef; }
+</style>
+</head>
+<body>
+<div class="styles--3vx-H">
+  <h1>Data Engineer</h1>
+  <p>Northwind Labs builds forecasting tools for regional grocery chains.</p>
+
+  <form class="styles--2I-rr" data-ui="application-form" novalidate>
+    <div><span aria-hidden="true">*</span> Required fields</div>
+
+    <section data-ui="section" class="styles--QXNVJ">
+      <h2 id="section-0_section_name">Personal information</h2>
+      <div class="styles--1jc0L" data-ui="section-fields">
+        <label class="styles--3aPac">
+          <div><span id="firstname_label"><span>First name</span></span><span aria-hidden="true">*</span></div>
+          <div><input aria-required="true" id="firstname" data-ui="firstname" name="firstname" aria-labelledby="firstname_label" type="text" class="styles--2e9Cp"></div>
+        </label>
+        <label class="styles--3aPac">
+          <div><span id="lastname_label"><span>Last name</span></span><span aria-hidden="true">*</span></div>
+          <div><input aria-required="true" id="lastname" data-ui="lastname" name="lastname" aria-labelledby="lastname_label" type="text" class="styles--2e9Cp"></div>
+        </label>
+        <label class="styles--3aPac">
+          <div><span id="email_label"><span>Email</span></span><span aria-hidden="true">*</span></div>
+          <div><input aria-required="true" id="email" data-ui="email" name="email" aria-labelledby="email_label" type="email" class="styles--2e9Cp"></div>
+        </label>
+        <div class="styles--3aPac">
+          <div><span id="phone_label"><span>Phone</span></span><span>(Optional)</span></div>
+          <div data-ui="phone" class="styles--1EuHm">
+            <input aria-required="false" aria-labelledby="phone_label" id="input_phone" aria-describedby="phone_helper" name="phone" type="tel" class="styles--2e9Cp">
+          </div>
+          <span id="phone_helper">Include your country code if outside the US.</span>
+        </div>
+      </div>
+    </section>
+
+    <section data-ui="section" class="styles--QXNVJ">
+      <h2 id="section-1_section_name">Profile</h2>
+      <div class="styles--1jc0L" data-ui="section-fields">
+        <div class="styles--3aPac">
+          <div><span id="resume_label"><span>Resume</span></span><span aria-hidden="true">*</span></div>
+          <label role="button" for="input_files_input_r1" id="description_input_r1" aria-describedby="resume_label">Upload a file</label>
+          <span>or drag and drop here</span>
+          <input data-ui="resume" id="input_files_input_r1" type="file" aria-labelledby="resume_label description_input_r1" class="styles--1lKzl">
+        </div>
+        <label class="styles--3aPac">
+          <div><span id="CA_47143_label"><span>Why do you want to join Northwind Labs?</span></span><span aria-hidden="true">*</span></div>
+          <div><textarea aria-required="true" id="CA_47143" data-ui="CA_47143" name="CA_47143" aria-labelledby="CA_47143_label" class="styles--2e9Cp styles--3fKJu"></textarea></div>
+        </label>
+      </div>
+    </section>
+
+    <section data-ui="section" class="styles--QXNVJ">
+      <h2 id="section-2_section_name">Details</h2>
+      <div class="styles--1jc0L" data-ui="section-fields">
+        <label class="styles--3aPac">
+          <div><span id="CA_10626_label"><span>Notice period / availability</span></span><span>(Optional)</span></div>
+          <div><input aria-required="false" id="CA_10626" data-ui="CA_10626" name="CA_10626" aria-labelledby="CA_10626_label" type="text" class="styles--2e9Cp"></div>
+        </label>
+        <div class="styles--3aPac">
+          <div><span id="CA_10627_label"><span>Preferred work arrangement</span></span><span>(Optional)</span></div>
+          <div data-ui="CA_10627" class="styles--2N29s">
+            <label class="styles--2bW8g">
+              <input id="input_CA_10627_input" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="CA_10627_listbox" aria-autocomplete="list" aria-labelledby="CA_10627_label" placeholder="Select an option..." type="text" class="styles--2e9Cp" autocomplete="off">
+            </label>
+            <input type="hidden" name="CA_10627">
+            <ul id="CA_10627_listbox" role="listbox" class="styles--1x7Lk" hidden>
+              <li role="option" aria-selected="false" id="CA_10627_o1">Remote</li>
+              <li role="option" aria-selected="false" id="CA_10627_o2">Hybrid</li>
+              <li role="option" aria-selected="false" id="CA_10627_o3">On-site</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="styles--3aPac">
+          <div><span id="QA1_label"><span>Are you legally authorized to work in the United States?</span></span><span aria-hidden="true">*</span></div>
+          <fieldset role="radiogroup" data-ui="QA_11844074" aria-labelledby="QA1_label" class="styles--2-TzV">
+            <div data-ui="option" class="styles--2uZxz" aria-labelledby="QA1_label QA1_y_label" id="wrapper_QA1_y" role="radio" aria-checked="false">
+              <label><input aria-required="true" id="QA1_y" type="radio" name="QA_11844074" value="true" class="styles--2e9Cp"><span id="QA1_y_label">Yes</span></label>
+            </div>
+            <div data-ui="option" class="styles--2uZxz" aria-labelledby="QA1_label QA1_n_label" id="wrapper_QA1_n" role="radio" aria-checked="false">
+              <label><input aria-required="true" id="QA1_n" type="radio" name="QA_11844074" value="false" class="styles--2e9Cp"><span id="QA1_n_label">No</span></label>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="styles--3aPac">
+          <div><span id="QA2_label"><span>Will you now or in the future require visa sponsorship to work in the United States?</span></span><span aria-hidden="true">*</span></div>
+          <fieldset role="radiogroup" data-ui="QA_11844075" aria-labelledby="QA2_label" class="styles--2-TzV">
+            <div data-ui="option" class="styles--2uZxz" aria-labelledby="QA2_label QA2_y_label" id="wrapper_QA2_y" role="radio" aria-checked="false">
+              <label><input aria-required="true" id="QA2_y" type="radio" name="QA_11844075" value="true" class="styles--2e9Cp"><span id="QA2_y_label">Yes</span></label>
+            </div>
+            <div data-ui="option" class="styles--2uZxz" aria-labelledby="QA2_label QA2_n_label" id="wrapper_QA2_n" role="radio" aria-checked="false">
+              <label><input aria-required="true" id="QA2_n" type="radio" name="QA_11844075" value="false" class="styles--2e9Cp"><span id="QA2_n_label">No</span></label>
+            </div>
+          </fieldset>
+        </div>
+
+        <label class="styles--3aPac">
+          <div><span id="QA_11844076_label"><span>Tell us about a data pipeline you shipped end to end.</span></span><span aria-hidden="true">*</span></div>
+          <div><textarea aria-required="true" id="QA_11844076" data-ui="QA_11844076" name="QA_11844076" aria-labelledby="QA_11844076_label" class="styles--2e9Cp styles--3fKJu"></textarea></div>
+        </label>
+      </div>
+    </section>
+
+    <section data-ui="section" class="styles--QXNVJ">
+      <div class="styles--1C6Ij" data-ui="gdpr">
+        <label class="styles--2dcpC" data-ui="gdpr">
+          <div class="styles--3muiL" aria-labelledby="checkbox_label_g1" role="checkbox" aria-checked="false" id="g1">
+            <input type="checkbox" name="gdpr" class="styles--2e9Cp">
+          </div>
+          <span id="checkbox_label_g1">I have read, understand and accept the content of the <a href="#privacy">Privacy Notice</a> and consent to the processing of my data as part of this application.</span>
+        </label>
+      </div>
+    </section>
+
+    <button class="styles--10XMc" data-ui="apply-button" type="submit">Submit application</button>
+  </form>
+</div>
+
+<script>
+  const form = document.querySelector("[data-ui=application-form]");
+  // role=radio and role=checkbox wrappers mirror their native input, like the real form.
+  for (const input of form.querySelectorAll("input[type=radio], input[type=checkbox]")) {
+    input.addEventListener("change", () => {
+      for (const w of form.querySelectorAll("[role=radio], [role=checkbox]")) {
+        const inner = w.querySelector("input");
+        if (inner) w.setAttribute("aria-checked", String(inner.checked));
+      }
+    });
+  }
+  // The work arrangement combobox: click or typing opens the list, picking an option fills the input.
+  const combo = document.getElementById("input_CA_10627_input");
+  const list = document.getElementById("CA_10627_listbox");
+  const hidden = form.querySelector("input[name=CA_10627]");
+  const setOpen = (open) => { list.hidden = !open; combo.setAttribute("aria-expanded", String(open)); };
+  combo.addEventListener("click", () => setOpen(list.hidden));
+  combo.addEventListener("input", () => {
+    const q = combo.value.trim().toLowerCase();
+    for (const o of list.children) o.hidden = !!q && !o.textContent.toLowerCase().includes(q);
+    setOpen(true);
+  });
+  combo.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
+  for (const o of list.querySelectorAll("[role=option]")) {
+    o.addEventListener("click", () => {
+      for (const x of list.children) { x.setAttribute("aria-selected", String(x === o)); x.hidden = false; }
+      combo.value = o.textContent.trim();
+      hidden.value = combo.value;
+      combo.dispatchEvent(new Event("change", { bubbles: true }));
+      setOpen(false);
+    });
+  }
+  document.addEventListener("click", (e) => { if (!e.target.closest(".styles--2N29s")) setOpen(false); });
+  // Submit shows the confirmation in place and never navigates.
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.innerHTML = "<h2>Application submitted</h2><p>Your application has been received. Thank you for applying to Northwind Labs.</p>";
+  });
+</script>
+</body>
+</html>

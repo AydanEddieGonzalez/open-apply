@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- Custom company careers page look-alike (no <form> element). Structure written 2026-12-07 from known
+     patterns of hand-built company apply pages (div labels, section headings, a header search, a footer
+     newsletter); structure from known patterns, re-check live. Made-up company "Bluefin Robotics",
+     made-up copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controls Engineer, New Grad | Bluefin Robotics</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #1b2430; }
+  header, footer { display: flex; gap: 8px; align-items: center; padding: 12px 24px; background: #eef3f8; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px; }
+  .apply-panel { border: 1px solid #ccd6e0; border-radius: 8px; padding: 20px; }
+  .row { display: grid; gap: 4px; margin: 12px 0; }
+  .lbl { font-weight: 600; font-size: 14px; }
+  input, textarea { font: inherit; padding: 6px 8px; }
+  .switch { width: 44px; height: 24px; border-radius: 12px; border: 1px solid #889; background: #ddd; }
+  .switch[aria-checked="true"] { background: #2b7; }
+  .switch-row { display: flex; gap: 10px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Bluefin Robotics</strong>
+  <nav><a href="#jobs">Jobs</a> <a href="#life">Life at Bluefin</a></nav>
+  <div class="site-search">
+    <input type="search" name="q" placeholder="Search jobs" aria-label="Search jobs">
+    <button type="button" class="search-btn">Search</button>
+  </div>
+</header>
+
+<main>
+  <h1>Controls Engineer, New Grad</h1>
+  <section class="job-description">
+    <p>Bluefin Robotics builds autonomous survey boats for coastal mapping. Our controls team tunes the
+      guidance stack that keeps each hull on its line in rough water.</p>
+    <ul>
+      <li>Write and test control loops in C++ and Python</li>
+      <li>Run field trials from our harbor test site</li>
+    </ul>
+  </section>
+
+  <div id="apply" class="apply-panel">
+    <h2>Apply for this role</h2>
+
+    <h3>Personal Information</h3>
+    <div class="row"><div class="lbl">Name</div><input id="full-name" type="text" autocomplete="off"></div>
+    <div class="row"><div class="lbl">Email</div><input id="applicant-email" type="email" autocomplete="off"></div>
+    <div class="row"><div class="lbl">Phone</div><input id="applicant-phone" type="tel" autocomplete="off"></div>
+    <div class="row"><div class="lbl">Resume</div><input id="resume-upload" type="file" accept=".pdf,.doc,.docx"></div>
+
+    <h3>Education</h3>
+    <div class="row"><div class="lbl">School</div><input id="edu-school" type="text"></div>
+    <div class="row"><div class="lbl">Start date</div><input id="edu-start" type="text" placeholder="MM/YYYY"></div>
+
+    <h3>Emergency contact</h3>
+    <div class="row"><div class="lbl">Name</div><input id="ec-name" type="text"></div>
+    <div class="row"><div class="lbl">Phone</div><input id="ec-phone" type="tel"></div>
+
+    <h3>Availability</h3>
+    <div class="row"><div class="lbl">Available start date</div><input id="start-date" type="date"></div>
+    <div class="row switch-row">
+      <button type="button" id="work-auth-switch" class="switch" role="switch" aria-checked="false" aria-labelledby="work-auth-label"></button>
+      <span id="work-auth-label">I am legally authorized to work in the United States</span>
+    </div>
+
+    <h3>One question</h3>
+    <div class="row"><div class="lbl">What would you build first on a survey boat?</div><textarea id="build-first" rows="4"></textarea></div>
+
+    <button type="button" id="send-app" class="btn-primary">Submit application</button>
+  </div>
+</main>
+
+<footer>
+  <div class="newsletter">
+    <span>Get new Bluefin jobs by email</span>
+    <input type="email" id="newsletter-email" name="newsletter" placeholder="Email address">
+    <button type="button">Subscribe</button>
+  </div>
+</footer>
+
+<script>
+  // Switches flip aria-checked on click, like the real widget.
+  for (const s of document.querySelectorAll("[role=switch]")) {
+    s.addEventListener("click", () => s.setAttribute("aria-checked", String(s.getAttribute("aria-checked") !== "true")));
+  }
+  // Submit replaces the panel with a confirmation and never navigates.
+  document.getElementById("send-app").addEventListener("click", () => {
+    document.getElementById("apply").innerHTML = "<h2>All set</h2><p>Thanks for your interest in Northwind Labs. We got everything you submitted, and our team reads every one.</p>";
+  });
+</script>
+</body>
+</html>

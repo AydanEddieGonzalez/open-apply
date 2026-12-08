@@ -1,0 +1,23 @@
+{
+  "system": "Jobvite",
+  "copied": "2026-12-07",
+  "page": "jobvite.html",
+  "area": "#jv-apply-form",
+  "submit": "#jv-apply-submit",
+  "thanks": "Thank you for applying",
+  "covers": ["date-three-part"],
+  "fields": [
+    { "sel": "#jv-field-fname", "label": "First Name", "kind": "text", "expect": "Aydan", "source": "rule" },
+    { "sel": "#jv-field-lname", "label": "Last Name", "kind": "text", "expect": "Gonzalez", "source": "rule" },
+    { "sel": "#jv-field-email", "label": "Email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#jv-field-phone", "label": "Phone", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#jv-field-resume", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "#jv-field-company", "label": "Current Company", "kind": "text", "expect": "IPick.AI", "source": "rule" },
+    { "sel": "#jv-start-group", "label": "Earliest Start Date", "kind": "date", "expect": "06/01/2027", "source": "rule",
+      "parts": { "#jv-start-month": "June", "#jv-start-day": "1", "#jv-start-year": "2027" } },
+    { "sel": "#jv-field-age", "label": "at least 18", "kind": "select", "expect": "leave", "source": "user" },
+    { "sel": "#jv-field-sponsor", "label": "require sponsorship", "kind": "select", "expect": "No", "source": "rule" },
+    { "sel": "#jv-field-why", "label": "draws you to outdoor retail", "kind": "textarea", "expect": "I lead weekend hiking trips and like retail tech.", "source": "ai" },
+    { "sel": "#jv-field-gender", "label": "Gender", "kind": "select", "expect": "Decline to self-identify", "source": "rule" }
+  ]
+}

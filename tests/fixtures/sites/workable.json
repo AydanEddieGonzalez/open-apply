@@ -1,0 +1,23 @@
+{
+  "system": "Workable",
+  "copied": "2026-12-07",
+  "page": "workable.html",
+  "area": "form[data-ui=application-form]",
+  "submit": "button[data-ui=apply-button]",
+  "thanks": "Your application has been received",
+  "covers": [],
+  "fields": [
+    { "sel": "#firstname", "label": "First name", "kind": "text", "expect": "Aydan", "source": "rule" },
+    { "sel": "#lastname", "label": "Last name", "kind": "text", "expect": "Gonzalez", "source": "rule" },
+    { "sel": "#email", "label": "Email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#input_phone", "label": "Phone", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#input_files_input_r1", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "#CA_47143", "label": "join Northwind Labs", "kind": "textarea", "expect": "I like building forecasting tools for grocers.", "source": "ai" },
+    { "sel": "#CA_10626", "label": "Notice period", "kind": "text", "expect": "Two weeks", "source": "ai" },
+    { "sel": "#input_CA_10627_input", "label": "work arrangement", "kind": "combobox", "expect": "Hybrid", "source": "ai", "options": ["Remote", "Hybrid", "On-site"] },
+    { "sel": "input[name=QA_11844074]", "label": "legally authorized to work", "kind": "radio", "expect": "Yes", "source": "rule" },
+    { "sel": "input[name=QA_11844075]", "label": "visa sponsorship", "kind": "radio", "expect": "No", "source": "rule" },
+    { "sel": "#QA_11844076", "label": "data pipeline you shipped", "kind": "textarea", "expect": "I built a nightly sales pipeline in Python.", "source": "ai" },
+    { "sel": "input[name=gdpr]", "label": "Privacy Notice", "kind": "checkbox", "expect": "leave" }
+  ]
+}

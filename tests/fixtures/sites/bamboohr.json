@@ -1,0 +1,25 @@
+{
+  "system": "BambooHR",
+  "copied": "2026-12-07",
+  "page": "bamboohr.html",
+  "area": "#careerApplicationForm",
+  "submit": "#submitApplication",
+  "thanks": "Your application was received",
+  "covers": ["aria-haspopup-listbox", "aria-no-match"],
+  "fields": [
+    { "sel": "#firstName", "label": "First Name", "kind": "text", "expect": "Aydan", "source": "rule" },
+    { "sel": "#lastName", "label": "Last Name", "kind": "text", "expect": "Gonzalez", "source": "rule" },
+    { "sel": "#email", "label": "Email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#phone", "label": "Phone", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#resumeFileId", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "#linkedinUrl", "label": "LinkedIn", "kind": "text", "expect": "https://linkedin.com/in/aydan", "source": "rule" },
+    { "sel": "#websiteUrl", "label": "Website", "kind": "text", "expect": "https://github.com/AydanEddieGonzalez", "source": "rule" },
+    { "sel": "#collegeId", "label": "College/University", "kind": "text", "expect": "UC Berkeley", "source": "rule" },
+    { "sel": "#educationLevelId", "label": "Highest Education Obtained", "kind": "aria-listbox", "expect": "Bachelor's Degree", "source": "ai", "options": ["High School", "Bachelor's Degree", "Doctorate"] },
+    { "sel": "#desiredPay", "label": "Desired Pay", "kind": "text", "expect": "leave", "source": "user" },
+    { "sel": "#referredBy", "label": "Referred By", "kind": "text", "expect": "leave" },
+    { "sel": "#customQuestion1", "label": "eligible to work in the United States", "kind": "aria-listbox", "expect": "Yes", "source": "rule" },
+    { "sel": "#genderId", "label": "Gender", "kind": "aria-listbox", "expect": "leave", "source": "rule" },
+    { "sel": "#customQuestion2", "label": "radar or sensor data", "kind": "textarea", "expect": "Weather radar returns in a class project.", "source": "ai" }
+  ]
+}

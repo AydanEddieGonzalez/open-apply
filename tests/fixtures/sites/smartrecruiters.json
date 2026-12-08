@@ -1,0 +1,21 @@
+{
+  "system": "SmartRecruiters",
+  "copied": "2026-12-07",
+  "page": "smartrecruiters.html",
+  "area": "#oc-apply-form",
+  "submit": "#oc-submit",
+  "thanks": "Your application has been submitted",
+  "covers": ["shadow-root"],
+  "fields": [
+    { "sel": "spl-input[name=firstName] input", "label": "First name", "kind": "text", "expect": "Aydan", "source": "rule" },
+    { "sel": "spl-input[name=lastName] input", "label": "Last name", "kind": "text", "expect": "Gonzalez", "source": "rule" },
+    { "sel": "spl-input[name=email] input", "label": "Email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "spl-input[name=confirmEmail] input", "label": "Confirm your email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "spl-input[name=phoneNumber] input", "label": "Phone number", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "spl-dropzone[name=resume] input", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "spl-input[name=linkedin] input", "label": "LinkedIn", "kind": "text", "expect": "https://linkedin.com/in/aydan", "source": "rule" },
+    { "sel": "spl-select[name=q-auth] select", "label": "legally authorized to work", "kind": "select", "expect": "Yes", "source": "rule" },
+    { "sel": "spl-textarea[name=hiringMessage] textarea", "label": "Message to the hiring team", "kind": "textarea", "expect": "I keep clinic data clean and on time.", "source": "ai" },
+    { "sel": "spl-checkbox[name=privacy] input", "label": "privacy policy", "kind": "checkbox", "expect": "leave" }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "system": "iCIMS",
+  "copied": "2026-12-07",
+  "page": "icims.html",
+  "frames": ["careers-frame.html"],
+  "area": "#ic-apply-form",
+  "submit": "#ic-submit",
+  "thanks": "Your application has been received",
+  "covers": ["same-origin-iframe", "label-describedby"],
+  "fields": [
+    { "sel": "[id='PersonProfileFields.FirstName']", "label": "First Name", "kind": "text", "expect": "Aydan", "source": "rule" },
+    { "sel": "[id='PersonProfileFields.LastName']", "label": "Last Name", "kind": "text", "expect": "Gonzalez", "source": "rule" },
+    { "sel": "[id='PersonProfileFields.Email']", "label": "Email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "[id='PersonProfileFields.PhoneNumber']", "label": "Phone Number", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "[id='PersonProfileFields.Resume']", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "[id='PersonProfileFields.School']", "label": "School", "kind": "text", "expect": "UC Berkeley", "source": "rule" },
+    { "sel": "#rcf3048", "label": "graduation year", "kind": "text", "expect": "2030", "source": "rule" },
+    { "sel": "iframe#careers_frame >>> [id='QuestionField.Auth']", "label": "legally authorized to work", "kind": "select", "expect": "Yes", "source": "rule" },
+    { "sel": "iframe#careers_frame >>> [id='QuestionField.Sponsor']", "label": "require sponsorship", "kind": "select", "expect": "No", "source": "rule" },
+    { "sel": "iframe#careers_frame >>> [id='QuestionField.Routing']", "label": "route planning software", "kind": "textarea", "expect": "I used OR-Tools for a delivery routing class project.", "source": "ai" }
+  ]
+}

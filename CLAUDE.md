@@ -37,6 +37,7 @@ src/content/core.js        global `OA` namespace: field collection, label detect
 src/content/workday-main.js  Workday only, "world": "MAIN": calls Workday's React handlers (search box onKeyDown, option onClick) on request
 src/content/sections.js    repeatable sections engine (work experience / education): config-driven "Add another" + per-entry fill
 src/content/adapters/*.js  one adapter per site, registered via OA.registerAdapter()
+src/content/adapters/generic.js  the fallback for any other site ("Try it anyway"): finds the application area, see Unknown sites
 src/content/content.js     fill pipeline, submit detection, answer learning, queue auto-run, side panel messages
                            (progress, results, and problems go to the side panel, not the page)
 src/content/submitted.js   the one on-page pop-up: "Application sent" after a confirmed submit (shadow DOM),
@@ -84,6 +85,10 @@ tests/tokens.test.mjs      effort per provider, the cached candidate block, JSON
 tests/letters.test.mjs     cover letter templates: options, prompts, assembly, header detection, every template's PDF
 tests/tracker.test.mjs     tracker stages, job paths, flow chart data, pipeline summary
 tests/e2e.py               Playwright: loads the extension in Chromium against a local HTTPS mock server
+tests/generic.test.mjs     the generic adapter's safety rules (no auto-submit, button words, labels, dates, thank-you text)
+tests/sites.test.mjs       the look-alike pages and answer keys stay well-formed, cover every case, and hold no real names
+tests/generic_bench.py     Playwright benchmark: generic autofill on each look-alike page, scored against its key
+tests/fixtures/sites/      look-alike pages of other ATSs (<page>.html + <page>.json key) and floors.json (the bench's minimums)
 ```
 
 ### Content scripts
@@ -112,6 +117,23 @@ Each adapter in `src/content/adapters/` implements:
 - Optional: `afterResumeUploadDelay` (ms to wait for the site's resume parser), `multiStep`, `nextButton()`, `isReviewStep()`, `needsSignIn()` (Workday)
 
 To add a site: write the adapter, add it to `manifest.json` (matches + js), add it to `CONTENT_FILES`, and add its host to `isSupportedHost()` in `background.js`.
+
+### Unknown sites (generic adapter)
+Design: `docs/superpowers/specs/2026-12-07-generic-sites-design.md`. `generic.js` runs on any site no adapter knows. `OA.generic` is true there, and turns on its extra rules in core.js.
+- **Application area** (`findArea`, exposed as `bestArea()`; `formRoot()` returns it): a `<form>` or any box with 3+ fields and a Submit / Next button. The box with the most fields wins (a `<form>` over a `<div>` with as many, else the deepest). A box is out when it holds:
+  - a decoy button (`OA.DECOY_BUTTON_RE`: Search, Subscribe, Sign in, ...; an icon-only button counts by its `aria-label` or `title`);
+  - a search region (`role="search"` or `type="search"`), unless the box holds a real application beside it (a form's own School search box doesn't knock out the form);
+  - a shown password box (a hidden "create an account" part doesn't count).
+- No such box: the biggest `<form>` with 3+ shown fields and no decoy (a one-page "apply and create a password" form). Password boxes are never collected on unknown sites, so they never reach the rules or the AI.
+- It's cached and reset by a MutationObserver, with a 2s safety net for shadow roots and iframes.
+- **Reach:** open shadow roots and same-origin iframes (`OA.openRoots`), ARIA widgets (`OA.ariaFields`: comboboxes, listbox buttons, radio groups, checkboxes, switches; they get the same `OA.isConsentField` check as native fields), and dates (`OA.isoDate` for native inputs, `OA.dateGroups` + `OA.dateParts` for Month / Day / Year groups). Date groups are collected first so their parts aren't collected again.
+- **Labels** (generic only, in `OA.labelFor`): a lone "*" or "Required" isn't a label (`OA.isRealLabel`). Then `aria-describedby`, then for a checkbox or switch its own text or the text right after it (`toggleText`: agreement boxes are often written that way, and must hit the consent check), then the text right before the field. A bare "Name" or "Email" gets its section heading (`OA.withSection`: "Emergency contact · Name"), unless the heading is the applicant's own. The area's leading heading is the form's title, not a section, when it's the page's h1, starts with "Apply", or holds the job title (`OA.isTitleHeading`). Fields under another person's section (references, emergency contact, recruiter, hiring manager, "Manager's details") get no rule value, and a name, email, or phone under an education or work section isn't the user's.
+- **Confirmation:** `OA.GENERIC_THANKS_RE`, but only when the thank-you text is new since the form was last seen and the form (or its Submit) stays gone for two looks 1s apart. A thank-you dialog counts at once.
+- **Review gate:** Autopilot never auto-submits here, whatever `autoSubmit` says (`OA.mayAutoSubmit`). The side panel's two-press Submit still works.
+- `goToApplication()` only clicks an "Apply" link or a plain button outside any form, never a form's own submit.
+- No `multiStep` and no `nextButton()`: unknown sites are filled one step at a time.
+
+**Benchmark:** `tests/generic_bench.py` opens each page in `tests/fixtures/sites/` at a host no adapter knows, injects the content scripts like "Try it anyway", and mocks the AI with the key's answers. It scores found, labels, filled, wrong, area, submit, confirmed, and that the page didn't send itself, against `floors.json`. A wrong fill is worse than an empty field: every page has `maxWrong: 0`. Fixtures are look-alikes with made-up companies; each header comment names the system and the date its structure was copied. Never commit a real page.
 
 ### Fill pipeline (`fillPage` in content.js)
 1. Tailor the resume if `autoTailor` is on and no tailored PDF exists for this job.
@@ -230,6 +252,8 @@ Read-modify-write goes through `withLock` in `storage.js` (the Web Locks API, sh
 ```bash
 npm test                                   # unit tests (node --test tests/*.test.mjs)
 python3 tests/e2e.py                       # e2e; needs `pip install playwright` + chromium
+python3 tests/generic_bench.py             # unknown-site benchmark; --only PAGE for one page, --update-floors to raise floors.json
+                                           # (floors only go up, maxWrong only down). On Windows run `python`, not `python3`
 python3 tests/render_icons.py              # regenerate src/icons/icon{16,48,128}.png and store/assets/icon-store-128.png from src/icons/logo.svg
 npm run package                            # dist/open-apply-<version>.zip for the Chrome Web Store (refuses while docs/privacy.html says CONTACT_EMAIL)
 python3 store/make_assets.py               # store screenshots + promo tile (made-up profile, reuses the e2e mock server)
@@ -260,10 +284,14 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 6. Add e2e mocks for Ashby and Workday, and an OpenAI/Gemini mock (including the PDF file part for resume parsing).
 7. Verify the community feed URLs in `DEFAULT_SETTINGS.jobFeeds` each season; the repos rename yearly (they're editable in Settings → Job lists).
 8. **Inbox check live test.** Two things are owner-verified only from a DevTools console so far, not from the extension itself: that the service worker's `fetch` with `credentials: "include"` carries the Gmail cookies (feed and print view), and that reading the feed and print view leaves emails unread. Check both from a loaded extension with a real account.
-9. Chrome Web Store: the submission material is in place (`store/`, `docs/privacy.html`, `npm run package`). First listing goes in **Unlisted**, then Public once it holds up on real sites. Before submitting: put the owner's OpenApply contact email in `docs/privacy.html` (replacing `CONTACT_EMAIL`) and turn on GitHub Pages (branch `main`, folder `/docs`).
+9. **Unknown sites** (generic adapter):
+   - Outlines don't show inside shadow roots (`content.css` only styles the page), and the side panel's "Show me" (`reveal`) can't find fields in shadow roots or iframes.
+   - Multi-step forms are filled one step at a time: the user presses Next, then Autofill again.
+   - Only the Workable fixture and the first steps of Jobvite and Oracle were copied from live pages. The rest were built from known patterns (each header says which); re-check them against live sites.
+10. Chrome Web Store: the submission material is in place (`store/`, `docs/privacy.html`, `npm run package`). First listing goes in **Unlisted**, then Public once it holds up on real sites. Before submitting: put the owner's OpenApply contact email in `docs/privacy.html` (replacing `CONTACT_EMAIL`) and turn on GitHub Pages (branch `main`, folder `/docs`).
 
 ## Conventions
 - Plain modern JS, no TypeScript, no framework. 2-space indent, double quotes, semicolons.
 - Keep UI copy short and conversational. Avoid em dashes in user-facing text and docs (owner preference).
 - Every new AI feature: put the prompt in `prompts.js` with `TRUTH_RULE`, route it through `complete`/`completeJSON`, and store results in per-job artifacts.
-- Run `npm test` and `python3 tests/e2e.py` before committing. Extend e2e when you touch fill logic.
+- Run `npm test` and `python3 tests/e2e.py` before committing, plus `python3 tests/generic_bench.py` when you touch core.js or generic.js. Extend e2e when you touch fill logic.

@@ -1,0 +1,151 @@
+<!doctype html>
+<!-- ARIA edge cases: a bench page for ARIA widget edge cases, written 2026-12-07 from known library patterns (not one
+     ATS): dropdowns whose listbox stays mounted ~200ms after closing (MUI's Popover exit transition),
+     a Headless UI-style combobox (an input role=combobox plus a sibling toggle button for the same
+     listbox), a div role=combobox wrapping its own toggle button, and a switch that carries a hidden
+     form input. Made-up company "Northwind Labs", made-up copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Engineer - Northwind Labs Careers</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #1b2430; }
+  form { max-width: 720px; margin: 0 auto; padding: 24px; }
+  .row { display: grid; gap: 4px; margin: 12px 0; position: relative; }
+  .label { font-weight: 600; font-size: 14px; }
+  input { font: inherit; padding: 6px 8px; }
+  .toggle { border: 1px solid #888; padding: 6px 8px; min-height: 20px; text-align: left; background: #fff; }
+  .value:empty::before { content: attr(data-placeholder); color: #777; }
+  .menu { border: 1px solid #ccc; list-style: none; margin: 0; padding: 4px 0; background: #fff; }
+  .menu li { padding: 6px 10px; cursor: pointer; }
+  .menu.closing { opacity: 0; transition: opacity 200ms; }
+  .box { display: flex; gap: 4px; }
+  .arrow { width: 28px; min-height: 28px; border: 1px solid #888; background: #eee; }
+  .combo { display: flex; justify-content: space-between; border: 1px solid #888; padding: 6px 8px; min-height: 20px; cursor: pointer; }
+  .switch { width: 44px; height: 24px; border-radius: 12px; border: 1px solid #889; background: #ddd; display: inline-block; }
+  .switch[aria-checked="true"] { background: #2b7; }
+</style>
+</head>
+<body>
+<form id="edge-form" novalidate>
+  <h1>Data Engineer</h1>
+  <div class="row"><label class="label" for="full-name">Full name</label><input id="full-name" type="text"></div>
+  <div class="row"><label class="label" for="email">Email</label><input id="email" type="email"></div>
+  <div class="row"><label class="label" for="phone">Phone</label><input id="phone" type="tel"></div>
+
+  <!-- MUI-style: the listbox fades out and stays mounted 200ms after a pick or Escape. -->
+  <div class="row">
+    <span class="label" id="edu-label">Highest level of education</span>
+    <button type="button" class="toggle slow" id="edu" aria-haspopup="listbox" aria-expanded="false" aria-controls="edu-menu" aria-labelledby="edu-label"><span class="value" data-placeholder="Select"></span></button>
+    <ul class="menu" id="edu-menu" role="listbox" hidden>
+      <li role="option">High School</li>
+      <li role="option">Bachelor's Degree</li>
+      <li role="option">Master's Degree</li>
+    </ul>
+  </div>
+  <div class="row">
+    <span class="label" id="sponsor-label">Will you require visa sponsorship?</span>
+    <button type="button" class="toggle slow" id="sponsor" aria-haspopup="listbox" aria-expanded="false" aria-controls="sponsor-menu" aria-labelledby="sponsor-label"><span class="value" data-placeholder="Select"></span></button>
+    <ul class="menu" id="sponsor-menu" role="listbox" hidden>
+      <li role="option">Yes</li>
+      <li role="option">No</li>
+    </ul>
+  </div>
+
+  <!-- Headless UI-style: the input is the combobox; the button next to it opens the same listbox. -->
+  <div class="row">
+    <label class="label" for="country">Country</label>
+    <div class="box" id="country-box">
+      <input id="country" type="text" role="combobox" aria-expanded="false" aria-controls="country-list" autocomplete="off">
+      <button type="button" class="arrow" id="country-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="country-list" tabindex="-1"></button>
+    </div>
+    <ul class="menu" id="country-list" role="listbox" hidden>
+      <li role="option">Canada</li>
+      <li role="option">United States</li>
+      <li role="option">Mexico</li>
+    </ul>
+  </div>
+
+  <!-- A div combobox with its own toggle button inside it. -->
+  <div class="row">
+    <span class="label" id="arr-label">Preferred work arrangement</span>
+    <div class="combo" id="arrangement" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="arr-menu" aria-labelledby="arr-label">
+      <span class="value" data-placeholder="Select"></span>
+      <button type="button" class="arrow" aria-haspopup="listbox" aria-controls="arr-menu" tabindex="-1"></button>
+    </div>
+    <ul class="menu" id="arr-menu" role="listbox" hidden>
+      <li role="option">Remote</li>
+      <li role="option">Hybrid</li>
+      <li role="option">On-site</li>
+    </ul>
+  </div>
+
+  <!-- A switch that keeps its value in a hidden form input. -->
+  <div class="row">
+    <span class="switch" id="auth-switch" role="switch" tabindex="0" aria-checked="false" aria-labelledby="auth-label"><input type="hidden" name="authorized" value="false"></span>
+    <span id="auth-label">I am legally authorized to work in the United States</span>
+  </div>
+
+  <button type="submit" id="edge-submit">Submit application</button>
+</form>
+
+<script>
+  const form = document.getElementById("edge-form");
+  // A dropdown: trigger toggles, an option shows its text and closes. slow: the closed list stays
+  // mounted (fading out) for 200ms, and a press on the trigger meanwhile opens it again.
+  function dropdown(trigger, list, show, slow) {
+    let timer = null;
+    const isOpen = () => trigger.getAttribute("aria-expanded") === "true";
+    const open = () => {
+      clearTimeout(timer);
+      list.classList.remove("closing");
+      list.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+    };
+    const close = () => {
+      trigger.setAttribute("aria-expanded", "false");
+      clearTimeout(timer);
+      if (!slow) { list.hidden = true; return; }
+      list.classList.add("closing");
+      timer = setTimeout(() => { list.hidden = true; list.classList.remove("closing"); }, 200);
+    };
+    trigger.addEventListener("click", (e) => { e.stopPropagation(); isOpen() ? close() : open(); });
+    for (const o of list.querySelectorAll("[role=option]")) {
+      o.addEventListener("click", (e) => { e.stopPropagation(); show(o.textContent.trim()); close(); });
+    }
+    document.addEventListener("click", () => { if (isOpen()) close(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && isOpen()) close(); }, true);
+    return { open, close, isOpen };
+  }
+  for (const id of ["edu", "sponsor"]) {
+    const t = document.getElementById(id);
+    dropdown(t, document.getElementById(t.getAttribute("aria-controls")), (v) => (t.querySelector(".value").textContent = v), true);
+  }
+  // Headless UI combobox: clicking the input or the button opens the list; typing filters it.
+  const country = document.getElementById("country");
+  const cList = document.getElementById("country-list");
+  const cDrop = dropdown(country, cList, (v) => { country.value = v; country.dispatchEvent(new Event("change", { bubbles: true })); }, false);
+  document.getElementById("country-toggle").addEventListener("click", (e) => { e.stopPropagation(); cDrop.isOpen() ? cDrop.close() : cDrop.open(); });
+  country.addEventListener("input", () => {
+    cDrop.open();
+    const q = country.value.toLowerCase();
+    for (const o of cList.querySelectorAll("[role=option]")) o.hidden = !o.textContent.toLowerCase().includes(q);
+  });
+  // Div combobox: a click anywhere on it (the inner button too) toggles the list.
+  const arr = document.getElementById("arrangement");
+  dropdown(arr, document.getElementById("arr-menu"), (v) => (arr.querySelector(".value").textContent = v), false);
+  // The switch flips aria-checked and its hidden input on click.
+  const sw = document.getElementById("auth-switch");
+  sw.addEventListener("click", () => {
+    const on = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", String(on));
+    sw.querySelector("input").value = String(on);
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.innerHTML = "<h2>Thanks!</h2><p>Thank you for applying to Northwind Labs. Your application was received.</p>";
+  });
+</script>
+</body>
+</html>

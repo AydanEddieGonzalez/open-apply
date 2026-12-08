@@ -1,0 +1,19 @@
+{
+  "system": "Custom",
+  "copied": "2026-12-07",
+  "page": "apply-title.html",
+  "area": "#apply",
+  "submit": "#send",
+  "thanks": "We have received your application",
+  "covers": ["no-form", "label-bare-div", "label-section-generic", "other-person-name"],
+  "fields": [
+    { "sel": "#name", "label": "Name", "labelStarts": true, "kind": "text", "expect": "Aydan Gonzalez", "source": "rule" },
+    { "sel": "#email", "label": "Email", "labelStarts": true, "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#phone", "label": "Phone", "labelStarts": true, "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#resume", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "#start", "label": "Start date", "labelStarts": true, "kind": "text", "expect": "2027-06-01", "source": "rule" },
+    { "sel": "#linkedin", "label": "LinkedIn profile", "kind": "text", "expect": "https://linkedin.com/in/aydan", "source": "rule" },
+    { "sel": "#change-first", "label": "What would you change first about how co-ops get billed?", "labelStarts": true, "kind": "textarea", "expect": "Send one plain-language bill per meter.", "source": "ai" },
+    { "sel": "#ec-name", "label": "Emergency contact · Name", "labelStarts": true, "kind": "text", "expect": "leave" }
+  ]
+}

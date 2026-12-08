@@ -4,6 +4,8 @@
   window.__oaContentLoaded = true;
 
   const adapter = OA.pickAdapter();
+  // Unknown sites get the extra label fallbacks in core.js; the written adapters behave as before.
+  OA.generic = adapter.name === "generic";
   const isTop = window.top === window;
   const supported = adapter.name !== "generic";
   let running = false;
@@ -283,7 +285,7 @@
           await OA.waitFor(() => collect().length >= 1, { timeout: 8000 });
           return fillPage({ auto: true });
         }
-        if ((!adapter.multiStep || adapter.isReviewStep()) && settings.autoSubmit) {
+        if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings)) {
           const btn = adapter.submitButton();
           if (btn) {
             await OA.sleep(1500);
@@ -392,6 +394,7 @@
   // The answer showing in a field, as text, or "" when there isn't one worth keeping.
   function answerText(f) {
     if (f.answerText) return f.answerText(); // adapter widgets (Workday's search-and-pick: the chips, not the search text)
+    if (f.aria) return f.shownText(); // ARIA widgets on unknown sites: what the widget shows, never its markup
     const el = f.el;
     if (f.kind === "select") {
       const t = el.tagName === "SELECT" ? el.options[el.selectedIndex]?.text || "" : OA.text(el);
@@ -814,6 +817,22 @@
         lastFill: lastFill && lastFill.at === stepSignature() ? lastFill : null,
       });
       currentJob().catch(() => {});
+      return false;
+    }
+    // What the finder sees on this page, for the benchmark (tests/generic_bench.py). Read-only: field
+    // descriptions only, never values or profile data. submitId is the data-oa-id put on the submit button.
+    if (msg.type === "oa:fields") {
+      const btn = adapter.submitButton?.();
+      if (btn && !btn.dataset.oaId) btn.dataset.oaId = "oa-submit";
+      const root = adapter.formRoot();
+      sendResponse({
+        adapter: adapter.name,
+        area: root !== document,
+        url: location.href,
+        frame: isTop ? "top" : "iframe",
+        submitId: btn?.dataset.oaId || null,
+        fields: collect().map((f) => ({ id: f.id, kind: f.kind, label: f.label || "", required: !!f.required, options: f.options || null })),
+      });
       return false;
     }
     if (msg.type === "oa:reveal") {

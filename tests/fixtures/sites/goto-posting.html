@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): a posting with a 3-field job search bar in the header and a plain
+     button-style "Apply" outside any form. Autofill must click Apply, which shows the form in place.
+     Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Data Analyst - Northwind Labs</title>
+<style>#application { display: none; } #application.open { display: block; }</style>
+</head>
+<body>
+<header>
+  <strong>Northwind Labs careers</strong>
+  <div class="job-search">
+    <input type="text" name="keywords" placeholder="Keywords" aria-label="Keywords">
+    <input type="text" name="where" placeholder="Location" aria-label="Location">
+    <select name="team" aria-label="Team"><option value="">All teams</option><option>Data</option><option>Sales</option></select>
+    <button type="button">Search</button>
+  </div>
+</header>
+<main>
+  <h1>Data Analyst</h1>
+  <p>Northwind Labs builds forecasting tools for regional grocery chains.</p>
+  <button type="button" id="apply-btn">Apply</button>
+  <section id="application">
+    <form id="app" novalidate>
+      <label>First name <input name="first_name" type="text"></label><br>
+      <label>Last name <input name="last_name" type="text"></label><br>
+      <label>Email <input name="email" type="email"></label><br>
+      <label>Resume <input name="resume" type="file"></label><br>
+      <button type="submit">Submit application</button>
+    </form>
+  </section>
+</main>
+<script>
+  document.getElementById("apply-btn").addEventListener("click", () => {
+    document.body.dataset.applyClicked = "1";
+    document.getElementById("application").classList.add("open");
+  });
+  document.getElementById("app").addEventListener("submit", (e) => {
+    e.preventDefault();
+    document.body.dataset.submitted = "1";
+  });
+</script>
+</body>
+</html>
