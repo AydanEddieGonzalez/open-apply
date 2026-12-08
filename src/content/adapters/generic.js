@@ -173,9 +173,10 @@
     },
 
     // Fields inside open shadow roots (web-component forms) and same-origin iframes (screening
-    // questions): collectFields doesn't reach into either.
+    // questions): collectFields doesn't reach into either. Plus custom ARIA widgets (div dropdowns,
+    // pill radio groups, switches) everywhere in the form.
     extraFields(root) {
-      return OA.openRoots(root).flatMap((r) => OA.collectFields(r));
+      return [...OA.openRoots(root).flatMap((r) => OA.collectFields(r)), ...OA.ariaFields(root)];
     },
 
     // Only inside the application area: anywhere else a "Submit" can be a search or newsletter box.

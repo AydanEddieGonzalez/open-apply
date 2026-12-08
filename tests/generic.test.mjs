@@ -82,3 +82,7 @@ test("sections named with another word first still count", () => {
   assert.equal(OA.ruleValue({ label: "Previous employment · Start date", name: "" }, p), undefined);
   assert.equal(OA.ruleValue({ label: "Your education · Start date", name: "" }, p), undefined);
 });
+
+test("ARIA checkboxes go through the consent check", () => {
+  assert.equal(OA.isConsentField({ kind: "checkbox", single: true, label: "I agree to the privacy policy", options: ["Yes", "No"] }), true);
+});

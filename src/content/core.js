@@ -673,6 +673,173 @@
     return [...document.querySelectorAll(OPTION_SEL)].filter((o) => onScreen(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']"));
   }
 
+  // ---------------- ARIA widgets (unknown sites) ----------------
+
+  // Custom forms built from divs and buttons: a dropdown (role=combobox, or a button that opens a
+  // listbox), a radio group, a lone checkbox or switch. Each becomes a field of an existing kind, so
+  // the consent check, the rules, and the AI treat it like the native one. Only the generic adapter
+  // asks for these (its extraFields); the known sites' adapters handle their own widgets.
+  const ARIA_PLACEHOLDER_RE = /^(select|choose|please select|--)/i;
+  const NATIVE_SEL = "input, textarea, select";
+  // A composed Escape: heard by the page's listeners even from inside a shadow root.
+  const escape = (el) =>
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true }));
+  const isChecked = (el) => el.getAttribute("aria-checked") === "true";
+  const ariaText = (el) => OA.text(el) || (el.getAttribute("aria-label") || "").trim();
+  const idsText = (el, attr) =>
+    (el.getAttribute(attr) || "").split(/\s+/).filter(Boolean).map((id) => OA.text(byId(el, id))).filter(Boolean).join(" ");
+  const shownListboxes = (el) =>
+    [...new Set([document, OA.rootOf(el)])].flatMap((r) => [...r.querySelectorAll("[role='listbox']")]).filter((l) => OA.isVisible(l));
+
+  // The dropdown's own listbox while it's open: the one it names (aria-controls / aria-owns), else
+  // the nearest listbox that wasn't showing before it was pressed.
+  function ariaListbox(el, before) {
+    const ids = `${el.getAttribute("aria-controls") || ""} ${el.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean);
+    for (const id of ids) {
+      const l = byId(el, id) || document.getElementById(id);
+      if (l) return OA.isVisible(l) ? l : null;
+    }
+    if (!before) return null;
+    const r = el.getBoundingClientRect();
+    const dist = (l) => {
+      const b = l.getBoundingClientRect();
+      return Math.hypot(b.left - r.left, b.top - r.bottom);
+    };
+    const fresh = shownListboxes(el).filter((l) => !before.has(l));
+    return fresh.sort((a, b) => dist(a) - dist(b))[0] || null;
+  }
+  const listOptions = (list) =>
+    [...list.querySelectorAll("[role='option']")].filter((o) => OA.isVisible(o) && o.getAttribute("aria-disabled") !== "true");
+
+  // Opens the dropdown (unless it's already open: a second press would toggle it shut) and returns
+  // { list, options, before }, or null when no listbox showed up in time.
+  async function openAriaList(el) {
+    let list = ariaListbox(el, null);
+    let before = null;
+    if (!list) {
+      before = new Set(shownListboxes(el));
+      el.scrollIntoView?.({ block: "center" });
+      OA.press(el);
+      list = await OA.waitFor(() => ariaListbox(el, before), { timeout: 1500 });
+    }
+    if (!list) return null;
+    // Options can arrive a moment after the list itself.
+    await OA.waitFor(() => listOptions(list).length > 0, { timeout: 500, interval: 100 });
+    return { list, options: listOptions(list), before };
+  }
+  async function closeAriaList(el, list) {
+    if (!list || !OA.isVisible(list)) return;
+    escape(el);
+    await OA.sleep(50);
+    if (OA.isVisible(list) && list.isConnected) OA.press(el); // Escape ignored: the trigger toggles it shut
+    await OA.sleep(50);
+  }
+
+  function ariaSelect(el) {
+    const label = OA.labelFor(el);
+    const shown = () => OA.text(el);
+    const hasValue = () => !!shown() && !ARIA_PLACEHOLDER_RE.test(shown());
+    return {
+      id: tag(el), kind: "select", aria: true, label, name: el.getAttribute("name") || "", required: OA.isRequired(el, label), el,
+      options: null, // read lazily: opening a menu just to list fields would flash every dropdown
+      readOptions: async () => {
+        const open = await openAriaList(el);
+        if (!open) return [];
+        const texts = open.options.map(OA.text).filter(Boolean).slice(0, 80);
+        await closeAriaList(el, open.list);
+        return texts;
+      },
+      apply: async (value) => {
+        const open = await openAriaList(el);
+        if (!open) return false;
+        const texts = open.options.map(OA.text);
+        const idx = OA.matchOption(texts, Array.isArray(value) ? value[0] : value);
+        if (idx < 0) {
+          // No option means this: close the menu and leave the dropdown empty.
+          await closeAriaList(el, open.list);
+          return false;
+        }
+        const option = open.options[idx];
+        option.scrollIntoView?.({ block: "nearest" });
+        OA.press(option);
+        const want = OA.norm(texts[idx]);
+        const ok = !!(await OA.waitFor(() => OA.norm(shown()).includes(want), { timeout: 600, interval: 100 }));
+        await closeAriaList(el, ariaListbox(el, open.before));
+        return ok;
+      },
+      hasValue,
+      shownText: () => (hasValue() ? shown() : ""),
+    };
+  }
+
+  function ariaRadioGroup(group) {
+    const radios = [...group.querySelectorAll("[role='radio']")].filter((r) => OA.isVisible(r));
+    if (!radios.length) return null;
+    const label = idsText(group, "aria-labelledby") || (group.getAttribute("aria-label") || "").trim() || OA.labelFor(group);
+    const checked = () => radios.find(isChecked);
+    return {
+      id: tag(group), kind: "radio", aria: true, label, name: "", required: OA.isRequired(group, label), el: group,
+      options: radios.map(ariaText),
+      apply: async (value) => {
+        const idx = OA.matchOption(radios.map(ariaText), Array.isArray(value) ? value[0] : value);
+        if (idx < 0) return false;
+        if (!isChecked(radios[idx])) OA.press(radios[idx]);
+        return !!(await OA.waitFor(() => isChecked(radios[idx]), { timeout: 400, interval: 100 }));
+      },
+      hasValue: () => !!checked(),
+      shownText: () => (checked() ? ariaText(checked()) : ""),
+    };
+  }
+
+  function ariaCheckbox(el) {
+    const label = OA.labelFor(el);
+    return {
+      id: tag(el), kind: "checkbox", single: true, aria: true, label, name: el.getAttribute("name") || "", required: OA.isRequired(el, label), el,
+      options: ["Yes", "No"],
+      apply: async (value) => {
+        const v = Array.isArray(value) ? value[0] : value;
+        const want = v === true || OA.matchOption(["Yes", "No"], v) === 0;
+        if (isChecked(el) !== want) OA.press(el);
+        return !!(await OA.waitFor(() => isChecked(el) === want, { timeout: 400, interval: 100 }));
+      },
+      hasValue: () => isChecked(el),
+      shownText: () => (isChecked(el) ? "Yes" : ""), // an unchecked box isn't an answer
+    };
+  }
+
+  OA.ariaFields = (root = document) => {
+    const fields = [];
+    const seen = new Set();
+    const usable = (el) =>
+      !seen.has(el) &&
+      !el.matches(NATIVE_SEL) &&
+      !el.querySelector(NATIVE_SEL) &&
+      !el.closest("[data-oa-ui]") &&
+      el.getAttribute("aria-disabled") !== "true" &&
+      !el.disabled &&
+      OA.isVisible(el);
+    for (const r of [root, ...OA.openRoots(root)]) {
+      for (const el of r.querySelectorAll("[role='combobox'], button[aria-haspopup='listbox']")) {
+        if (!usable(el)) continue;
+        seen.add(el);
+        fields.push(ariaSelect(el));
+      }
+      for (const g of r.querySelectorAll("[role='radiogroup']")) {
+        if (!usable(g)) continue;
+        seen.add(g);
+        const f = ariaRadioGroup(g);
+        if (f) fields.push(f);
+      }
+      // Alone: not a choice inside a menu, list, or grid (a multi-select's options).
+      for (const el of r.querySelectorAll("[role='checkbox'], [role='switch']")) {
+        if (!usable(el) || el.closest("[role='listbox'], [role='menu'], [role='grid'], [role='tree'], [role='option'], [role='radiogroup']")) continue;
+        seen.add(el);
+        fields.push(ariaCheckbox(el));
+      }
+    }
+    return fields;
+  };
+
   OA.uploadFile = async (input, file) => {
     const bin = atob(file.base64);
     const bytes = new Uint8Array(bin.length);

@@ -20,9 +20,9 @@
     "noSelfSubmit": true
   },
   "bamboohr.html": {
-    "found": 11,
-    "labels": 11,
-    "filled": 9,
+    "found": 14,
+    "labels": 14,
+    "filled": 11,
     "maxWrong": 0,
     "area": true,
     "submit": true,
@@ -30,9 +30,9 @@
     "noSelfSubmit": true
   },
   "custom-noform.html": {
-    "found": 10,
-    "labels": 10,
-    "filled": 7,
+    "found": 11,
+    "labels": 11,
+    "filled": 8,
     "maxWrong": 0,
     "area": true,
     "submit": true,
@@ -60,9 +60,9 @@
     "noSelfSubmit": true
   },
   "oracle.html": {
-    "found": 7,
-    "labels": 7,
-    "filled": 6,
+    "found": 11,
+    "labels": 11,
+    "filled": 9,
     "maxWrong": 0,
     "area": true,
     "submit": true,

@@ -394,6 +394,7 @@
   // The answer showing in a field, as text, or "" when there isn't one worth keeping.
   function answerText(f) {
     if (f.answerText) return f.answerText(); // adapter widgets (Workday's search-and-pick: the chips, not the search text)
+    if (f.aria) return f.shownText(); // ARIA widgets on unknown sites: what the widget shows, never its markup
     const el = f.el;
     if (f.kind === "select") {
       const t = el.tagName === "SELECT" ? el.options[el.selectedIndex]?.text || "" : OA.text(el);
