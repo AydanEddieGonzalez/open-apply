@@ -60,8 +60,17 @@ const namePart = (s) =>
 
 // A best guess at someone's work address from the company's usual pattern. Always shown as
 // "unverified guess" (emailGuessed). "" when there's no domain or no usable first name.
+const NAME_TITLE_RE = /^(dr|mr|mrs|ms|mx|prof|professor)\.?$/i;
+const NAME_SUFFIX_RE = /^(jr|sr|ii|iii|iv|phd|md|mba|esq|cpa)\.?$/i;
 export function guessEmail(name, domain, pattern = "first.last") {
-  const words = String(name || "").trim().split(/\s+/).map(namePart).filter(Boolean);
+  // Titles before the name and suffixes after it ("Dr.", ", PhD", "Jr.") aren't part of an address.
+  const words = String(name || "")
+    .split(",")[0]
+    .trim()
+    .split(/\s+/)
+    .filter((w, i, all) => !(i === 0 && all.length > 1 && NAME_TITLE_RE.test(w)) && !(i > 0 && NAME_SUFFIX_RE.test(w)))
+    .map(namePart)
+    .filter(Boolean);
   const host = String(domain || "").trim().toLowerCase().replace(/^@/, "");
   if (!words.length || !host) return "";
   const first = words[0];

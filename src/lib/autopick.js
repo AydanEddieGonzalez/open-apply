@@ -3,14 +3,16 @@
 
 import { relevance, matchesPrefs } from "./jobs.js";
 import { jobKey } from "./storage.js";
+import { appliedMatcher } from "./tracker.js";
 
 // The jobs worth scoring: your matches (fit your preferences, not hidden, not already tracked or
-// queued), best by relevance first, at most `limit`.
+// queued, not applied to under another link), best by relevance first, at most `limit`.
 export function candidates({ jobs = [], tracker = [], hidden = [], queue = [], prefs = {}, limit = 30 }) {
   const skip = new Set([...tracker.map((a) => jobKey(a.url)), ...queue.map((i) => jobKey(i.url))]);
   const hide = new Set(hidden);
+  const applied = appliedMatcher(tracker, jobKey);
   return jobs
-    .filter((j) => j?.url && !hide.has(j.id) && !skip.has(jobKey(j.url)) && matchesPrefs(j, prefs))
+    .filter((j) => j?.url && !hide.has(j.id) && !skip.has(jobKey(j.url)) && !applied(j) && matchesPrefs(j, prefs))
     .map((j) => ({ j, r: relevance(j, prefs) }))
     .sort((a, b) => b.r - a.r || (b.j.posted || 0) - (a.j.posted || 0))
     .slice(0, limit)

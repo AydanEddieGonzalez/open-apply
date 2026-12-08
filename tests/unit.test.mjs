@@ -76,6 +76,9 @@ test("jobKey: one job across Greenhouse hosts and Workday locale links", () => {
     jobKey("https://acme.wd5.myworkdayjobs.com/External/job/NYC/SWE_R1/apply/applyManually")
   );
   assert.notEqual(jobKey("https://acme.com/en-US/jobs/1"), jobKey("https://acme.com/jobs/1"), "other sites keep their paths");
+  // A Greenhouse embed without for= is still one job per token, never one key for every embed.
+  assert.notEqual(jobKey("https://job-boards.greenhouse.io/embed/job_app?token=123"), jobKey("https://job-boards.greenhouse.io/embed/job_app?token=124"));
+  assert.equal(jobKey("https://job-boards.greenhouse.io/embed/job_app?token=123&gh_src=x"), jobKey("https://boards.greenhouse.io/embed/job_app?token=123"));
 });
 
 const pdfMod = await import("../src/lib/pdf.js");

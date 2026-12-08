@@ -118,6 +118,12 @@ test("#7 consent detection covers common wording but not EEO questions", () => {
   assert.ok(OA.isConsentField({ kind: "radio", label: "Do you consent to a background check?", options: ["Yes", "No"] }));
   assert.ok(!OA.isConsentField({ kind: "select", label: "Gender. Providing this is voluntary; by law we need your consent to store it.", options: ["Male", "Female", "Decline to self-identify"] }));
   assert.ok(!cb("Are you willing to relocate?"));
+  // Authorizations and "I have read" statements are attestations too.
+  assert.ok(cb("I authorize Acme to conduct a background check"));
+  assert.ok(cb("I hereby authorise the company to verify my references"));
+  assert.ok(cb("I have read the applicant privacy statement"));
+  assert.ok(cb("Yes, I've read and understood the notice above"));
+  assert.ok(!OA.isConsentField({ kind: "radio", label: "Are you legally authorized to work in the United States?", options: ["Yes", "No"] }), "work authorization is a question");
 });
 
 test("#8 a lone upload field only gets the resume when it isn't another document", () => {
@@ -660,4 +666,28 @@ test("eligibility: the profile answers work authorization and age; a note in the
   assert.equal(rule("Are you at least 18 years of age?", { ...P, over18: "Yes" }), "Yes");
   assert.equal(rule("Are you 18 years or older?", { ...P, over18: "No" }), "No");
   assert.equal(rule("Are you at least 18 years of age?", { ...P, over18: "" }), undefined, "not set: left to a saved answer or the user");
+});
+
+test("fields about someone else (a referrer, a reference, an emergency contact) never get the user's own details", () => {
+  const p = { ...P, howHeard: "Employee referral" };
+  for (const label of ["Referrer's email", "Referral name", "First name of your referral", "Emergency contact phone", "Emergency contact", "Reference 1 email", "Name of your manager", "Hiring manager name", "Recruiter email", "Who referred you?", "Referred by"]) {
+    assert.equal(rule(label, p), undefined, label);
+  }
+  // The user's own fields still fill.
+  assert.equal(rule("Email address"), "a@b.co");
+  assert.equal(rule("Phone (a recruiter may call you)"), "555-0100");
+  assert.equal(rule("Your email (the recruiter will contact you here)"), "a@b.co");
+  assert.equal(rule("Referral source", p), "Employee referral");
+  assert.equal(rule("First name"), "A");
+});
+
+test("a how-did-you-hear question that lists LinkedIn or a website gets the source, not a profile link", () => {
+  const p = { ...P, howHeard: "Company website", linkedin: "https://linkedin.com/in/x", website: "https://x.dev" };
+  assert.equal(rule("How did you hear about us? (LinkedIn, Indeed, referral, etc.)", p), "Company website");
+  assert.equal(rule("Where did you find this job posting (e.g., LinkedIn, company website)?", p), "Company website");
+  assert.equal(rule("Website where you saw this job", p), "Company website");
+  assert.equal(rule("Where did you hear about this job? (job board, email, referral)", p), "Company website");
+  assert.equal(rule("How did you hear about us? Phone call, email, or event", p), "Company website");
+  assert.equal(rule("LinkedIn profile URL", p), "https://linkedin.com/in/x");
+  assert.equal(rule("Personal website", p), "https://x.dev");
 });

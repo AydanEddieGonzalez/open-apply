@@ -3,7 +3,7 @@
 
 import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle, modal } from "../ui.js";
 import { store, jobs as loadJobs } from "../app.js";
-import { jobKey, saveSettings } from "../../lib/storage.js";
+import { jobKey, updateSettings } from "../../lib/storage.js";
 import { fetchJobDetails } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
 import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
@@ -14,6 +14,8 @@ let draft = "";
 const LABELS = { pending: "Queued", running: "Filling", review: "Waiting for you", applied: "Applied", skipped: "Skipped", error: "Needs attention" };
 
 export async function render(ctx) {
+  // Jobs applied to since they were queued drop out (the queue's change redraws this page).
+  send("queuePrune").catch(() => {});
   const q = store.queue || { items: [] };
   const s = store.settings;
   const counts = q.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
@@ -30,18 +32,19 @@ export async function render(ctx) {
     // Cleared before the queue changes: that change redraws the page from the draft.
     const typed = draft;
     draft = "";
-    const added = (await send("queueSet", { urls }).catch((e) => ((draft = typed), Promise.reject(e)))).items.length - before;
+    const res = await send("queueSet", { urls }).catch((e) => ((draft = typed), Promise.reject(e)));
+    const added = res.items.length - before;
+    const applied = res.alreadyApplied ? ` Left out ${res.alreadyApplied} you already applied to.` : "";
     if (!added) {
       draft = typed;
-      return toast("Those links are already queued or aren't valid job links.", "err");
+      return toast(res.alreadyApplied ? "You already applied to those jobs." : "Those links are already queued or aren't valid job links.", "err");
     }
     input.value = "";
-    toast(`Added ${added} job${added === 1 ? "" : "s"}.`);
+    toast(`Added ${added} job${added === 1 ? "" : "s"}.${applied}`);
   };
 
   const setSetting = async (k, v) => {
-    store.settings = { ...store.settings, [k]: v };
-    await saveSettings(store.settings);
+    store.settings = await updateSettings((s) => ({ ...s, [k]: v }));
     ctx.refresh();
   };
 
@@ -95,8 +98,9 @@ export async function render(ctx) {
             h("button", { class: "btn", onclick: addLinks }, "Add links"),
             savedJobs.length
               ? h("button", { class: "btn", onclick: async () => {
-                  await send("queueSet", { items: savedJobs.map((a) => ({ url: a.url, title: a.title, company: a.company })) });
-                  toast(`Added ${savedJobs.length} saved job${savedJobs.length === 1 ? "" : "s"}.`);
+                  const before = q.items.length;
+                  const added = (await send("queueSet", { items: savedJobs.map((a) => ({ url: a.url, title: a.title, company: a.company })) })).items.length - before;
+                  toast(`Added ${added} saved job${added === 1 ? "" : "s"}.`);
                 } }, `Add ${savedJobs.length} saved job${savedJobs.length === 1 ? "" : "s"}`)
               : null
           )

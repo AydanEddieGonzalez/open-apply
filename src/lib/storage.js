@@ -194,6 +194,11 @@ function keyOf(url, merge) {
     if (/(^|\.)greenhouse\.io$/.test(u.host) && params.get("token") && params.get("for")) {
       return `${host}/${params.get("for")}/jobs/${params.get("token")}`;
     }
+    // Without for= the token is still the job: kept in the key (both old and new), or every embed
+    // would share one record.
+    if (/(^|\.)greenhouse\.io$/.test(u.host) && /^\d+$/.test(params.get("token") || "")) {
+      return `${host}${u.pathname.replace(/\/$/, "")}?token=${params.get("token")}`;
+    }
     let pathname = u.pathname;
     if (merge && /\.myworkday(jobs|site)\.com$/.test(u.host)) pathname = pathname.replace(/^\/[a-z]{2}-[A-Z]{2}(?=\/)/, "");
     // Strip hash and trailing "/apply" or "/application" so job page and form share a key.

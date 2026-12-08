@@ -28,6 +28,19 @@ const MAX_ANSWERS = 200;
 const SENSITIVE_RE = /pass(word|code|phrase)|passport|\bpin\b|verif(y|ication) code|one[- ]time|\botp\b|security (question|answer)|secret|social security|\bssn\b|\bsin\b|card number|credit card|\bcvv\b|\bcvc\b|routing|account number|\biban\b|licen[cs]e (number|no\b|#|id)|date of birth|\bdob\b|birth ?(day|date)|place of birth|\btax (id|number|identification)|\b(tin|itin)\b|national (id|identity|identification|insurance)|\bid (number|no\b|#)|identification number|user ?name|\blog ?in\b|maiden name|first (pet|car|school)|where you were born/i;
 export const isSensitiveQuestion = (q) => SENSITIVE_RE.test(String(q || ""));
 
+// Questions about the employer asking ("Have you worked for us?", "Do you have relatives who work
+// here?"): worded the same at every company, but the answer belongs to one. Never learned or reused.
+const EMPLOYER_RE = new RegExp(
+  [
+    String.raw`\b(worked|employed|interned|applied|contracted)\b.{0,40}\b(for us|with us|here|our (company|organi[sz]ation|team|firm|group)|this (company|organi[sz]ation|employer|firm|team))\b`,
+    String.raw`\b(relatives?|family( members?)?|friends?|anyone|someone|people)\b.{0,40}\b(work|employed)\w*\b.{0,25}\b(for us|with us|here|(at|for) (our|this) (company|organi[sz]ation|firm|team))\b`,
+    String.raw`\b(know anyone|relatives?|family members?)\b.{0,40}\b(our|this) (company|organi[sz]ation|firm|team)\b`,
+    String.raw`\b(current|former|previous|past)( or (current|former|previous|past))? (employee|intern|contractor|worker)\b`,
+  ].join("|"),
+  "i"
+);
+export const isEmployerQuestion = (q) => EMPLOYER_RE.test(String(q || ""));
+
 // The saved answers without any secret that got in before this filter existed.
 export const withoutSensitive = (answers = []) => answers.filter((x) => !isSensitiveQuestion(x.q));
 
@@ -72,9 +85,19 @@ const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven
 const numbersIn = (q) =>
   [...new Set((String(q).toLowerCase().match(/\d+(\.\d+)?|[a-z]+/g) || []).map((t) => (/\d/.test(t) ? String(Number(t)) : NUMBER_WORDS[t] != null ? String(NUMBER_WORDS[t]) : null)).filter(Boolean))].sort().join(",");
 
+// Names in a question: capitalized words past its first word ("Stripe", "New York"), as tokens.
+// A Title Case label capitalizes everything, so it names nothing this way.
+function namesIn(q) {
+  const words = q.replace(/^\W*\w+/, "").match(/[A-Za-z][A-Za-z0-9'’&.-]*/g) || [];
+  const long = words.filter((w) => w.length > 3);
+  if (long.length && long.filter((w) => /^[A-Z]/.test(w)).length / long.length >= 0.6) return new Set();
+  return new Set(words.filter((w) => /^[A-Z]/.test(w) && w !== "I").flatMap((w) => questionTokens(w)));
+}
+
 // 0..1: shared meaningful words over all meaningful words (Jaccard). Questions about different
-// countries ("relocate to the US?" vs "to the UK?") or different numbers ("five days a week" vs
-// "two days") are different questions, however alike the rest of the wording is.
+// countries ("relocate to the US?" vs "to the UK?"), numbers ("five days a week" vs "two days"),
+// or companies and places ("worked at Google?" vs "at Meta?") are different questions, however
+// alike the rest of the wording is.
 export function similarity(a, b) {
   a = String(a || "");
   b = String(b || "");
@@ -82,6 +105,9 @@ export function similarity(a, b) {
   const x = questionTokens(withoutCountries(a));
   const y = new Set(questionTokens(withoutCountries(b)));
   if (!x.length || !y.size) return 0;
+  const xs = new Set(x);
+  const names = [...namesIn(withoutCountries(a)), ...namesIn(withoutCountries(b))];
+  if (names.some((t) => xs.has(t) !== y.has(t))) return 0; // a name only one of them has
   const shared = x.filter((t) => y.has(t)).length;
   return shared / (x.length + y.size - shared);
 }
@@ -90,7 +116,7 @@ export function similarity(a, b) {
 export function findAnswer(question, answers = []) {
   let best;
   let bestScore = 0;
-  if (isSensitiveQuestion(question)) return undefined;
+  if (isSensitiveQuestion(question) || isEmployerQuestion(question)) return undefined;
   for (const it of answers) {
     if (it.ignored || !String(it.a ?? "").trim() || isSensitiveQuestion(it.q)) continue;
     const s = similarity(question, it.q);
@@ -110,7 +136,7 @@ export function mergeAnswers(existing = [], learned = [], now = Date.now()) {
   for (const { q, a, kind } of learned) {
     const question = String(q || "").replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim();
     const answer = String(a ?? "").trim();
-    if (!question || !answer || answer.length > 300 || isSensitiveQuestion(question)) continue;
+    if (!question || !answer || answer.length > 300 || isSensitiveQuestion(question) || isEmployerQuestion(question)) continue;
     const same = (x) => x.q === question || similarity(question, x.q) >= 0.8;
     if (out.some((x) => x.ignored && same(x))) continue;
     const match = out.find(same);

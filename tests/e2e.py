@@ -699,6 +699,9 @@ PAGES = {
     "/acme/apply-1": LEVER_JOB.replace("abc-123", "apply-1"),
     "/acme/apply-1/apply": LEVER_APPLY.replace("abc-123", "apply-1"),
     "/acme/apply-1/thanks": LEVER_THANKS,
+    # A posting whose text thanks you for applying: still a posting, not a confirmation.
+    "/acme/thx-1": LEVER_JOB.replace("abc-123", "thx-1").replace("</body>", "<p>Thank you for applying to Acme!</p></body>"),
+    "/acme/thx-1/apply": LEVER_APPLY.replace("abc-123", "thx-1"),
 }
 
 def png(size, rgb=(23, 128, 79)):
@@ -924,6 +927,27 @@ def main():
             qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
             check(qstate["items"][0]["status"] == "applied", "queue item marked applied after user submit")
             check(qstate["running"] is False, "queue finished")
+
+        # ---------- Queue: a posting that says "Thank you for applying" still goes on to the form ----------
+        sw.evaluate("""async () => chrome.storage.local.set({queue: {items: [{url: "https://jobs.lever.co/acme/thx-1", status: "pending"}], running: false, currentIndex: -1, tabId: null}})""")
+        ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStart'})")
+        thx = None
+        for _ in range(120):
+            thx = next((pg for pg in ctx.pages if "/acme/thx-1/apply" in pg.url), None)
+            if thx: break
+            ext.wait_for_timeout(250)
+        check(thx is not None, "queue: a posting that thanks you for applying isn't taken for a confirmation")
+        if thx:
+            thx.wait_for_function("() => document.querySelector('input[name=email]').value !== ''", timeout=15000)
+            check(True, "queue: that posting's form gets filled")
+            for _ in range(80):
+                qs = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+                if qs["items"] and qs["items"][0]["status"] == "review": break
+                ext.wait_for_timeout(250)
+            ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStop'})")
+            sw.evaluate("""async () => { const { tracker } = await chrome.storage.local.get('tracker');
+                await chrome.storage.local.set({ tracker: (tracker || []).filter((t) => !/thx-1/.test(t.url)), queue: {items: [], running: false, currentIndex: -1, tabId: null} }); }""")
+            thx.close()
 
         # ---------- Dashboard Apply: opens the posting, goes to the form, fills it, never submits ----------
         # autoSubmit is on here on purpose: only Autopilot may submit, never Apply.

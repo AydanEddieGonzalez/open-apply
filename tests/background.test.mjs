@@ -122,6 +122,30 @@ test("#12 pause and restart picks the interrupted job back up; errors get retrie
   assert.equal(q.items[0].error, undefined);
 });
 
+test("jobs already applied to stay out of the queue, and drop out of it", async () => {
+  store.tracker = [
+    { url: "https://a.co/1", title: "Data Intern", company: "Acme", status: "Applied" },
+    { url: "https://a.co/saved", status: "Saved" },
+  ];
+  let q = await send({ type: "queueSet", items: [{ url: "https://a.co/1" }, { url: "https://acme.com/jobs/77", title: "Data Intern", company: "Acme" }, { url: "https://a.co/saved" }] });
+  assert.deepEqual(q.items.map((i) => i.url), ["https://a.co/saved"]);
+  assert.equal(q.alreadyApplied, 2);
+  // Applied to after it was queued: taken out by the Autopilot page and when a run starts.
+  store.queue = { items: items("https://a.co/1", "https://a.co/2", "https://a.co/3"), running: false, currentIndex: -1, tabId: null };
+  q = await send({ type: "queuePrune" });
+  assert.deepEqual(q.items.map((i) => i.url), ["https://a.co/2", "https://a.co/3"]);
+  store.tracker.push({ url: "https://a.co/2", status: "Interviewing" });
+  q = await send({ type: "queueStart" });
+  assert.equal(q.items[q.currentIndex].url, "https://a.co/3", "the run opens the next job not applied to");
+  // During a run, a later job applied to by hand is skipped when the run gets there.
+  store.queue = { items: items("https://a.co/4", "https://a.co/5", "https://a.co/6"), running: false, currentIndex: -1, tabId: null };
+  q = await send({ type: "queueStart" });
+  store.tracker.push({ url: "https://a.co/5", status: "Applied" });
+  q = await send({ type: "queueNext", skip: true });
+  assert.equal(q.items[q.currentIndex].url, "https://a.co/6");
+  assert.equal(q.items[0].status, "skipped", "the run's own results stay");
+});
+
 test("#13 a new run opens its own tab instead of hijacking the last run's tab", async () => {
   const old = await chrome.tabs.create({ url: "https://mail.example.com/" }); // the user's tab now
   store.queue = { items: items("https://a.co/1"), running: false, currentIndex: -1, tabId: old.id };
@@ -818,6 +842,18 @@ test("move on: a job left with required fields empty stays in its tab; the next 
   const done = await send({ type: "getQueue" });
   assert.equal(done.items[0].status, "applied");
   assert.equal(done.currentIndex, 1);
+});
+
+test("move on: an AI or cover letter failure with no required field empty isn't parked (the run may still submit it)", async () => {
+  store.settings = { ...SETTINGS, queueMoveOn: true };
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1", "https://b.myworkdayjobs.com/job/2"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  await send({ type: "filled", url: "https://a.myworkdayjobs.com/job/1", job: {}, summary: { missing: ["AI answers failed: HTTP 529"] }, fieldsMissing: 0 }, { tab: { id: q.tabId } });
+  await new Promise((r) => setTimeout(r, 100));
+  const after = await send({ type: "getQueue" });
+  assert.equal(after.currentIndex, 0, "the run stays on this job");
+  assert.equal(after.items[0].parked, undefined);
+  assert.equal(after.tabId, q.tabId);
 });
 
 test("move on off: a job that needs the user stops the run, as before", async () => {

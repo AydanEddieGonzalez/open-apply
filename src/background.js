@@ -41,6 +41,7 @@ import { createEntry, findForSite, listEntries, revealEntry, deleteEntry } from 
 import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
 import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
+import { appliedMatcher } from "./lib/tracker.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
 
@@ -515,9 +516,7 @@ const handlers = {
     return findAccounts();
   },
   async inboxSetEnabled({ enabled, account }) {
-    const settings = await getSettings();
-    const next = { ...settings, inboxCheck: !!enabled, inboxAccount: enabled ? account || settings.inboxAccount : settings.inboxAccount };
-    await saveSettings(next);
+    const next = await updateSettings((s) => ({ ...s, inboxCheck: !!enabled, inboxAccount: enabled ? account || s.inboxAccount : s.inboxAccount }));
     // The setting is saved now, so a failure past this point is recorded, never thrown: the toggle
     // must keep showing what's stored.
     try {
@@ -770,14 +769,17 @@ const handlers = {
   },
   // continuing: an Autopilot run that is moving on to the next step by itself. The job stays
   // "running", so a page load between steps still picks it up; otherwise it waits for the user.
-  async filled({ url, job, summary, continuing = false }, sender) {
+  // fieldsMissing: required fields left empty. summary.missing also lists notes that aren't fields
+  // (an AI or cover letter failure), which don't stop a run.
+  async filled({ url, job, summary, continuing = false, fieldsMissing }, sender) {
     const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
     // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
     const status = existing?.status || "Saved";
     await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() }, { userMove: true });
     // "Move on when a job needs me": a job left with required fields empty stays in its tab, and the
-    // run goes on in a new one.
-    const moveOn = !continuing && summary?.missing?.length > 0 && (await getSettings()).queueMoveOn;
+    // run goes on in a new one. Never one the run goes on with: it may still submit it.
+    const blocked = fieldsMissing ?? summary?.missing?.length ?? 0;
+    const moveOn = !continuing && blocked > 0 && (await getSettings()).queueMoveOn;
     let parked = false;
     const queue = await updateQueue((q) => {
       const current = isQueueTab(q, sender) && q.items[q.currentIndex];
@@ -884,16 +886,35 @@ const handlers = {
     return getQueue();
   },
   // urls: plain links; items: [{ url, title, company }] when the dashboard already knows the job.
+  // Jobs already applied to (in the tracker) are left out; alreadyApplied counts them.
   async queueSet({ urls = [], items = [] }) {
+    const applied = appliedMatcher(await getTracker(), jobKey);
+    let alreadyApplied = 0;
     const queue = await updateQueue((q) => {
       const existing = new Set(q.items.map((i) => i.url));
       for (const it of [...urls.map((url) => ({ url })), ...items]) {
         if (!isJobUrl(it.url) || existing.has(it.url)) continue;
+        if (applied(it)) {
+          alreadyApplied++;
+          continue;
+        }
         existing.add(it.url);
         q.items.push({ url: it.url, title: it.title, company: it.company, status: "pending" });
       }
     });
     broadcast({ type: "queueChanged" });
+    return { ...queue, alreadyApplied };
+  },
+  // Takes jobs you already applied to out of the queue (the Autopilot page asks on each visit).
+  async queuePrune() {
+    const applied = appliedMatcher(await getTracker(), jobKey);
+    let dropped = 0;
+    const queue = await updateQueue((q) => {
+      const before = q.items.length;
+      dropApplied(q, applied);
+      dropped = before - q.items.length;
+    });
+    if (dropped) broadcast({ type: "queueChanged" }); // the side panel's Queue tab redraws on this
     return queue;
   },
   async queueClear() {
@@ -919,9 +940,11 @@ const handlers = {
   },
   async queueStart() {
     let started = false;
+    const applied = appliedMatcher(await getTracker(), jobKey);
     const queue = await updateQueue((q) => {
       if (q.running) return;
       started = true;
+      dropApplied(q, applied);
       // Jobs left mid-run (paused, or the worker restarted) and jobs that hit an error get another try.
       for (const item of q.items) {
         if (item.status === "running" || item.status === "error") {
@@ -1032,6 +1055,8 @@ async function advanceQueueLocked() {
   const write = (queue) => chrome.storage.local.set({ queue }); // already holding the lock
   const queue = await getQueue();
   if (!queue.running) return;
+  // Applied to since it was queued (by hand, or in a tab left open): never opened again.
+  dropApplied(queue, appliedMatcher(await getTracker(), jobKey));
   let next = queue.currentIndex + 1;
   while (next < queue.items.length && queue.items[next].status !== "pending") next++;
   if (next >= queue.items.length) {
@@ -1112,6 +1137,17 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 // ---------------- helpers ----------------
+
+// Takes jobs you already applied to (applied(item) from appliedMatcher) out of the queue, except the
+// one being worked on now and the run's own results. Keeps currentIndex on the same job.
+export function dropApplied(q, applied) {
+  for (let i = q.items.length - 1; i >= 0; i--) {
+    const it = q.items[i];
+    if (i === q.currentIndex || !["pending", "skipped", "error"].includes(it.status) || it.parked || !applied(it)) continue;
+    q.items.splice(i, 1);
+    if (i < q.currentIndex) q.currentIndex--;
+  }
+}
 
 // The message came from the tab the running queue is working in.
 const isQueueTab = (queue, sender) => !!queue.running && queue.tabId != null && queue.tabId === sender?.tab?.id;

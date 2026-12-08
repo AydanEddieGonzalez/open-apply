@@ -711,6 +711,9 @@
     { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName },
     { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName },
     { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" ") },
+    // Before the email, phone, and link rules: "How did you hear about us? (LinkedIn, email,
+    // referral)" asks for a source.
+    { re: /how did you (hear|find|learn)|hear about|where did you (hear|find|see)|where you (saw|found|heard)|referral source|^source\b/i, get: (p) => p.howHeard },
     { re: /e-?mail/i, get: (p) => p.email },
     // "Mobile" / "Cell" only as a short label or next to "phone"/"number", not "mobile development" or "excellence".
     // Fields next to the phone/address ones that must not get the phone number or street address.
@@ -723,7 +726,6 @@
     { re: /github/i, get: (p) => p.github },
     { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github },
     { re: /relocat/i, get: (p) => p.willingToRelocate },
-    { re: /how did you (hear|find|learn)|hear about|where did you (hear|find)|referral source|^source\b/i, get: (p) => p.howHeard },
     { re: /salary|compensation|pay (expectation|requirement)|desired pay/i, get: (p) => p.salaryExpectation },
     { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p) => p.startDate },
     { re: /\bgpa\b|grade point/i, get: (p) => p.gpa },
@@ -780,9 +782,19 @@
     return /^(name|org)$|linkedin|github|(portfolio|other|website).*url/i.test(name);
   };
 
+  // A field about another person: a referrer, a reference, an emergency contact, a manager. The
+  // profile's name, email, and phone are the user's own, so they never go here.
+  const OTHER_PERSON_RE = new RegExp(
+    String.raw`\b(referr(al|er)|references?( \d)?|recruiter|emergency|supervisor|manager|spouse|parent|guardian|relative)('s|s')?\s+(contact|(full |first |last )?name|e-?mail|phone|number)\b` +
+      String.raw`|\b(name|e-?mail|phone|number|contact)\s+of\s+(your |the |a |an )?(referr|reference|recruiter|emergency|supervisor|manager|spouse|parent|guardian|relative)` +
+      String.raw`|emergency contact|referred (you|by)|who referred`,
+    "i"
+  );
+
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";
     const name = field.name || "";
+    if (OTHER_PERSON_RE.test(label)) return undefined;
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
     for (const rule of RULES) {
@@ -803,7 +815,7 @@
   };
 
   // Consent / legal attestations are never filled unless the user opts in (settings.autoConsent).
-  OA.CONSENT_RE = /\b(i agree|agree to|i accept|accept the|acknowledge|consent|terms (and|&) conditions|privacy (policy|notice)|data (processing|protection)|gdpr|certify|attest|i confirm|confirm that|hereby|i understand|i declare|by (checking|clicking|submitting|signing)|electronic signature|signature|e-?sign)\b/i;
+  OA.CONSENT_RE = /\b(i agree|agree to|i accept|accept the|acknowledge|consent|terms (and|&) conditions|privacy (policy|notice)|data (processing|protection)|gdpr|certify|attest|i confirm|confirm that|hereby|i understand|i declare|i (hereby )?authori[sz]e|i have read|i('|’)ve read|by (checking|clicking|submitting|signing)|electronic signature|signature|e-?sign)\b/i;
   const AGREE_OPTION_RE = /\b(agree|accept|acknowledge|consent|certify|confirm|understand)\b/i;
   // A field counts as consent only when the field itself is the agreement: a checkbox, a signature
   // box, or a choice whose options agree / say Yes. An EEO dropdown whose disclaimer happens to

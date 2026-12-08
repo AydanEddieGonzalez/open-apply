@@ -1,7 +1,7 @@
 // Tracker stages, job paths through the pipeline, the flow chart's data, and the summary numbers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeStatus, jobPath, flowData, pipelineStats, withHistory, GHOST_DAYS } from "../src/lib/tracker.js";
+import { normalizeStatus, jobPath, flowData, pipelineStats, withHistory, GHOST_DAYS, appliedMatcher, postingId } from "../src/lib/tracker.js";
 
 const NOW = Date.UTC(2026, 11, 1);
 const DAY = 86400000;
@@ -96,4 +96,73 @@ test("an undone AI move leaves no stage behind", () => {
   assert.equal(s.interviews, 0);
   assert.equal(s.heard, 0);
   assert.ok(!flowData([a], NOW).nodes.some((n) => n.id === "Interviewing"));
+});
+
+test("applied jobs are matched by link, or by company and title under another link", () => {
+  const key = (u) => u.split("?")[0];
+  const applied = appliedMatcher([
+    { url: "https://boards.greenhouse.io/acme/jobs/1", title: "Data Intern", company: "Acme", status: "Applied" },
+    { url: "https://jobs.lever.co/globex/2", title: "ML Intern", company: "Globex, Inc.", status: "Rejected" },
+    { url: "https://jobs.lever.co/initech/3", title: "SWE Intern", company: "Initech", status: "Archived", appliedAt: NOW },
+    { url: "https://jobs.lever.co/hooli/4", title: "PM Intern", company: "Hooli", status: "Saved" },
+  ], key);
+  assert.ok(applied({ url: "https://boards.greenhouse.io/acme/jobs/1?gh_src=x" }), "same link");
+  assert.ok(applied({ url: "https://globex.com/careers/ml", title: "ml intern", company: "Globex Inc" }), "same company and title, another link");
+  assert.ok(applied({ url: "https://jobs.lever.co/initech/3" }), "archived after applying");
+  assert.ok(!applied({ url: "https://jobs.lever.co/hooli/4", title: "PM Intern", company: "Hooli" }), "only saved");
+  assert.ok(!applied({ url: "https://x.co/1", title: "Data Intern", company: "" }), "a title alone isn't enough");
+  assert.ok(!applied(null));
+});
+
+test("a posting's id is the same whichever link leads to it", () => {
+  const same = (a, b) => {
+    assert.ok(postingId(a), a);
+    assert.equal(postingId(a), postingId(b), `${a} vs ${b}`);
+  };
+  // Workday: with or without the locale, another location in the path, the apply steps.
+  same("https://acme.wd5.myworkdayjobs.com/AcmeCareers/job/US-CA-Santa-Clara/Software-Engineer-Intern---Summer-2027_JR2030447?utm_source=x",
+    "https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers/job/Remote/Software-Engineering-Intern--AI---Summer-2027_JR2030447/apply/applyManually");
+  same("https://acme.wd1.myworkdayjobs.com/en-US/ext_us/job/Intern--Software-Engineer_R26-5303-2/apply", "https://acme.wd1.myworkdayjobs.com/ext_us/details/Intern--Software-Engineer_R26-5303-2");
+  same("https://wd5.myworkdaysite.com/en-US/recruiting/acme/External/job/Austin/Intern_R123", "https://wd5.myworkdaysite.com/recruiting/acme/External/job/Remote/Intern_R123/apply");
+  assert.notEqual(postingId("https://acme.wd5.myworkdayjobs.com/X/job/A/Intern_R1"), postingId("https://globex.wd5.myworkdayjobs.com/X/job/A/Intern_R1"), "another employer");
+  assert.equal(postingId("https://acme.wd5.myworkdayjobs.com/en-US/ext_us/userHome"), "");
+  assert.equal(postingId("https://acme.wd5.myworkdayjobs.com/Careers_2/job/Remote/Intern"), "", "no req id");
+  // Greenhouse: both boards, the embed, and the company's own page.
+  same("https://boards.greenhouse.io/acme/jobs/8414448", "https://job-boards.greenhouse.io/acme/jobs/8414448?gh_src=a");
+  same("https://job-boards.greenhouse.io/embed/job_app?for=acme&token=8209421003", "https://acme.com/careers/open?gh_jid=8209421003");
+  assert.notEqual(postingId("https://job-boards.greenhouse.io/embed/job_app?token=1"), postingId("https://job-boards.greenhouse.io/embed/job_app?token=2"));
+  // Lever, Ashby, and others.
+  same("https://jobs.lever.co/acme/f7aff57b-db01-4101-8c13-354cb17def1b", "https://jobs.lever.co/acme/F7AFF57B-db01-4101-8c13-354cb17def1b/apply");
+  same("https://jobs.ashbyhq.com/acme/bd05ed91-5452-4e83-8698-f1445aa50912", "https://jobs.ashbyhq.com/acme/bd05ed91-5452-4e83-8698-f1445aa50912/application?embed=true");
+  same("https://acme.icims.com/jobs/3289/job?mobile=true", "https://acme.icims.com/jobs/3289/intern/job");
+  same("https://apply.workable.com/acme/j/C5EDC22A89/", "https://apply.workable.com/acme/j/C5EDC22A89/apply");
+  same("https://jobs.smartrecruiters.com/Acme/744000164668929", "https://jobs.smartrecruiters.com/Acme/744000164668929-software-intern");
+  assert.equal(postingId("https://acme.com/careers/1"), "");
+  assert.equal(postingId("not a link"), "");
+});
+
+test("an applied job is found under another link, even when its saved title and company are a page's junk", () => {
+  const applied = appliedMatcher([
+    { url: "https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers/job/Remote/X_JR2028999-1/apply", title: "CAREERS AT ACME", company: "acme", status: "Applied" },
+    { url: "https://job-boards.greenhouse.io/embed/job_app?token=555", title: "Intern", company: "embed", status: "Applied" },
+  ], (u) => u.split("?")[0]);
+  assert.ok(applied({ url: "https://acme.wd5.myworkdayjobs.com/AcmeCareers/job/US-CA-Santa-Clara/Deep-Learning-Intern_JR2028999-1", title: "Deep Learning Intern", company: "Acme" }));
+  assert.ok(applied({ url: "https://boards.greenhouse.io/globex/jobs/555" }));
+  assert.ok(!applied({ url: "https://job-boards.greenhouse.io/embed/job_app?token=556" }), "another embed isn't the same job");
+});
+
+test("the same title at the same company is another job when both postings show their own id", () => {
+  const applied = appliedMatcher([
+    { url: "https://boards.greenhouse.io/acme/jobs/1", title: "Software Engineer", company: "Acme", status: "Applied" },
+    { url: "https://acme.com/careers/x", title: "Data Intern", company: "Acme", status: "Applied" },
+    { url: "https://globex.wd5.myworkdayjobs.com/G/job/A/X_R1/apply", title: "Careers at Globex", company: "Globex", status: "Applied" },
+  ], (u) => u.split("?")[0]);
+  assert.ok(!applied({ url: "https://boards.greenhouse.io/acme/jobs/2", title: "Software Engineer", company: "Acme" }), "another req with the same title");
+  assert.ok(applied({ url: "https://acme.com/jobs/se", title: "Software Engineer", company: "Acme" }), "a link without an id still matches by name");
+  assert.ok(applied({ url: "https://boards.greenhouse.io/acme/jobs/9", title: "Data Intern", company: "Acme" }), "the applied one had no id: the name decides");
+  assert.ok(!applied({ url: "https://globex.com/careers/y", title: "Careers at Globex", company: "Globex" }), "a careers banner isn't a title");
+  // Real titles that start like a banner word still match by name.
+  const real = appliedMatcher([{ url: "https://x.co/1", title: "Application Engineer", company: "Acme", status: "Applied" }, { url: "https://x.co/2", title: "Career Advisor", company: "Acme", status: "Applied" }], (u) => u);
+  assert.ok(real({ url: "https://acme.com/a", title: "Application Engineer", company: "Acme" }));
+  assert.ok(real({ url: "https://acme.com/b", title: "Career Advisor", company: "Acme" }));
 });

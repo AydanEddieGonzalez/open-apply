@@ -3,7 +3,7 @@
 
 import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
 import { store, go } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, saveSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { saveProfile, updateProfile as saveProfilePatch, saveSettings, updateSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
@@ -102,8 +102,7 @@ function profileSection(ctx) {
       h("div", { class: "duo" },
         h("div", { class: "panel" },
           h("div", { class: "panel-head" }, icon("sparkle"), h("strong", { class: "grow" }, "Answer questions with AI"), toggleSwitch(s.answerCustomQuestions, async (v) => {
-            store.settings = { ...store.settings, answerCustomQuestions: v };
-            await saveSettings(store.settings);
+            store.settings = await updateSettings((s) => ({ ...s, answerCustomQuestions: v }));
           }, "Answer questions with AI")),
           h("div", { class: "panel-line" }, icon("documents", "sm"), "Custom questions answered from your resume"),
           h("div", { class: "panel-line" }, icon("shield", "sm"), "Never invents experience or skills")
@@ -590,8 +589,7 @@ const PROVIDERS = [
 
 // Saves one or more settings onto the live copy (so a change made elsewhere since render isn't lost).
 async function saveSetting(patch, msg = "Saved.") {
-  store.settings = { ...store.settings, ...patch };
-  await saveSettings(store.settings);
+  store.settings = await updateSettings((s) => ({ ...s, ...patch }));
   if (msg) toast(msg, "ok");
 }
 
@@ -703,15 +701,16 @@ function aiSettingsCard(ctx) {
   // Only the AI fields come from this card. Everything else is taken from the live settings, so
   // a behavior toggled after this page rendered (e.g. "I agree" boxes) isn't reverted by Save.
   const saveAi = async () => {
-    const next = structuredClone(store.settings);
-    next.provider = picked;
-    for (const { id } of PROVIDERS) {
-      next.keys = { ...next.keys, [id]: keyInputs[id].value.trim() };
-      next.models = { ...next.models, [id]: modelInputs[id].value() || DEFAULT_SETTINGS.models[id] };
-      next.fastModels = { ...next.fastModels, [id]: fastInputs[id].value() };
-    }
+    const next = await updateSettings((s) => {
+      s.provider = picked;
+      for (const { id } of PROVIDERS) {
+        s.keys = { ...s.keys, [id]: keyInputs[id].value.trim() };
+        s.models = { ...s.models, [id]: modelInputs[id].value() || DEFAULT_SETTINGS.models[id] };
+        s.fastModels = { ...s.fastModels, [id]: fastInputs[id].value() };
+      }
+      return s;
+    });
     store.settings = next;
-    await saveSettings(next);
     // A resume uploaded before there was a key gets read now.
     const pending = next.keys[next.provider] && store.documents.find((d) => d.kind === "resume" && d.pendingImport);
     if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));

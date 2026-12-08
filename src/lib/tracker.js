@@ -12,6 +12,90 @@ export const normalizeStatus = (s) => (STAGES.includes(s) ? s : LEGACY[s] || "Sa
 export const APPLIED_STAGES = new Set(["Applied", "Screen", "Interviewing", "Offer", "Accepted", "Rejected"]);
 const HEARD_BACK = new Set(["Screen", "Interviewing", "Offer", "Accepted", "Rejected"]);
 
+// The jobs you already applied to, as a test for a listing or a queue item ({ url, title, company }).
+// Matched by the posting's id on its job site (postingId), else by link (keyFn: storage's jobKey),
+// or by company and title. The same posting shows up under many links: a job list's link, the
+// posting page, the apply steps, Workday with or without /en-US/ or another location in the path.
+export function appliedMatcher(tracker = [], keyFn = (u) => u) {
+  const ids = new Set();
+  const keys = new Set();
+  const names = new Map(); // company|title -> true when one of those applications had no posting id
+  for (const a of tracker) {
+    if (!APPLIED_STAGES.has(normalizeStatus(a.status)) && !a.appliedAt) continue;
+    const id = postingId(a.url);
+    if (id) ids.add(id);
+    else if (a.url) keys.add(keyFn(a.url));
+    const n = nameKey(a);
+    if (n) names.set(n, names.get(n) || !id);
+  }
+  return (job) => {
+    if (!job) return false;
+    const id = job.url ? postingId(job.url) : "";
+    // A link with an id is matched by its id only: the same posting's links differ in ways jobKey
+    // keeps apart (an embed's token vs /jobs/<id>, gh_jid on the company's own page).
+    if (id && ids.has(id)) return true;
+    if (!id && job.url && keys.has(keyFn(job.url))) return true;
+    // Company and title: big employers post many reqs under one title, so when both postings
+    // show their own id and the ids differ, they're different jobs.
+    const n = nameKey(job);
+    return names.has(n) && (!id || names.get(n));
+  };
+}
+
+// A posting's own id on its job site, the same whichever link leads to it. "" when the link
+// doesn't show one (then the link itself is compared).
+export function postingId(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return "";
+  }
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  const parts = u.pathname.split("/").filter(Boolean);
+  const gh = u.searchParams.get("gh_jid") || "";
+  if (/^\d+$/.test(gh)) return "gh:" + gh; // a Greenhouse job on the company's own careers page
+  if (/(^|\.)greenhouse\.io$/.test(host)) {
+    const id = u.pathname.match(/\/jobs\/(\d+)/)?.[1] || u.searchParams.get("token") || "";
+    return /^\d+$/.test(id) ? "gh:" + id : "";
+  }
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (/(^|\.)lever\.co$/.test(host)) return uuid.test(parts[1] || "") ? "lever:" + parts[1].toLowerCase() : "";
+  if (host === "jobs.ashbyhq.com") return uuid.test(parts[1] || "") ? "ashby:" + parts[1].toLowerCase() : "";
+  if (/\.myworkday(jobs|site)\.com$/.test(host)) {
+    // The req id ends the job's segment (".../Software-Engineer-Intern_JR2030447"), before /apply.
+    const start = parts.findIndex((p) => /^(job|details)$/i.test(p));
+    if (start < 0) return "";
+    const end = parts.findIndex((p, i) => i > start && /^apply$/i.test(p));
+    const job = parts.slice(start + 1, end < 0 ? undefined : end).filter((p) => p.includes("_")).pop() || "";
+    const req = job.slice(job.lastIndexOf("_") + 1);
+    if (!/\d/.test(req)) return "";
+    // myworkdaysite.com serves every employer, with the tenant in the path (/recruiting/<tenant>/...).
+    const r = parts.indexOf("recruiting");
+    const tenant = host.endsWith(".myworkdaysite.com") ? (r >= 0 ? parts[r + 1] : "") : host.split(".")[0];
+    return tenant ? `wd:${tenant.toLowerCase()}:${req.toLowerCase()}` : "";
+  }
+  if (host.endsWith(".icims.com")) {
+    const id = u.pathname.match(/\/jobs\/(\d+)/)?.[1];
+    return id ? `icims:${host}:${id}` : "";
+  }
+  if (host === "apply.workable.com") {
+    const i = parts.indexOf("j");
+    return i > 0 && parts[i + 1] ? "workable:" + parts[i + 1].toLowerCase() : "";
+  }
+  const sr = host === "jobs.smartrecruiters.com" && (parts[1] || "").match(/^(\d{6,})(-|$)/)?.[1];
+  if (sr) return "sr:" + sr;
+  return "";
+}
+const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// A page's banner saved as the title ("Careers at Acme", "Job details") names no job.
+const BANNER_RE = /^((our )?careers?|jobs?|job (details|search|openings)|open (roles|positions)|apply( now)?|application( form)?)$|\bcareers? at\b|\bjobs at\b/;
+const nameKey = (j) => {
+  const c = squash(j?.company);
+  const t = squash(j?.title);
+  return c && t && !BANNER_RE.test(t) ? c + "|" + t : "";
+};
+
 // No answer this long after applying counts as ghosted.
 export const GHOST_DAYS = 30;
 const DAY = 86400000;

@@ -19,6 +19,12 @@ test("candidates skip tracked, queued, and hidden jobs, and stop at the limit", 
   assert.equal(candidates({ jobs, prefs: { jobTypes: ["Full-time"] } }).length, 0, "only jobs that fit the preferences");
 });
 
+test("candidates skip a job you applied to through another link", () => {
+  const jobs = [job("1"), job("2", { title: "Data Intern" })];
+  const out = candidates({ jobs, tracker: [{ url: "https://acme.com/careers/swe", title: "Software Engineer Intern", company: "Acme", status: "Applied" }], prefs: {} });
+  assert.deepEqual(out.map((j) => j.id), ["2"]);
+});
+
 test("pool size gives enough to choose from without fetching hundreds", () => {
   assert.equal(poolSize(5), 20);
   assert.equal(poolSize(10), 30);

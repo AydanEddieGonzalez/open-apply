@@ -262,7 +262,7 @@
       const next = ready && adapter.multiStep && !adapter.isReviewStep() ? adapter.nextButton() : null;
       // continuing: the run moves on to the next step by itself, so the queue keeps the job running
       // (a page load between steps then picks it up again) instead of waiting for the user.
-      await OA.send("filled", { url, job, summary, continuing: !!next }).catch(() => {});
+      await OA.send("filled", { url, job, summary, continuing: !!next, fieldsMissing }).catch(() => {});
       watchForSubmit(job);
 
       if (ready) {
@@ -534,6 +534,15 @@
   }
 
   let reported = false;
+  // A submit on this site in the last 10 minutes (the same limit checkConfirmation uses).
+  const submitWasPending = () => {
+    try {
+      const p = JSON.parse(sessionStorage.getItem("oaPendingSubmit") || "null");
+      return !!p && Date.now() - p.t <= 10 * 60 * 1000;
+    } catch {
+      return false;
+    }
+  };
   async function checkConfirmation() {
     if (reported) return;
     let pending = null;
@@ -579,12 +588,20 @@
   // load is coming (the next page continues), "missing" = no form and nothing happened.
   // Single-page apps (Workday's "Apply Manually", apply modals) change the route without a page
   // load, so after the adapter says "navigating" we wait to see if the form shows up right here.
-  async function reachForm() {
+  // Slow sites draw the Apply button well after the page loads, so it's looked for again for up to
+  // 20 seconds before the form counts as missing (one look made Autopilot skip jobs still loading).
+  // patient: false for the side panel's Autofill, where the user is looking at a loaded page.
+  async function reachForm({ patient = true } = {}) {
     const startUrl = location.href;
-    const r = await adapter.goToApplication();
+    const deadline = Date.now() + (patient ? 20000 : 0);
+    let r = await adapter.goToApplication();
+    while (r === false && Date.now() < deadline && !adapter.needsSignIn?.()) {
+      await OA.sleep(1000);
+      r = await adapter.goToApplication();
+    }
     if (r === true) return "here";
     if (r !== "navigating") return "missing";
-    const here = await OA.waitFor(() => adapter.isApplicationPage() && collect().length >= 2, { timeout: 10000, interval: 300 });
+    const here = await OA.waitFor(() => adapter.isApplicationPage() && collect().length >= 2, { timeout: 20000, interval: 300 });
     if (here) return "here";
     return location.href === startUrl ? "missing" : "navigating";
   }
@@ -676,8 +693,8 @@
     const said = mode === "queue" ? await handleAccount(mode).catch(() => "") : "";
     progress(said ? `${said} If the site emails you a verification link, open it, then come back and reload this tab.` : "Sign in or create an account on this site. OpenApply continues once you're on the application form. If the site emails you a verification link, open it, then come back and reload this tab.");
     OA.send("queueNote", { note: said || "Waiting for you to sign in or create an account. Verified in another tab? Reload this one." }).catch(() => {});
-    // Still on the sign-in page after 20 seconds: with "move on" on, this job is left open here and
-    // the run goes on to the next job in a new tab.
+    // Still on the sign-in page after 45 seconds (a sign-in OpenApply pressed can take a while to
+    // load): with "move on" on, this job is left open here and the run goes on in a new tab.
     const parkTimer = mode === "queue" && !parkedTab ? setTimeout(async () => {
       if (!adapter.needsSignIn()) return;
       const r = await OA.send("queuePark", { note: "Waiting for you to sign in. Left open in its own tab." }).catch(() => null);
@@ -685,7 +702,7 @@
         parkedTab = true;
         progress("Left open for you: sign in here and OpenApply fills the form, but won't submit it. Autopilot went on to the next job.");
       }
-    }, 20000) : 0;
+    }, 45000) : 0;
     const ok = await OA.waitFor(() => !adapter.needsSignIn() && adapter.isApplicationPage(), { timeout: 30 * 60 * 1000, interval: 1500 });
     clearTimeout(parkTimer);
     if (!ok) {
@@ -699,9 +716,13 @@
   // mode "queue" = an Autopilot run (may step through and submit, per settings); "apply" = the
   // dashboard's Apply or the shortcut: open the form and fill it, then stop for the user.
   async function autoRun(mode = "queue") {
+    // Let the page finish loading first (images, scripts the site draws its form with).
+    await OA.waitFor(() => document.readyState === "complete", { timeout: 15000, interval: 250 });
     await OA.sleep(1500);
     // The confirmation page after a submit loads in the queue tab too. Never re-open the form from it.
-    if (adapter.isConfirmation()) return;
+    // Only after a submit (or on the site's own thank-you address): a posting that ends "Thank you
+    // for applying!" isn't one, and stopping there left the Autopilot job "Filling" forever.
+    if (adapter.isConfirmation() && (reported || submitWasPending() || adapter.confirmationUrl?.())) return;
     if (mode === "apply" && running) return; // the shortcut's fill is already going on this page
     await currentJob();
     if (adapter.needsSignIn?.() && !(await waitForSignIn(mode))) return;
@@ -722,7 +743,7 @@
     }
     // Workday draws its sign-in panel well after the page loads, under /apply: wait for whichever
     // comes first, the sign-in panel or the form, so the account boxes are never filled as the form.
-    await OA.waitFor(() => adapter.needsSignIn?.() || collect().length >= 2, { timeout: 15000 });
+    await OA.waitFor(() => adapter.needsSignIn?.() || collect().length >= 2, { timeout: 30000 });
     if (adapter.needsSignIn?.()) {
       if (!(await waitForSignIn(mode))) return;
       await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
@@ -873,7 +894,7 @@
           return sendResponse({ ok: false, error: said || SIGN_IN_FIRST });
         }
         if (!adapter.isApplicationPage()) {
-          const r = await reachForm();
+          const r = await reachForm({ patient: false });
           if (r === "navigating") return sendResponse({ ok: true, navigating: true });
           await OA.sleep(1200); // "missing": the user asked, so still fill whatever is on the page
         }
@@ -887,19 +908,6 @@
         .then((r) => sendResponse({ ok: true, ...r }))
         .catch((e) => sendResponse({ ok: false, error: e.message }));
       return true;
-    }
-    if (msg.type === "oa:goToApplication") {
-      adapter.goToApplication().then((r) => sendResponse({ ok: !!r }));
-      return true;
-    }
-    if (msg.type === "oa:submit") {
-      const btn = adapter.submitButton();
-      if (btn) {
-        btn.scrollIntoView({ block: "center" });
-        btn.click();
-      }
-      sendResponse({ ok: !!btn });
-      return false;
     }
     return false;
   });

@@ -173,3 +173,11 @@ test("job names in the pickers: a link saved as the title reads as a title", () 
   assert.equal(jobLabel({ title: "https://cambridgeassociates.wd5.myworkdayjobs.com/en-US/Handshake/job/Boston/Data-Science---AI-Engineer-Internship-Program_JR0000493/apply/applyManually", url: "" }), "Data Science AI Engineer Internship Program");
   assert.equal(jobLabel({ title: "", url: "https://jobs.lever.co/acme/1234-abcd" }), "jobs.lever.co");
 });
+
+test("email guesses leave out titles and suffixes (Dr., PhD, Jr.)", () => {
+  assert.equal(guessEmail("Dr. Priya Shah", "acme.com"), "priya.shah@acme.com");
+  assert.equal(guessEmail("Priya Shah, PhD", "acme.com"), "priya.shah@acme.com");
+  assert.equal(guessEmail("John Smith Jr.", "acme.com"), "john.smith@acme.com");
+  assert.equal(guessEmail("Ms. Ana Lee III", "acme.com"), "ana.lee@acme.com");
+  assert.equal(guessEmail("Mary-Jane O'Brien", "acme.com"), "mary-jane.obrien@acme.com");
+});

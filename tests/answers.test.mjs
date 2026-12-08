@@ -95,3 +95,36 @@ test("a deleted learned answer isn't learned or shown again", async () => {
   const readded = answersAfterEdit([{ q: "Do you know Rust?", a: "Yes" }], after, []);
   assert.ok(!readded.some((x) => x.ignored), "adding it back yourself clears the marker");
 });
+
+test("a question about one company or place isn't the same question about another", () => {
+  const saved = [
+    { q: "Do you know anyone who currently works at Stripe?", a: "Yes" },
+    { q: "Have you previously worked at Google before?", a: "Yes" },
+    { q: "Are you willing to relocate to New York?", a: "Yes" },
+  ];
+  assert.equal(findAnswer("Do you know anyone who currently works at Airbnb?", saved), undefined);
+  assert.equal(findAnswer("Have you previously worked at Meta before?", saved), undefined);
+  assert.equal(findAnswer("Are you willing to relocate to Austin?", saved), undefined);
+  // The same company or place still matches, and so do Title Case labels.
+  assert.equal(findAnswer("Do you know anyone who works at Stripe currently?", saved), "Yes");
+  assert.equal(findAnswer("Are You Willing To Relocate To New York?", saved), "Yes");
+  assert.equal(findAnswer("Are You Willing To Travel For Work?", [{ q: "Are you willing to travel for work?", a: "No" }]), "No");
+});
+
+test("questions about this employer (worked for us, applied here before, relatives here) are never learned or reused", () => {
+  const employerQs = [
+    "Have you previously worked for us?",
+    "Have you applied to this company in the last 12 months?",
+    "Are you a current or former employee?",
+    "Do you have relatives who work here?",
+    "Have you ever been employed by our company?",
+    "Do you know anyone who works at our organization?",
+  ];
+  const learned = mergeAnswers([], employerQs.map((q) => ({ q, a: "Yes" })));
+  assert.deepEqual(learned, [], "not learned");
+  // Saved by hand earlier, or learned before this rule: not reused on another application.
+  for (const q of employerQs) assert.equal(findAnswer(q, [{ q, a: "Yes", learned: true }]), undefined, q);
+  // Ordinary questions still are.
+  assert.equal(findAnswer("Are you willing to work here on-site?", [{ q: "Are you willing to work on-site?", a: "Yes" }]), "Yes");
+  assert.equal(mergeAnswers([], [{ q: "Are you willing to travel?", a: "Yes" }]).length, 1);
+});

@@ -4,6 +4,7 @@ import { h, icon, companyLogo, timeAgo, locationLabel, menu, toast, pageTitle } 
 import { store, jobs } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
 import { relevance, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
+import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail, trackPayload } from "./job-detail.js";
 import { send } from "../ui.js";
 
@@ -32,12 +33,13 @@ function filtered() {
   const prefs = store.profile.preferences || {};
   const hidden = new Set(store.hidden);
   const saved = new Set(store.tracker.map((a) => jobKey(a.url)));
+  const applied = appliedMatcher(store.tracker, jobKey);
   const q = state.q.toLowerCase().trim();
   const words = q.split(/\s+/).filter(Boolean);
   const maxAge = state.date === "any" ? Infinity : Number(state.date) * 86400000;
   const locs = state.locations.map((l) => l.toLowerCase());
   let out = (store.jobsCache?.jobs || []).filter((j) => {
-    if (hidden.has(j.id)) return false;
+    if (hidden.has(j.id) || applied(j)) return false;
     if (state.savedOnly && !saved.has(jobKey(j.url))) return false;
     if (state.types.length && !state.types.includes(j.type)) return false;
     if (state.categories.length && !state.categories.includes(j.category)) return false;

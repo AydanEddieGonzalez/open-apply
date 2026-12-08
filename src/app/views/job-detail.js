@@ -475,8 +475,8 @@ export function trackPayload(job, status) {
 }
 
 export async function addToAutopilot(job) {
-  await send("queueSet", { items: [{ url: job.url, title: job.title, company: job.company }] });
-  toast("Added to Autopilot.");
+  const res = await send("queueSet", { items: [{ url: job.url, title: job.title, company: job.company }] });
+  toast(res.alreadyApplied ? "You already applied to this job." : "Added to Autopilot.", res.alreadyApplied ? "err" : undefined);
 }
 
 // Apply: opens the job in a new tab with its side panel, goes to the application form, and fills
