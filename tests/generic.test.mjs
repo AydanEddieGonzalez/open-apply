@@ -16,3 +16,10 @@ test("Autopilot never auto-submits on the generic adapter", () => {
   assert.equal(OA.mayAutoSubmit("greenhouse", { autoSubmit: true }), true);
   assert.equal(OA.mayAutoSubmit("greenhouse", { autoSubmit: false }), false);
 });
+
+test("submit, next, and decoy button words", () => {
+  for (const t of ["Submit", "Submit application", "Send application", "Apply", "Apply now", "Complete application", "Finish", "Submit Application!"]) assert.ok(OA.SUBMIT_TEXT_RE.test(t), t);
+  for (const t of ["Apply filters", "Submit a referral", "Next", "Subscribe"]) assert.ok(!OA.SUBMIT_TEXT_RE.test(t), t);
+  assert.ok(OA.NEXT_TEXT_RE.test("Save and continue"));
+  assert.ok(OA.DECOY_BUTTON_RE.test("Sign in"));
+});

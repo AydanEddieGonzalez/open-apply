@@ -389,6 +389,39 @@ def gate_check(ctx, sw, files):
             pass
 
 
+def goto_check(ctx, sw, files):
+    """Autofill on a page that isn't the form yet: it clicks a button-style "Apply" outside the
+    application area (goto-posting.html, past a 3-field search bar), and never a box's own "Apply"
+    (goto-own-apply.html: a <div> area's type="button" Apply, a <form>'s untyped submit Apply).
+    Returns a list of failure messages."""
+    CURRENT["key"] = None
+    failures = []
+    for name, want in [("goto-posting.html", {"applyClicked": True}),
+                       ("goto-own-apply.html", {"divApply": False, "formApply": False, "formSubmitted": False})]:
+        url = f"https://{HOST}/sites/{name}"
+        page = ctx.new_page()
+        try:
+            page.goto(url)
+            page.wait_for_timeout(800)
+            sw.evaluate("""async ([url, files]) => {
+                const [tab] = await chrome.tabs.query({ url });
+                await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files });
+                await new Promise((r) => setTimeout(r, 500));
+            }""", [url, files])
+            send(sw, url, {"type": "oa:fill"})
+            page.wait_for_timeout(500)
+            got = page.evaluate("(keys) => Object.fromEntries(keys.map((k) => [k, !!document.body.dataset[k]]))", list(want))
+            for k, v in want.items():
+                if got[k] != v:
+                    failures.append(f"goto: {name} {k} is {got[k]}, expected {v}")
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
+    return failures
+
+
 def ai_log_report(key):
     lines = []
     for f in key["fields"]:
@@ -505,6 +538,7 @@ def main():
             for n in r["notes"] + [f"label missed: {u}" for u in r["unlabeled"]] + [f"ID CLASH: {c}" for c in r["clashes"]]:
                 print("   ", n)
         gate_failure = gate_check(ctx, sw, files) if not args.only else None
+        goto_failures = goto_check(ctx, sw, files) if not args.only else []
         spare.close()
         ctx.close()
 
@@ -520,6 +554,7 @@ def main():
     failures = check_floors(results, floors)
     if gate_failure:
         failures.append(gate_failure)
+    failures += goto_failures
     if failures:
         print("\nBELOW FLOOR:")
         print("\n".join("  " + f for f in failures))

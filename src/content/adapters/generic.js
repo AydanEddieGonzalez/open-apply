@@ -1,61 +1,151 @@
 // Fallback for any other site: best-effort job scraping and form detection.
-OA.registerAdapter({
-  name: "generic",
-  detect: () => true,
+(() => {
+  // Anything a person fills in: native fields plus the ARIA widgets custom forms are built from.
+  const FIELD_SEL = "input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']):not([type='search']), textarea, select, " +
+    "[role='combobox'], [aria-haspopup='listbox'], [role='radiogroup'], [role='checkbox'], [role='switch']";
+  const BUTTON_SEL = "button, input[type='submit'], [role='button']";
+  const PERSON_RE = /e-?mail|phone|first.?name|last.?name|full.?name/i;
+  const MAX_AGE = 2000; // ms: a safety net for a form shown by a class change the observer doesn't watch
 
-  bestForm() {
-    const forms = [...document.querySelectorAll("form")].filter((f) => f.querySelectorAll("input, textarea, select").length >= 3);
-    forms.sort((a, b) => b.querySelectorAll("input, textarea, select").length - a.querySelectorAll("input, textarea, select").length);
-    return forms[0] || null;
-  },
-
-  isApplicationPage() {
-    const f = this.bestForm();
-    return !!(f && (f.querySelector("input[type='file']") || /email/i.test(f.innerHTML)));
-  },
-
-  getJob() {
-    const title = OA.text(document.querySelector("h1")) || document.title;
-    const company = document.querySelector("meta[property='og:site_name']")?.content || location.host.replace(/^www\.|^jobs\.|^careers\./, "").split(".")[0];
-    const description = OA.textWithoutForms(document.querySelector("[class*='description' i], article, main")) || OA.textWithoutForms(document.body).slice(0, 15000);
-    return { title, company, description: description.slice(0, 20000) };
-  },
-
-  async goToApplication() {
-    if (this.isApplicationPage()) return true;
-    // Only a link, or a plain button outside any form: a form's own "Apply" is its submit button.
-    const FIELDS = "input:not([type='hidden']), textarea, select";
-    const insideFields = (b) => {
-      for (let e = b.parentElement; e; e = e.parentElement) if (e.querySelectorAll(FIELDS).length >= 3) return true;
-      return false;
-    };
-    const clickable = (b) => b.tagName === "A" || (b.type !== "submit" && !b.closest("form") && !insideFields(b));
-    const btn = [...document.querySelectorAll("a, button")].find((b) => /^(apply|apply now|apply for this (job|role|position))$/i.test(OA.text(b)) && clickable(b));
-    if (btn) {
-      btn.click();
-      return "navigating";
+  const buttonText = (b) => (b.tagName === "INPUT" ? (b.value || "").trim() : OA.text(b));
+  // The next box out, through shadow hosts and same-origin iframes.
+  const up = (el) => {
+    if (el.parentElement) return el.parentElement;
+    const r = el.getRootNode?.();
+    if (r?.host) return r.host;
+    try {
+      return r?.defaultView?.frameElement || null;
+    } catch {
+      return null;
     }
-    return false;
-  },
+  };
+  // Every box around el, from its parent out to the page's <body>.
+  const boxes = (el) => {
+    const out = [];
+    for (let e = up(el); e; e = up(e)) {
+      out.push(e);
+      if (e === document.body) break;
+    }
+    return out;
+  };
 
-  formRoot() {
-    return this.bestForm() || document;
-  },
+  let cache = null; // { area, fields, buttons, at }
+  let observer = null;
+  const watch = () => {
+    if (observer || typeof MutationObserver === "undefined" || !document.documentElement) return;
+    // New or removed elements, or a box shown or hidden, can move the application area.
+    observer = new MutationObserver(() => (cache = null));
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "hidden", "class", "aria-hidden", "open"] });
+  };
 
-  // Fields inside open shadow roots (web-component forms) and same-origin iframes (screening
-  // questions): collectFields doesn't reach into either.
-  extraFields(root) {
-    return OA.openRoots(root).flatMap((r) => OA.collectFields(r));
-  },
+  // The element holding the application: a <form> or any box with 3+ fields and a Submit / Next
+  // button, and no password box or search / newsletter / sign-in button. The box with the most
+  // fields wins (a <form> over a <div> with as many, else the deepest), so the climb stops below
+  // the box that also holds the header search or the footer newsletter.
+  function findArea() {
+    const roots = [document, ...OA.openRoots(document)];
+    const all = (sel) => roots.flatMap((r) => [...r.querySelectorAll(sel)]);
+    const info = new Map(); // box -> { n, submit, decoy, password }
+    const of = (e) => {
+      let i = info.get(e);
+      if (!i) info.set(e, (i = { n: 0, submit: false, decoy: false, password: false }));
+      return i;
+    };
+    const fields = all(FIELD_SEL).filter((el) => (el.type === "file" || !el.disabled) && OA.isVisible(el));
+    for (const el of fields) for (const b of boxes(el)) of(b).n++;
+    const buttons = all(BUTTON_SEL);
+    for (const btn of buttons) {
+      const t = buttonText(btn);
+      const submit = OA.SUBMIT_TEXT_RE.test(t) || OA.NEXT_TEXT_RE.test(t);
+      const decoy = OA.DECOY_BUTTON_RE.test(t);
+      if (!submit && !decoy) continue;
+      for (const b of boxes(btn)) {
+        if (!info.has(b)) continue; // no field inside: never a candidate
+        if (submit) of(b).submit = true;
+        if (decoy) of(b).decoy = true;
+      }
+    }
+    for (const pw of all("input[type='password']")) for (const b of boxes(pw)) if (info.has(b)) of(b).password = true;
 
-  submitButton() {
-    const root = this.formRoot();
-    // The text fallback must read like a submit button, not "Apply filters" or "Submit a referral".
-    const SUBMIT_TEXT = /^(submit|send|apply)( (my|your))?( application| now)?!?$/i;
-    return root.querySelector("button[type='submit'], input[type='submit']") || [...root.querySelectorAll("button")].find((b) => SUBMIT_TEXT.test(OA.text(b)));
-  },
+    let best = null;
+    let bestKey = null;
+    for (const [box, i] of info) {
+      if (i.n < 3 || !i.submit || i.decoy || i.password) continue;
+      const key = [i.n, box.tagName === "FORM" ? 1 : 0, boxes(box).length];
+      if (!bestKey || key[0] > bestKey[0] || (key[0] === bestKey[0] && (key[1] > bestKey[1] || (key[1] === bestKey[1] && key[2] > bestKey[2])))) {
+        best = box;
+        bestKey = key;
+      }
+    }
+    const inside = (el) => best && (el === best || boxes(el).includes(best));
+    return { area: best, fields: best ? fields.filter(inside) : [], buttons: best ? buttons.filter(inside) : [], at: Date.now() };
+  }
 
-  isConfirmation() {
-    return OA.saysThanks();
-  },
-});
+  function current() {
+    watch();
+    if (!cache || Date.now() - cache.at > MAX_AGE || (cache.area && !cache.area.isConnected)) cache = findArea();
+    return cache;
+  }
+
+  OA.registerAdapter({
+    name: "generic",
+    detect: () => true,
+
+    bestArea() {
+      return current().area;
+    },
+
+    isApplicationPage() {
+      const { area, fields } = current();
+      if (!area || fields.length < 3) return false;
+      return fields.some((el) => el.type === "file") || fields.some((el) => PERSON_RE.test(OA.labelFor(el) || ""));
+    },
+
+    getJob() {
+      const title = OA.text(document.querySelector("h1")) || document.title;
+      const company = document.querySelector("meta[property='og:site_name']")?.content || location.host.replace(/^www\.|^jobs\.|^careers\./, "").split(".")[0];
+      const description = OA.textWithoutForms(document.querySelector("[class*='description' i], article, main")) || OA.textWithoutForms(document.body).slice(0, 15000);
+      return { title, company, description: description.slice(0, 20000) };
+    },
+
+    async goToApplication() {
+      if (this.isApplicationPage()) return true;
+      // Only a link, or a plain button outside any form and outside the application area: a form's
+      // own "Apply" is its submit button.
+      const area = this.bestArea();
+      const clickable = (b) => b.tagName === "A" || (b.type !== "submit" && !b.closest("form") && !(area && area.contains(b)));
+      const btn = [...document.querySelectorAll("a, button")].find((b) => /^(apply|apply now|apply for this (job|role|position))$/i.test(OA.text(b)) && clickable(b));
+      if (btn) {
+        btn.click();
+        return "navigating";
+      }
+      return false;
+    },
+
+    formRoot() {
+      return this.bestArea() || document;
+    },
+
+    // Fields inside open shadow roots (web-component forms) and same-origin iframes (screening
+    // questions): collectFields doesn't reach into either.
+    extraFields(root) {
+      return OA.openRoots(root).flatMap((r) => OA.collectFields(r));
+    },
+
+    // Only inside the application area: anywhere else a "Submit" can be a search or newsletter box.
+    submitButton() {
+      const { area, buttons } = current();
+      if (!area) return null;
+      const live = buttons.filter((b) => b.isConnected);
+      return (
+        live.find((b) => b.matches("button[type='submit'], input[type='submit']") && !OA.NEXT_TEXT_RE.test(buttonText(b))) ||
+        live.find((b) => OA.SUBMIT_TEXT_RE.test(buttonText(b))) ||
+        null
+      );
+    },
+
+    isConfirmation() {
+      return OA.saysThanks();
+    },
+  });
+})();

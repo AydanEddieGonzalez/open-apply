@@ -55,6 +55,13 @@
     return r.width > 0 || r.height > 0 || el.offsetParent !== null;
   };
 
+  // Button words, for finding an application area on unknown sites. Whole text only: "Apply filters"
+  // and "Submit a referral" aren't a form's submit button.
+  OA.SUBMIT_TEXT_RE = /^(submit|submit (my )?application|send application|apply|apply now|complete application|finish)!?$/i;
+  OA.NEXT_TEXT_RE = /^(next|continue|save (and|&) continue|next step)$/i;
+  // A box holding one of these is a header search, a newsletter, or a sign-in, not the application.
+  OA.DECOY_BUTTON_RE = /^(subscribe|sign up|search|sign in|log in|login|go)$/i;
+
   // ---------------- Shadow roots and frames ----------------
 
   // The document or open shadow root an element lives in. Ids and label[for] are looked up there:

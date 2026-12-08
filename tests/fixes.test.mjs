@@ -355,14 +355,20 @@ test("#48 review step and submit button aren't fooled by page text", () => {
   pageWith({ "[data-automation-id='progressBarActiveStep']": el("Review") });
   assert.equal(wd.isReviewStep(), true);
 
+  // The generic adapter's application area: a box with 5 fields and three buttons.
   const gen = adapterNamed("generic");
-  const buttons = [el("Apply filters"), el("Submit a referral"), el("Submit application")];
-  const form = { querySelector: () => null, querySelectorAll: (s) => (s === "button" ? buttons : new Array(5)) };
-  globalThis.document = { querySelector: () => null, querySelectorAll: (s) => (s === "form" ? [form] : []) };
+  const body = { tagName: "BODY", isConnected: true };
+  const area = { tagName: "DIV", parentElement: body, isConnected: true, contains: () => true };
+  const node = (props) => ({ parentElement: area, isConnected: true, getBoundingClientRect: () => ({ width: 10, height: 10 }), matches: () => false, ...props });
+  const fields = Array.from({ length: 5 }, () => node({ tagName: "INPUT", type: "text" }));
+  const buttons = ["Apply filters", "Submit a referral", "Submit application"].map((t) => node({ tagName: "BUTTON", innerText: t }));
+  globalThis.getComputedStyle = () => ({ display: "block", visibility: "visible" });
+  globalThis.document = { body, querySelector: () => null, querySelectorAll: (s) => (s === "*" || s === "form" || s.includes("password") ? [] : s.startsWith("button") ? buttons : fields) };
   assert.equal(gen.submitButton(), buttons[2]);
-  buttons.pop();
-  assert.equal(gen.submitButton(), undefined, "no submit-looking button: none");
+  buttons[2].isConnected = false; // the page took it away
+  assert.equal(gen.submitButton(), null, "no submit-looking button: none");
   globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+  delete globalThis.getComputedStyle;
 });
 
 test("#49 numeric resume dates keep their month", () => {

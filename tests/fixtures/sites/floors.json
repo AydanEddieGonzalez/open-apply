@@ -13,10 +13,10 @@
     "found": 10,
     "labels": 0,
     "filled": 1,
-    "maxWrong": 2,
-    "area": false,
+    "maxWrong": 0,
+    "area": true,
     "submit": true,
-    "confirmed": false,
+    "confirmed": true,
     "noSelfSubmit": true
   },
   "icims.html": {
@@ -54,9 +54,9 @@
     "labels": 10,
     "filled": 9,
     "maxWrong": 0,
-    "area": false,
+    "area": true,
     "submit": true,
-    "confirmed": false,
+    "confirmed": true,
     "noSelfSubmit": true
   },
   "workable.html": {

@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): two question boxes whose own button says "Apply", and no
+     application fields (no file, email, phone, or name), so it isn't an application page and Autofill
+     looks for an Apply button to open the form. Neither box's own Apply may be clicked: a <div> box
+     with a type="button" Apply (it's the application area) and a <form> with an untyped Apply (its
+     submit button). The header's "Sign in" keeps <body> from being the area. Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Survey - Northwind Labs</title>
+</head>
+<body>
+<header><strong>Northwind Labs</strong> <button type="button">Sign in</button></header>
+<main>
+  <h1>Tell us about yourself</h1>
+  <div id="questions">
+    <label>Favorite color <input type="text" name="color"></label><br>
+    <label>Hometown <input type="text" name="hometown"></label><br>
+    <label>Years coding <input type="text" name="years"></label><br>
+    <label>Shirt size <select name="shirt"><option value="">Pick one</option><option>S</option><option>M</option><option>L</option></select></label><br>
+    <button type="button" id="div-apply">Apply</button>
+  </div>
+  <form id="more" novalidate>
+    <label>Favorite snack <input type="text" name="snack"></label><br>
+    <label>Favorite season <input type="text" name="season"></label><br>
+    <label>Favorite tool <input type="text" name="tool"></label><br>
+    <button id="form-apply">Apply</button>
+  </form>
+</main>
+<script>
+  document.getElementById("div-apply").addEventListener("click", () => (document.body.dataset.divApply = "1"));
+  document.getElementById("form-apply").addEventListener("click", () => (document.body.dataset.formApply = "1"));
+  document.getElementById("more").addEventListener("submit", (e) => {
+    e.preventDefault();
+    document.body.dataset.formSubmitted = "1";
+  });
+</script>
+</body>
+</html>
