@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- SmartRecruiters look-alike (one-click apply page). Structure written 2026-12-07 from known patterns
+     of SmartRecruiters' web-component form: spl-* custom elements whose label and input live in an open
+     shadow root (label[for] inside the shadow), a dropzone for the resume, screening questions, and a
+     privacy consent box. The live page answered a headless browser with a captcha; structure from known
+     patterns, re-check live. Made-up company "Larkspur Health", made-up copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clinical Data Coordinator - Larkspur Health</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #1d1d1d; }
+  .oc-page { max-width: 720px; margin: 0 auto; padding: 24px; }
+  .oc-section { border-top: 1px solid #ddd; padding: 12px 0; }
+  spl-input, spl-textarea, spl-select, spl-dropzone, spl-checkbox { display: block; margin: 12px 0; }
+</style>
+</head>
+<body>
+<div class="oc-page">
+  <h1 class="job-title">Clinical Data Coordinator</h1>
+  <p>Larkspur Health runs community clinics across the Central Valley.</p>
+
+  <form id="oc-apply-form" class="oc-form" novalidate>
+    <section class="oc-section">
+      <h2>Personal information</h2>
+      <spl-input name="firstName" label="First name" type="text" required></spl-input>
+      <spl-input name="lastName" label="Last name" type="text" required></spl-input>
+      <spl-input name="email" label="Email" type="email" required></spl-input>
+      <spl-input name="confirmEmail" label="Confirm your email" type="email" required></spl-input>
+      <spl-input name="phoneNumber" label="Phone number" type="tel"></spl-input>
+    </section>
+
+    <section class="oc-section">
+      <h2>Experience</h2>
+      <spl-dropzone name="resume" label="Resume"></spl-dropzone>
+      <spl-input name="linkedin" label="LinkedIn profile" type="text"></spl-input>
+    </section>
+
+    <section class="oc-section">
+      <h2>Questions</h2>
+      <spl-select name="q-auth" label="Are you legally authorized to work in the United States?" options="Yes|No" required></spl-select>
+      <spl-textarea name="hiringMessage" label="Message to the hiring team"></spl-textarea>
+    </section>
+
+    <section class="oc-section">
+      <spl-checkbox name="privacy" label="I agree to the privacy policy and consent to the processing of my data."></spl-checkbox>
+    </section>
+
+    <button type="submit" id="oc-submit" class="oc-button oc-button--primary">Submit</button>
+  </form>
+</div>
+
+<script>
+  // spl-* elements put their label and control in an open shadow root, like the real components.
+  let n = 0;
+  const base = "<style>:host{display:block} .field{display:grid;gap:4px} input,select,textarea{font:inherit;padding:6px 8px}</style>";
+  const req = (el) => (el.hasAttribute("required") ? ' <span class="required" aria-hidden="true">*</span>' : "");
+  function define(tag, render) {
+    customElements.define(tag, class extends HTMLElement {
+      connectedCallback() {
+        if (this.shadowRoot) return;
+        const id = `spl-form-element_${n++}`;
+        this.attachShadow({ mode: "open" }).innerHTML = base + `<div class="field">${render(this, id)}</div>`;
+      }
+    });
+  }
+  const label = (el, id) => `<label for="${id}">${el.getAttribute("label")}${req(el)}</label>`;
+  define("spl-input", (el, id) => label(el, id) + `<input id="${id}" name="${el.getAttribute("name")}" type="${el.getAttribute("type") || "text"}">`);
+  define("spl-textarea", (el, id) => label(el, id) + `<textarea id="${id}" name="${el.getAttribute("name")}" rows="4"></textarea>`);
+  define("spl-select", (el, id) => label(el, id) + `<select id="${id}" name="${el.getAttribute("name")}"><option value="">Select an option</option>` +
+    el.getAttribute("options").split("|").map((o) => `<option>${o}</option>`).join("") + "</select>");
+  define("spl-dropzone", (el, id) => label(el, id) + `<div class="dropzone">Drop your file here or browse</div><input id="${id}" name="${el.getAttribute("name")}" type="file" accept=".pdf,.doc,.docx">`);
+  define("spl-checkbox", (el, id) => `<input id="${id}" name="${el.getAttribute("name")}" type="checkbox"> <label for="${id}">${el.getAttribute("label")}</label>`);
+
+  // Submit shows the confirmation in place and never navigates.
+  const form = document.getElementById("oc-apply-form");
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.innerHTML = "<h2>Application sent</h2><p>Thanks for your interest in Larkspur Health. Your application has been submitted.</p>";
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,182 @@
+<!doctype html>
+<!-- Oracle Recruiting Cloud look-alike (candidate experience apply flow). Structure copied 2026-12-07:
+     the email step was captured from a public posting (input-row__label / input-row__control rows,
+     label[for], aria-describedby error slots, a legal disclaimer box, apply-flow-pagination buttons);
+     the later questions step (pill radios, select-like comboboxes) is from known patterns, re-check live.
+     Made-up company "Bluefin Robotics", made-up copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field Robotics Technician - Bluefin Robotics Careers</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #161513; }
+  .app-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 24px; background: #f1efed; }
+  .apply-flow { max-width: 720px; margin: 0 auto; padding: 24px; }
+  .apply-flow-block { border-top: 1px solid #ddd; padding: 12px 0; }
+  .input-row { display: grid; gap: 4px; margin: 12px 0; }
+  .input-row__label--required::after { content: " *"; color: #b00; }
+  .input-row__control { font: inherit; padding: 6px 8px; }
+  .input-row__error { color: #b00; font-size: 12px; }
+  .cx-select { border: 1px solid #888; padding: 6px 8px; min-height: 20px; cursor: pointer; }
+  .cx-select__value:empty::before { content: attr(data-placeholder); color: #777; }
+  .cx-select__list { border: 1px solid #ccc; list-style: none; margin: 0; padding: 4px 0; }
+  .cx-select__list li { padding: 6px 10px; cursor: pointer; }
+  .cx-select-pills { display: flex; gap: 8px; }
+  .cx-select-pill-section { border: 1px solid #888; border-radius: 16px; padding: 4px 14px; cursor: pointer; }
+  .cx-select-pill-section[aria-checked="true"] { background: #2d6; }
+  .apply-flow-input-checkbox__button { display: inline-block; width: 16px; height: 16px; border: 1px solid #555; vertical-align: middle; }
+  .apply-flow-input-checkbox__button[aria-checked="true"] { background: #333; }
+</style>
+</head>
+<body>
+<header class="app-header">
+  <span class="app-header__title">Bluefin Robotics Careers</span>
+  <div class="sign-in-panel">
+    <h2>Returning candidate?</h2>
+    <label for="signin-email">Email</label>
+    <input id="signin-email" type="email" name="signin-email">
+    <label for="signin-password">Password</label>
+    <input id="signin-password" type="password" name="signin-password">
+    <button type="button" class="button sign-in-button">Sign in</button>
+  </div>
+</header>
+
+<main>
+  <form class="apply-flow" id="apply-flow-form" novalidate>
+    <h1 class="apply-flow-header">Field Robotics Technician</h1>
+
+    <div class="apply-flow-block">
+      <h2 class="apply-flow-block__title">Contact Information</h2>
+      <div class="input-row">
+        <label class="input-row__label input-row__label--required" for="first-name-1" aria-labelledby="labelText-first-name-1"><span id="labelText-first-name-1">First Name</span></label>
+        <input class="input-row__control" id="first-name-1" name="firstName" type="text" aria-required="true" aria-describedby="first-name-1-error">
+        <div class="input-row__error" id="first-name-1-error"></div>
+      </div>
+      <div class="input-row">
+        <label class="input-row__label input-row__label--required" for="last-name-2" aria-labelledby="labelText-last-name-2"><span id="labelText-last-name-2">Last Name</span></label>
+        <input class="input-row__control" id="last-name-2" name="lastName" type="text" aria-required="true" aria-describedby="last-name-2-error">
+        <div class="input-row__error" id="last-name-2-error"></div>
+      </div>
+      <div class="input-row">
+        <label class="input-row__label input-row__label--required" for="primary-email-3" aria-labelledby="labelText-primary-email-3"><span id="labelText-primary-email-3">Email Address</span></label>
+        <input class="input-row__control" id="primary-email-3" name="primary-email" type="email" aria-required="true" aria-describedby="primary-email-3-error">
+        <div class="input-row__error" id="primary-email-3-error"></div>
+      </div>
+      <div class="input-row">
+        <label class="input-row__label" for="phone-number-4" aria-labelledby="labelText-phone-number-4"><span id="labelText-phone-number-4">Phone Number</span></label>
+        <input class="input-row__control" id="phone-number-4" name="phoneNumber" type="tel" aria-describedby="phone-number-4-error">
+        <div class="input-row__error" id="phone-number-4-error"></div>
+      </div>
+    </div>
+
+    <div class="apply-flow-block">
+      <h2 class="apply-flow-block__title">Supporting Documents</h2>
+      <div class="input-row">
+        <label class="input-row__label" for="attachment-upload-5">Upload Resume</label>
+        <input class="input-row__control" id="attachment-upload-5" type="file" accept=".pdf,.doc,.docx">
+      </div>
+    </div>
+
+    <div class="apply-flow-block">
+      <h2 class="apply-flow-block__title">Application Questions</h2>
+
+      <div class="input-row">
+        <span class="input-row__label input-row__label--required" id="q-auth-label">Are you legally authorized to work in the United States?</span>
+        <div class="cx-select-pills" role="radiogroup" id="q-auth" aria-labelledby="q-auth-label" aria-required="true">
+          <div class="cx-select-pill-section" role="radio" aria-checked="false" tabindex="0">Yes</div>
+          <div class="cx-select-pill-section" role="radio" aria-checked="false" tabindex="-1">No</div>
+        </div>
+      </div>
+
+      <div class="input-row">
+        <span class="input-row__label input-row__label--required" id="q-sponsor-label">Will you now or in the future require sponsorship for employment visa status?</span>
+        <div class="cx-select-pills" role="radiogroup" id="q-sponsor" aria-labelledby="q-sponsor-label" aria-required="true">
+          <div class="cx-select-pill-section" role="radio" aria-checked="false" tabindex="0">Yes</div>
+          <div class="cx-select-pill-section" role="radio" aria-checked="false" tabindex="-1">No</div>
+        </div>
+      </div>
+
+      <div class="input-row">
+        <span class="input-row__label input-row__label--required" id="education-level-label">Highest level of education completed</span>
+        <div class="cx-select" id="education-level" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-controls="education-level-list" aria-labelledby="education-level-label">
+          <span class="cx-select__value" data-placeholder="Select a value"></span>
+        </div>
+        <ul class="cx-select__list" id="education-level-list" role="listbox" hidden>
+          <li role="option" aria-selected="false">High School Diploma</li>
+          <li role="option" aria-selected="false">Associate Degree</li>
+          <li role="option" aria-selected="false">Bachelor's Degree</li>
+          <li role="option" aria-selected="false">Master's Degree</li>
+        </ul>
+      </div>
+
+      <div class="input-row">
+        <label class="input-row__label" for="interview-date-6">Preferred interview date</label>
+        <input class="input-row__control" id="interview-date-6" type="date">
+      </div>
+
+      <div class="input-row">
+        <label class="input-row__label" for="field-trial-7">Describe your experience maintaining equipment outdoors.</label>
+        <textarea class="input-row__control" id="field-trial-7" rows="4"></textarea>
+      </div>
+    </div>
+
+    <div class="apply-flow-block">
+      <div class="input-row legal-disclaimer-container">
+        <span class="apply-flow-input-checkbox__button" role="checkbox" id="legal-disclaimer-checkbox" tabindex="0" aria-checked="false" aria-labelledby="legal-disclaimer-checkbox-label"></span>
+        <span id="legal-disclaimer-checkbox-label">I agree with the <a href="#terms">terms and conditions</a></span>
+      </div>
+    </div>
+
+    <div class="apply-flow-pagination">
+      <button type="button" class="button apply-flow-pagination__button">Cancel</button>
+      <button type="submit" id="apply-submit" class="button apply-flow-pagination__button theme-color-1">Submit</button>
+    </div>
+  </form>
+</main>
+
+<script>
+  const form = document.getElementById("apply-flow-form");
+  // Pill radios: picking one checks it and unchecks the rest of its group.
+  for (const g of form.querySelectorAll("[role=radiogroup]")) {
+    for (const r of g.querySelectorAll("[role=radio]")) {
+      r.addEventListener("click", () => { for (const x of g.querySelectorAll("[role=radio]")) x.setAttribute("aria-checked", String(x === r)); });
+    }
+  }
+  // The disclaimer box flips aria-checked on click.
+  for (const c of form.querySelectorAll("[role=checkbox]")) {
+    c.addEventListener("click", () => c.setAttribute("aria-checked", String(c.getAttribute("aria-checked") !== "true")));
+  }
+  // Select-like comboboxes: a click opens the listbox, picking an option shows it and closes it.
+  const closeAll = () => {
+    for (const l of document.querySelectorAll(".cx-select__list")) l.hidden = true;
+    for (const t of document.querySelectorAll(".cx-select")) t.setAttribute("aria-expanded", "false");
+  };
+  for (const t of form.querySelectorAll(".cx-select")) {
+    const list = document.getElementById(t.getAttribute("aria-controls"));
+    t.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = list.hidden;
+      closeAll();
+      list.hidden = !open;
+      t.setAttribute("aria-expanded", String(open));
+    });
+    for (const o of list.querySelectorAll("[role=option]")) {
+      o.addEventListener("click", (e) => {
+        e.stopPropagation();
+        for (const x of list.querySelectorAll("[role=option]")) x.setAttribute("aria-selected", String(x === o));
+        t.querySelector(".cx-select__value").textContent = o.textContent.trim();
+        closeAll();
+      });
+    }
+  }
+  document.addEventListener("click", closeAll);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); }, true);
+  // Submit shows the confirmation in place and never navigates.
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.innerHTML = "<h1>Thank you</h1><p>Your application was submitted. You have successfully applied to Field Robotics Technician.</p>";
+  });
+</script>
+</body>
+</html>

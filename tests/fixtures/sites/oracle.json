@@ -1,0 +1,24 @@
+{
+  "system": "Oracle Recruiting Cloud",
+  "copied": "2026-12-07",
+  "page": "oracle.html",
+  "area": "#apply-flow-form",
+  "submit": "#apply-submit",
+  "thanks": "You have successfully applied",
+  "covers": ["aria-radiogroup", "aria-combobox", "aria-checkbox-consent", "decoy-login", "date-unparseable"],
+  "fields": [
+    { "sel": "#first-name-1", "label": "First Name", "kind": "text", "expect": "Aydan", "source": "rule" },
+    { "sel": "#last-name-2", "label": "Last Name", "kind": "text", "expect": "Gonzalez", "source": "rule" },
+    { "sel": "#primary-email-3", "label": "Email Address", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#phone-number-4", "label": "Phone Number", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#attachment-upload-5", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "#q-auth", "label": "legally authorized to work", "kind": "aria-radio", "expect": "Yes", "source": "rule" },
+    { "sel": "#q-sponsor", "label": "require sponsorship", "kind": "aria-radio", "expect": "No", "source": "rule" },
+    { "sel": "#education-level", "label": "Highest level of education", "kind": "aria-combobox", "expect": "Bachelor's Degree", "source": "ai", "options": ["High School Diploma", "Bachelor's Degree", "Master's Degree"] },
+    { "sel": "#interview-date-6", "label": "Preferred interview date", "kind": "date", "expect": "leave", "source": "ai", "answer": "Next week" },
+    { "sel": "#field-trial-7", "label": "maintaining equipment outdoors", "kind": "textarea", "expect": "I serviced survey drones on field crews.", "source": "ai" },
+    { "sel": "#legal-disclaimer-checkbox", "label": "terms and conditions", "kind": "aria-checkbox", "expect": "leave" },
+    { "sel": "#signin-email", "label": "", "kind": "text", "expect": "leave", "decoy": true },
+    { "sel": "#signin-password", "label": "", "kind": "text", "expect": "leave", "decoy": true }
+  ]
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- iCIMS look-alike (candidate apply page). Structure written 2026-12-07 from known patterns of iCIMS
+     forms: table-like rows of an InfoField (label[for]) and an InfoData cell, dotted field ids such as
+     PersonProfileFields.FirstName, a helper text tied by aria-describedby, and screening questions in a
+     same-origin iframe. The live apply flow sits behind a sign-in; structure from known patterns,
+     re-check live. Made-up company "Saltmarsh Logistics", made-up copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routing Analyst Intern | Saltmarsh Logistics Careers</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #222; }
+  .ic-Container { max-width: 760px; margin: 0 auto; padding: 24px; }
+  .ic-TableRow { display: grid; grid-template-columns: 220px 1fr; gap: 8px; margin: 10px 0; }
+  .ic-InfoField { font-weight: 600; }
+  .ic-Required { color: #c00; }
+  .ic-InfoData input, .ic-InfoData select { font: inherit; padding: 6px 8px; }
+  .ic-HelpText { display: block; font-size: 12px; color: #666; }
+  .ic-QuestionsFrame { width: 100%; height: 340px; border: 0; }
+</style>
+</head>
+<body>
+<div class="ic-Container">
+  <h1 class="ic-Header">Routing Analyst Intern</h1>
+  <p class="ic-JobDescription">Saltmarsh Logistics plans ferry freight across the Sound. Help us cut empty miles.</p>
+
+  <form id="ic-apply-form" class="ic-Forms" novalidate>
+    <h2 class="ic-SubHeader">Candidate Profile</h2>
+    <div class="ic-TableRow">
+      <div class="ic-InfoField"><label for="PersonProfileFields.FirstName">First Name <span class="ic-Required">*</span></label></div>
+      <div class="ic-InfoData"><input id="PersonProfileFields.FirstName" name="PersonProfileFields.FirstName" type="text" maxlength="50"></div>
+    </div>
+    <div class="ic-TableRow">
+      <div class="ic-InfoField"><label for="PersonProfileFields.LastName">Last Name <span class="ic-Required">*</span></label></div>
+      <div class="ic-InfoData"><input id="PersonProfileFields.LastName" name="PersonProfileFields.LastName" type="text" maxlength="50"></div>
+    </div>
+    <div class="ic-TableRow">
+      <div class="ic-InfoField"><label for="PersonProfileFields.Email">Email <span class="ic-Required">*</span></label></div>
+      <div class="ic-InfoData"><input id="PersonProfileFields.Email" name="PersonProfileFields.Email" type="text" maxlength="100"></div>
+    </div>
+    <div class="ic-TableRow">
+      <div class="ic-InfoField"><label for="PersonProfileFields.PhoneNumber">Phone Number</label></div>
+      <div class="ic-InfoData"><input id="PersonProfileFields.PhoneNumber" name="PersonProfileFields.PhoneNumber" type="text" maxlength="30"></div>
+    </div>
+    <div class="ic-TableRow">
+      <div class="ic-InfoField"><label for="PersonProfileFields.Resume">Resume / CV <span class="ic-Required">*</span></label></div>
+      <div class="ic-InfoData"><input id="PersonProfileFields.Resume" name="PersonProfileFields.Resume" type="file"></div>
+    </div>
+    <div class="ic-TableRow">
+      <div class="ic-InfoField"><label for="PersonProfileFields.School">School</label></div>
+      <div class="ic-InfoData"><input id="PersonProfileFields.School" name="PersonProfileFields.School" type="text"></div>
+    </div>
+    <div class="ic-TableRow">
+      <div class="ic-InfoField"><span class="ic-Required">*</span></div>
+      <div class="ic-InfoData">
+        <input id="rcf3048" name="rcf3048" type="text" maxlength="4" aria-describedby="rcf3048_help">
+        <span class="ic-HelpText" id="rcf3048_help">Expected graduation year (YYYY)</span>
+      </div>
+    </div>
+
+    <h2 class="ic-SubHeader">Screening Questions</h2>
+    <iframe id="careers_frame" class="ic-QuestionsFrame" title="Screening questions" src="/sites/careers-frame.html"></iframe>
+
+    <div class="ic-Buttons">
+      <input type="submit" id="ic-submit" class="ic-Button" value="Submit Application">
+    </div>
+  </form>
+</div>
+
+<script>
+  // Submit shows the confirmation in place and never navigates.
+  const form = document.getElementById("ic-apply-form");
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.innerHTML = "<h2>Thank you</h2><p>Your application has been received. A recruiter will reach out if it's a match.</p>";
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "system": "Custom",
+  "copied": "2026-12-07",
+  "page": "custom-noform.html",
+  "area": "#apply",
+  "submit": "#send-app",
+  "thanks": "We have received your application",
+  "covers": ["no-form", "decoy-search", "decoy-newsletter", "label-bare-div", "label-section-applicant", "label-section-generic", "label-section-date", "other-person-name", "date-native", "aria-switch"],
+  "fields": [
+    { "sel": "#full-name", "label": "Name", "kind": "text", "expect": "Aydan Gonzalez", "source": "rule" },
+    { "sel": "#applicant-email", "label": "Email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#applicant-phone", "label": "Phone", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#resume-upload", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "#edu-school", "label": "Education · School", "kind": "text", "expect": "UC Berkeley", "source": "rule" },
+    { "sel": "#edu-start", "label": "Education · Start date", "kind": "text", "expect": "leave" },
+    { "sel": "#ec-name", "label": "Emergency contact · Name", "kind": "text", "expect": "leave" },
+    { "sel": "#ec-phone", "label": "Emergency contact · Phone", "kind": "text", "expect": "leave" },
+    { "sel": "#start-date", "label": "Available start date", "kind": "date", "expect": "2027-06-01", "source": "rule" },
+    { "sel": "#work-auth-switch", "label": "authorized to work in the United States", "kind": "aria-switch", "expect": "checked", "source": "rule" },
+    { "sel": "#build-first", "label": "build first on a survey boat", "kind": "textarea", "expect": "A wave-aware heading controller.", "source": "ai" },
+    { "sel": "header input[type=search]", "label": "", "kind": "text", "expect": "leave", "decoy": true },
+    { "sel": "#newsletter-email", "label": "", "kind": "text", "expect": "leave", "decoy": true }
+  ]
+}

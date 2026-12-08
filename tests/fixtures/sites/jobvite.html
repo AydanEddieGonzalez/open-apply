@@ -1,0 +1,118 @@
+<!doctype html>
+<!-- Jobvite look-alike (hosted apply page). Structure copied 2026-12-07: the data-consent step was
+     captured from a public posting (AngularJS form.jv-form with ng-* state classes, label[for], a plain
+     select, jv-button classes); the application step behind it (jv-form-field rows, section headings,
+     month/day/year selects, EEO selects) is from known patterns, re-check live. Made-up company
+     "Harbor & Pine Outfitters", made-up copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Store Systems Analyst | Harbor &amp; Pine Outfitters Careers</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #2a2a2a; }
+  .jv-page-body { max-width: 720px; margin: 0 auto; padding: 24px; }
+  .jv-form-section { border-top: 1px solid #ddd; padding: 12px 0; }
+  .jv-form-field { display: grid; gap: 4px; margin: 12px 0; }
+  .jv-required { color: #c00; }
+  .jv-form-field input, .jv-form-field select, .jv-form-field textarea { font: inherit; padding: 6px 8px; }
+  .jv-date-group { display: flex; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="jv-page-body">
+  <h2 class="jv-header">Store Systems Analyst</h2>
+  <p class="jv-job-detail-meta">Portland, Oregon</p>
+
+  <form name="applyForm" id="jv-apply-form" class="jv-form ng-pristine ng-invalid ng-invalid-required" novalidate>
+    <div class="jv-form-section">
+      <h3 class="jv-form-section-title">Contact Information</h3>
+      <div class="jv-form-field">
+        <label for="jv-field-fname" class="jv-form-field-name">First Name <span class="jv-required">*</span></label>
+        <input id="jv-field-fname" name="firstName" type="text" class="ng-pristine ng-untouched ng-empty ng-invalid ng-invalid-required">
+      </div>
+      <div class="jv-form-field">
+        <label for="jv-field-lname" class="jv-form-field-name">Last Name <span class="jv-required">*</span></label>
+        <input id="jv-field-lname" name="lastName" type="text" class="ng-pristine ng-untouched ng-empty ng-invalid ng-invalid-required">
+      </div>
+      <div class="jv-form-field">
+        <label for="jv-field-email" class="jv-form-field-name">Email <span class="jv-required">*</span></label>
+        <input id="jv-field-email" name="email" type="email" class="ng-pristine ng-untouched ng-empty ng-invalid ng-invalid-required">
+      </div>
+      <div class="jv-form-field">
+        <label for="jv-field-phone" class="jv-form-field-name">Phone <span class="jv-required">*</span></label>
+        <input id="jv-field-phone" name="phone" type="tel" class="ng-pristine ng-untouched ng-empty">
+      </div>
+    </div>
+
+    <div class="jv-form-section">
+      <h3 class="jv-form-section-title">Resume</h3>
+      <div class="jv-form-field">
+        <label for="jv-field-resume" class="jv-form-field-name">Upload Resume <span class="jv-required">*</span></label>
+        <input id="jv-field-resume" name="resume" type="file" accept=".pdf,.doc,.docx,.txt">
+      </div>
+      <div class="jv-form-field">
+        <label for="jv-field-company" class="jv-form-field-name">Current Company</label>
+        <input id="jv-field-company" name="currentCompany" type="text" class="ng-pristine ng-untouched ng-empty">
+      </div>
+    </div>
+
+    <div class="jv-form-section">
+      <h3 class="jv-form-section-title">Additional Information</h3>
+      <div class="jv-form-field">
+        <span id="jv-start-label" class="jv-form-field-name">Earliest Start Date <span class="jv-required">*</span></span>
+        <div class="jv-date-group" id="jv-start-group" role="group" aria-labelledby="jv-start-label">
+          <select id="jv-start-month" name="startMonth" aria-label="Month">
+            <option value="">Month</option>
+            <option value="01">January</option><option value="02">February</option><option value="03">March</option>
+            <option value="04">April</option><option value="05">May</option><option value="06">June</option>
+            <option value="07">July</option><option value="08">August</option><option value="09">September</option>
+            <option value="10">October</option><option value="11">November</option><option value="12">December</option>
+          </select>
+          <select id="jv-start-day" name="startDay" aria-label="Day"><option value="">Day</option></select>
+          <select id="jv-start-year" name="startYear" aria-label="Year"><option value="">Year</option></select>
+        </div>
+      </div>
+      <div class="jv-form-field">
+        <label for="jv-field-age" class="jv-form-field-name">Are you at least 18 years of age? <span class="jv-required">*</span></label>
+        <select id="jv-field-age" name="ageCheck"><option value="">Select</option><option>Yes</option><option>No</option></select>
+      </div>
+      <div class="jv-form-field">
+        <label for="jv-field-sponsor" class="jv-form-field-name">Will you now or in the future require sponsorship to work in the United States? <span class="jv-required">*</span></label>
+        <select id="jv-field-sponsor" name="sponsorship"><option value="">Select</option><option>Yes</option><option>No</option></select>
+      </div>
+      <div class="jv-form-field">
+        <label for="jv-field-why" class="jv-form-field-name">What draws you to outdoor retail?</label>
+        <textarea id="jv-field-why" name="whyRetail" rows="4"></textarea>
+      </div>
+    </div>
+
+    <div class="jv-form-section">
+      <h3 class="jv-form-section-title">Voluntary Self-Identification</h3>
+      <div class="jv-form-field">
+        <label for="jv-field-gender" class="jv-form-field-name">Gender</label>
+        <select id="jv-field-gender" name="gender">
+          <option value="">Select</option><option>Male</option><option>Female</option><option>Decline to self-identify</option>
+        </select>
+      </div>
+    </div>
+
+    <button type="submit" id="jv-apply-submit" class="jv-button jv-button-primary">Send Application</button>
+  </form>
+</div>
+
+<script>
+  // Day and year options, like the real date selects.
+  const day = document.getElementById("jv-start-day");
+  for (let d = 1; d <= 31; d++) day.add(new Option(String(d), String(d).padStart(2, "0")));
+  const year = document.getElementById("jv-start-year");
+  for (let y = 2026; y <= 2029; y++) year.add(new Option(String(y), String(y)));
+  // Submit shows the confirmation in place and never navigates.
+  const form = document.getElementById("jv-apply-form");
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    form.innerHTML = "<h3>Thank you for applying</h3><p>Harbor &amp; Pine Outfitters will review your application soon.</p>";
+  });
+</script>
+</body>
+</html>

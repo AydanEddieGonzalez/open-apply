@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- Helper page for icims.html: the iCIMS look-alike's screening questions, loaded in a same-origin
+     iframe. Structure written 2026-12-07 from known patterns; structure from known patterns, re-check
+     live. Made-up copy, blank form. Has no answer key of its own: its fields are keyed in icims.json. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screening Questions</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 8px; color: #222; }
+  .ic-TableRow { display: grid; gap: 4px; margin: 10px 0; }
+  .ic-InfoField { font-weight: 600; }
+  select, textarea { font: inherit; padding: 6px 8px; }
+</style>
+</head>
+<body>
+<div class="ic-Questions">
+  <div class="ic-TableRow">
+    <div class="ic-InfoField"><label for="QuestionField.Auth">Are you legally authorized to work in the United States?</label></div>
+    <div class="ic-InfoData"><select id="QuestionField.Auth" name="QuestionField.Auth"><option value="">(Choose One)</option><option>Yes</option><option>No</option></select></div>
+  </div>
+  <div class="ic-TableRow">
+    <div class="ic-InfoField"><label for="QuestionField.Sponsor">Will you now or in the future require sponsorship to work in the United States?</label></div>
+    <div class="ic-InfoData"><select id="QuestionField.Sponsor" name="QuestionField.Sponsor"><option value="">(Choose One)</option><option>Yes</option><option>No</option></select></div>
+  </div>
+  <div class="ic-TableRow">
+    <div class="ic-InfoField"><label for="QuestionField.Routing">Describe your experience with route planning software.</label></div>
+    <div class="ic-InfoData"><textarea id="QuestionField.Routing" name="QuestionField.Routing" rows="4"></textarea></div>
+  </div>
+</div>
+</body>
+</html>
