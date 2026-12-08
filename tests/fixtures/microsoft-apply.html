@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- Made-up Microsoft application form for e2e: Next to a second step. Built from known patterns, NOT copied
+     from the live form (it's behind a Microsoft sign-in). Re-check live. -->
+<html><head><title>Apply | Microsoft Careers</title></head><body>
+<main><h1>Software Engineer Intern</h1>
+<form id="app" onsubmit="event.preventDefault(); document.body.innerHTML = '<main><h1>Thank you for applying</h1><p>Your application has been submitted.</p></main>';">
+  <div id="s1"><h2>Your information</h2>
+    <label for="fn">First Name</label><input id="fn" required>
+    <label for="ln">Last Name</label><input id="ln" required>
+    <label for="em">Email</label><input id="em" type="email" required>
+    <label for="ph">Phone</label><input id="ph" type="tel">
+    <button type="button" onclick="document.getElementById('s1').hidden = true; document.getElementById('s2').hidden = false;">Next</button></div>
+  <div id="s2" hidden><h2>Questions</h2>
+    <label for="au">Are you legally authorized to work in the United States?</label>
+    <select id="au"><option value="">Select</option><option>Yes</option><option>No</option></select>
+    <label for="sp">Will you now or in the future require sponsorship for employment visa status?</label>
+    <select id="sp"><option value="">Select</option><option>Yes</option><option>No</option></select>
+    <button type="submit">Submit</button></div>
+</form></main></body></html>

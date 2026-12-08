@@ -739,6 +739,81 @@ JSON_PAGES["/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"] = {
     "Title": "Robotics Software Intern", "PrimaryLocation": "Boulder, CO, United States",
     "ExternalDescriptionStr": "<p>Program our <b>robot arms</b> in C++.</p>", "ExternalQualificationsStr": "<ul><li>Python</li></ul>"}]}
 GMAIL_PRINT = _fixture("gmail-print.html")
+# Amazon, Google, and Microsoft career sites. Posting pages copy the live structure; the forms are made up
+# (they're behind each company's sign-in), so these check the flow: posting -> Apply -> form -> Next -> Submit.
+BIG_TECH_HOSTS = ["www.amazon.jobs", "www.google.com", "apply.careers.microsoft.com"]
+PAGES["/en/jobs/1234567/robotics-software-intern"] = _fixture("amazon-job.html")
+PAGES["/applicant/jobs/1234567/apply"] = _fixture("amazon-apply.html")
+PAGES["/applicant/jobs/7654321/apply"] = _fixture("amazon-signin.html")
+PAGES["/about/careers/applications/jobs/results/111222333-data-science-intern"] = _fixture("google-job.html")
+PAGES["/about/careers/applications/apply"] = _fixture("google-apply.html")
+PAGES["/careers/job/555666777"] = _fixture("microsoft-job.html")
+PAGES["/careers/apply"] = _fixture("microsoft-apply.html")
+
+def big_tech(ctx, sw, check):
+    def msg(host, m):
+        return sw.evaluate("""async ([host, m]) => { const [tab] = await chrome.tabs.query({url: `https://${host}/*`});
+            return tab ? chrome.tabs.sendMessage(tab.id, m) : null; }""", [host, m])
+    def saved_job(pred_js):
+        return sw.evaluate("async () => Object.values(await chrome.storage.local.get(null)).map((v) => v && v.job).find((j) => j && (" + pred_js + ")) || null")
+    values = lambda pg, ids: pg.evaluate("(ids) => Object.fromEntries(ids.map((i) => { const e = document.getElementById(i); return [i, e.type === 'radio' ? e.checked : e.type === 'file' ? e.files.length : e.value]; }))", ids)
+
+    # Amazon: the posting saves the job; Apply goes to the form; Continue to the eligibility step.
+    pg = ctx.new_page()
+    pg.goto("https://www.amazon.jobs/en/jobs/1234567/robotics-software-intern"); pg.wait_for_timeout(1500)
+    det = msg("www.amazon.jobs", {"type": "oa:detect"})
+    check(det and det.get("adapter") == "amazon" and not det.get("isApplicationPage"), f"amazon: the posting is picked up, and isn't the form ({det and det.get('adapter')})")
+    check(det and det["job"]["title"] == "Robotics Software Intern" and "robot arms" in det["job"]["description"] and "Preferred Qualifications" in det["job"]["description"], "amazon: title and every description section read from the posting")
+    pg.click("#apply-button"); pg.wait_for_url("**/applicant/jobs/1234567/apply"); pg.wait_for_timeout(1500)
+    det = msg("www.amazon.jobs", {"type": "oa:detect"})
+    check(det and det.get("isApplicationPage") and det.get("multiStep") and not det.get("reviewStep"), f"amazon: the form is found, with a step after this one ({str(det)[:160]})")
+    msg("www.amazon.jobs", {"type": "oa:fill"})
+    got = values(pg, ["fn", "ln", "em", "ph"])
+    check(got == {"fn": "Aydan", "ln": "Gonzalez", "em": "aydan@example.com", "ph": "555-555-0100"}, f"amazon: contact step filled ({got})")
+    cont = msg("www.amazon.jobs", {"type": "oa:continue"})
+    pg.wait_for_timeout(500)
+    got = values(pg, ["auth-y", "sp", "cv"])
+    check(cont and cont.get("ok") and got["auth-y"] and got["sp"] == "No" and got["cv"] == 1, f"amazon: Continue, then authorized Yes, sponsorship No, resume attached ({got}, {str(cont)[:120]})")
+    sub = msg("www.amazon.jobs", {"type": "oa:submit", "confirm": False})
+    check(sub and sub.get("ok"), f"amazon: Submit is found on the last step ({str(sub)[:120]})")
+    check(bool(saved_job("j.company === 'Amazon' && /robot arms/.test(j.description || '')")), "amazon: the form's record has the posting's description (one record per job)")
+    pg.goto("https://www.amazon.jobs/applicant/jobs/7654321/apply"); pg.wait_for_timeout(1500)
+    res = msg("www.amazon.jobs", {"type": "oa:fill"})
+    check(pg.eval_on_selector("#n", "e => e.value") == "" and pg.eval_on_selector("#e", "e => e.value") == "", f"amazon: a sign-in page is never filled ({str(res)[:120]})")
+    pg.close()
+
+    # Google: the posting is kept for the form (its jobId isn't the posting's id), then one-page form.
+    pg = ctx.new_page()
+    pg.goto("https://www.google.com/about/careers/applications/jobs/results/111222333-data-science-intern"); pg.wait_for_timeout(1500)
+    det = msg("www.google.com", {"type": "oa:detect"})
+    check(det and det.get("adapter") == "google" and det["job"]["company"] == "YouTube" and det["job"]["location"] == "San Bruno, CA, USA", f"google: company and location from the posting's icons ({det and det.get('job')})")
+    check(det and "video recommendations" in det["job"]["description"] and "Minimum qualifications" in det["job"]["description"], "google: description from the posting's sections")
+    pg.click("#apply-action-button"); pg.wait_for_url("**/applications/apply?**"); pg.wait_for_timeout(1500)
+    det = msg("www.google.com", {"type": "oa:detect"})
+    check(det and det.get("isApplicationPage") and det["job"]["title"] == "Data Science Intern" and "video recommendations" in det["job"]["description"], f"google: the form knows the posting it came from ({str(det and det.get('job'))[:160]})")
+    msg("www.google.com", {"type": "oa:fill"})
+    got = values(pg, ["r", "fn", "ln", "em", "sc", "sp"])
+    check(got["r"] == 1 and got["fn"] == "Aydan" and got["em"] == "aydan@example.com" and got["sc"] == "UC Berkeley" and got["sp"] == "No", f"google: form filled, resume attached, sponsorship No ({got})")
+    sub = msg("www.google.com", {"type": "oa:submit", "confirm": False})
+    check(sub and sub.get("ok"), f"google: Submit is found ({str(sub)[:120]})")
+    pg.close()
+
+    # Microsoft: Apply is a button; Next to the questions step.
+    pg = ctx.new_page()
+    pg.goto("https://apply.careers.microsoft.com/careers/job/555666777"); pg.wait_for_timeout(1500)
+    det = msg("apply.careers.microsoft.com", {"type": "oa:detect"})
+    check(det and det.get("adapter") == "microsoft" and det["job"]["title"] == "Software Engineer Intern" and "cloud storage" in det["job"]["description"], f"microsoft: posting read ({str(det and det.get('job'))[:160]})")
+    pg.click("button:has-text('Apply')"); pg.wait_for_url("**/careers/apply?**"); pg.wait_for_timeout(1500)
+    msg("apply.careers.microsoft.com", {"type": "oa:fill"})
+    cont = msg("apply.careers.microsoft.com", {"type": "oa:continue"})
+    pg.wait_for_timeout(500)
+    got = values(pg, ["fn", "em", "au", "sp"])
+    check(got == {"fn": "Aydan", "em": "aydan@example.com", "au": "Yes", "sp": "No"}, f"microsoft: both steps filled ({got}, {str(cont)[:120]})")
+    check(bool(saved_job("j.company === 'Microsoft' && /cloud storage/.test(j.description || '')")), "microsoft: the form's record has the posting's description")
+    det = msg("apply.careers.microsoft.com", {"type": "oa:detect"})
+    check(det and det.get("reviewStep"), "microsoft: the last step is the review step (no Next)")
+    pg.close()
+
 MAIL_REQUESTS = []  # full request paths (with query) under /mail/
 
 class Handler(BaseHTTPRequestHandler):
@@ -811,7 +886,7 @@ def main():
             f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
             f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
             f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}, "
-            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}",
+            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}, " + ", ".join(f"MAP {h} 127.0.0.1:{port}" for h in BIG_TECH_HOSTS),
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -1900,6 +1975,8 @@ def main():
         sub = om({"type": "oa:submit", "confirm": False})
         check(sub and (sub.get("ok") or "Fill these in first" in (sub.get("error") or "")), f"oracle: Submit is found on the form ({str(sub)[:120]})")
         orc.close()
+
+        big_tech(ctx, sw, check)
 
         # Workday My Information: filled values must reach Workday's form state, so Save and Continue works.
         sw.evaluate("""async () => {

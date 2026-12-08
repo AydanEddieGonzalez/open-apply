@@ -85,6 +85,14 @@ export function postingId(url) {
   }
   const sr = host === "jobs.smartrecruiters.com" && (parts[1] || "").match(/^(\d{6,})(-|$)/)?.[1];
   if (sr) return "sr:" + sr;
+  const amazon = /(^|\.)amazon\.jobs$/.test(host) && u.pathname.match(/\/jobs\/(\d+)(\/|$)/)?.[1];
+  if (amazon) return "amazon:" + amazon;
+  const google = host === "google.com" && u.pathname.match(/\/careers\/applications\/jobs\/results\/(\d+)/)?.[1];
+  if (google) return "google:" + google;
+  if (/^(apply|jobs)\.careers\.microsoft\.com$/.test(host)) {
+    const id = u.searchParams.get("pid") || u.pathname.match(/\/job\/(\d+)/)?.[1] || "";
+    return /^\d+$/.test(id) ? "ms:" + id : "";
+  }
   return "";
 }
 const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();

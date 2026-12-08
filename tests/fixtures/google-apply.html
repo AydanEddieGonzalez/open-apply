@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- Made-up Google Careers application form for e2e. Built from known patterns, NOT copied from the live form
+     (it's behind a Google sign-in). Re-check live. -->
+<html><head><title>Apply - Google Careers</title></head><body>
+<header><input type="search" aria-label="Search jobs"></header>
+<main><h1>Apply: Data Science Intern</h1>
+<form id="app" onsubmit="event.preventDefault(); document.body.innerHTML = '<main><h1>Thanks for applying!</h1><p>We received your application.</p></main>';">
+  <label for="r">Resume</label><input id="r" type="file" required>
+  <label for="fn">First name</label><input id="fn" required>
+  <label for="ln">Last name</label><input id="ln" required>
+  <label for="em">Email</label><input id="em" type="email" required>
+  <label for="sc">School</label><input id="sc">
+  <label for="sp">Will you now or in the future require visa sponsorship?</label>
+  <select id="sp"><option value="">Select</option><option>Yes</option><option>No</option></select>
+  <button type="submit">Submit</button>
+</form></main></body></html>

@@ -54,7 +54,12 @@
     "https://*.myworkdayjobs.com/*",
     "https://*.myworkdaysite.com/*",
     "https://jobs.smartrecruiters.com/*",
-    "https://*.oraclecloud.com/hcmUI/CandidateExperience/*"
+    "https://*.oraclecloud.com/hcmUI/CandidateExperience/*",
+    "https://www.amazon.jobs/*",
+    "https://account.amazon.jobs/*",
+    "https://www.google.com/about/careers/applications/*",
+    "https://apply.careers.microsoft.com/*",
+    "https://jobs.careers.microsoft.com/*"
   ],
   "optional_host_permissions": [
     "<all_urls>",
@@ -73,7 +78,12 @@
         "https://*.myworkdayjobs.com/*",
         "https://*.myworkdaysite.com/*",
         "https://jobs.smartrecruiters.com/*",
-        "https://*.oraclecloud.com/hcmUI/CandidateExperience/*"
+        "https://*.oraclecloud.com/hcmUI/CandidateExperience/*",
+        "https://www.amazon.jobs/*",
+        "https://account.amazon.jobs/*",
+        "https://www.google.com/about/careers/applications/*",
+        "https://apply.careers.microsoft.com/*",
+        "https://jobs.careers.microsoft.com/*"
       ],
       "js": [
         "src/content/core.js",
@@ -84,6 +94,7 @@
         "src/content/adapters/workday.js",
         "src/content/adapters/smartrecruiters.js",
         "src/content/adapters/oracle.js",
+        "src/content/adapters/bigtech.js",
         "src/content/adapters/generic.js",
         "src/content/submitted.js",
         "src/content/content.js"

@@ -37,6 +37,7 @@ src/content/core.js        global `OA` namespace: field collection, label detect
 src/content/workday-main.js  Workday only, "world": "MAIN": calls Workday's React handlers (search box onKeyDown, option onClick) on request
 src/content/sections.js    repeatable sections engine (work experience / education): config-driven "Add another" + per-entry fill
 src/content/adapters/*.js  one adapter per site, registered via OA.registerAdapter()
+src/content/adapters/bigtech.js  Amazon, Google, Microsoft career sites: posting readers + Apply + sign-in wait; forms handled the generic way (`generic: true`)
 src/content/adapters/generic.js  the fallback for any other site ("Try it anyway"): finds the application area, see Unknown sites
 src/content/content.js     fill pipeline, submit detection, answer learning, queue auto-run, side panel messages
                            (progress, results, and problems go to the side panel, not the page)
@@ -314,6 +315,19 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
        E-Signature's "Full Name" is labelled as a signature, so it follows auto-consent.
      - Not yet seen live: what the resume import fills, the "Add Education" form, the confirmation page,
        and the code page a returning email may get.
+   - Amazon, Google, Microsoft (`adapters/bigtech.js`, Dec 2026): posting pages were copied from the live sites
+     (Amazon `h1.title`, `.section` + h2, `#apply-button`; Google: the `[data-id]` box, h2 title, `corporate_fare` /
+     `place` icons, h3 sections, `#apply-action-button` under a `<base>`). Microsoft's posting wasn't seen (its API
+     refused scripted reads). Every form is behind the company's own sign-in and hasn't been seen live, so they're
+     `generic: true`: `OA.generic` is on (generic labels), the form is the generic adapter's application area, and
+     `mayAutoSubmit` is false, and Autopilot never presses Next / Continue there (`!OA.generic` in fillPage; the side
+     panel's Continue is the user's own press). Sign-in is always the user's (no `accountForm`; sign-in hosts aren't in the manifest).
+     Steps that swap in place are told apart by `stepName()` (the area's first heading). jobKey merges Amazon's
+     posting and forms by job id and Microsoft's by `pid` / `/job/<id>`; Google's form has its own `jobId` token, so
+     the posting is kept in the tab's sessionStorage (`oa-google-job:<jobId>`) and read back on the form. e2e mocks
+     of the forms are made up. Google's form record never meets the posting's, so a resume tailored on the posting,
+     its fit score, and its Saved row don't carry over, and already-applied matching falls back to company + title.
+     To do live: the real forms, the confirmation pages, Microsoft's posting, then drop `generic: true` per site.
    - On every site: a honeypot (`OA.HONEYPOT_RE`, name/id/aria-label "honey pot") is never a field, and a
      marketing sign-up checkbox (`OA.isOptInField`) is never ticked, even with auto-consent on.
 2. **Keep model IDs current.** The defaults (`claude-sonnet-5-5` / `claude-haiku-4-5`, `gpt-6.2-sol` / `gpt-6-luna`, `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) and the dropdown lists in `models.js` were checked against the provider pages on 2026-12-06. When a provider retires a model, add it to `RETIRED` with the listed replacement, and update the name checks in `llm.js` (`isOpenaiReasoning`, `openaiFastEffort`, `geminiFastThinking`) for new families. GPT-6's JSON mode over Chat Completions (`response_format: json_object`) isn't confirmed in OpenAI's docs; check it with a real key.

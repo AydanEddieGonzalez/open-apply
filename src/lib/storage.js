@@ -170,7 +170,7 @@ export function updateProfile(fn) {
 // ---- Per-job artifacts (tailored resume, cover letter), keyed by job key ----
 
 // Query params that identify the job itself (everything else, like utm_*, is dropped).
-const JOB_PARAMS = ["gh_jid", "jobid", "job_id", "jid", "jk", "posting_id", "req", "reqid", "requisitionid"];
+const JOB_PARAMS = ["gh_jid", "jobid", "job_id", "jid", "jk", "pid", "posting_id", "req", "reqid", "requisitionid"];
 
 // One job can be reached at several addresses: Greenhouse serves the same board from boards. and
 // job-boards. (and redirects between them), and Workday adds a locale ("/en-US/") to some links but
@@ -199,6 +199,13 @@ function keyOf(url, merge) {
     if (/(^|\.)greenhouse\.io$/.test(u.host) && /^\d+$/.test(params.get("token") || "")) {
       return `${host}${u.pathname.replace(/\/$/, "")}?token=${params.get("token")}`;
     }
+    // Amazon: the posting (www.amazon.jobs/en/jobs/<id>/<slug>) and its form (/applicant/jobs/<id>/apply,
+    // account.amazon.jobs/jobs/<id>/apply) are one job.
+    const amazon = merge && /(^|\.)amazon\.jobs$/.test(u.host) && u.pathname.match(/\/jobs\/(\d+)(\/|$)/);
+    if (amazon) return `amazon.jobs/jobs/${amazon[1]}`;
+    // Microsoft: /careers/job/<id> and any page with ?pid=<id> (the posting and its form) are one job.
+    const ms = merge && /^(apply|jobs)\.careers\.microsoft\.com$/.test(u.host) && (params.get("pid") || u.pathname.match(/\/job\/(\d+)(\/|$)/)?.[1]);
+    if (ms && /^\d+$/.test(ms)) return `apply.careers.microsoft.com/careers/job/${ms}`;
     let pathname = u.pathname;
     if (merge && /\.myworkday(jobs|site)\.com$/.test(u.host)) pathname = pathname.replace(/^\/[a-z]{2}-[A-Z]{2}(?=\/)/, "");
     // Strip hash and trailing "/apply" or "/application" so job page and form share a key.

@@ -5,7 +5,8 @@
 
   const adapter = OA.pickAdapter();
   // Unknown sites get the extra label fallbacks in core.js; the written adapters behave as before.
-  OA.generic = adapter.name === "generic";
+  // Adapters whose forms haven't been seen live (Amazon, Google, Microsoft) say generic: true for the same.
+  OA.generic = adapter.name === "generic" || !!adapter.generic;
   // City search boxes that list every town of that name: search with the state too.
   OA.cityWithState = OA.generic || !!adapter.cityWithState;
   const isTop = window.top === window;
@@ -271,7 +272,9 @@
       lastFill = { summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.(), at: stepSignature() };
       // Auto-advance / auto-submit only in queue runs, and only if no required field is empty.
       const ready = auto && !fieldsMissing;
-      const next = ready && adapter.multiStep && !adapter.isReviewStep() ? adapter.nextButton() : null;
+      // Never on a form handled the generic way (unknown sites, and generic: true adapters): there a
+      // "Continue" may be the real submit, so the user presses each step's button.
+      const next = ready && adapter.multiStep && !OA.generic && !adapter.isReviewStep() ? adapter.nextButton() : null;
       // continuing: the run moves on to the next step by itself, so the queue keeps the job running
       // (a page load between steps then picks it up again) instead of waiting for the user.
       await OA.send("filled", { url, job, summary, continuing: !!next, fieldsMissing }).catch(() => {});
@@ -907,10 +910,15 @@
         // run, which steps on and (only with auto-submit on, and nothing required empty) submits.
         if (await OA.send("queueRun").catch(() => false)) {
           const summary = await fillPage({ auto: true });
-          // Not submitted by the run (auto-submit off, or something required is empty): the user
-          // submits, so bring the button into view like the manual path does.
-          if (!adapter.multiStep || adapter.isReviewStep()) adapter.submitButton()?.scrollIntoView({ behavior: "smooth", block: "center" });
-          return sendResponse({ ok: true, summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.() });
+          // A run never steps on a form handled the generic way (generic: true sites): this press is the
+          // user's, so their Next is pressed below, as without a run.
+          const userSteps = OA.generic && adapter.multiStep && !adapter.isReviewStep();
+          if (!userSteps) {
+            // Not submitted by the run (auto-submit off, or something required is empty): the user
+            // submits, so bring the button into view like the manual path does.
+            if (!adapter.multiStep || adapter.isReviewStep()) adapter.submitButton()?.scrollIntoView({ behavior: "smooth", block: "center" });
+            return sendResponse({ ok: true, summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.() });
+          }
         }
         if (!adapter.multiStep || adapter.isReviewStep()) {
           const btn = adapter.submitButton();

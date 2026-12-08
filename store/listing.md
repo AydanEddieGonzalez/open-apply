@@ -122,6 +122,21 @@ Fills in job applications on SmartRecruiters.
 ### https://*.oraclecloud.com/hcmUI/CandidateExperience/*
 Fills in job applications on Oracle Recruiting Cloud career sites (only their application pages).
 
+### https://www.amazon.jobs/*
+Fills in job applications on Amazon's career site, and reads the job's description from its posting.
+
+### https://account.amazon.jobs/*
+Fills in job applications on Amazon's career site (its application pages).
+
+### https://www.google.com/about/careers/applications/*
+Fills in job applications on Google's career site (only its careers pages), and reads the job's description from its posting.
+
+### https://apply.careers.microsoft.com/*
+Fills in job applications on Microsoft's career site, and reads the job's description from its posting.
+
+### https://jobs.careers.microsoft.com/*
+Microsoft's older career site address, which sends you to the one above.
+
 ### <all_urls>
 Optional, and only requested when you click "Try it on this page anyway" on a job site OpenApply doesn't support yet. Used only to fill in the application on that page.
 
