@@ -42,8 +42,10 @@ OA.registerAdapter({
     return this.bestForm() || document;
   },
 
-  extraFields() {
-    return [];
+  // Fields inside open shadow roots (web-component forms) and same-origin iframes (screening
+  // questions): collectFields doesn't reach into either.
+  extraFields(root) {
+    return OA.openRoots(root).flatMap((r) => OA.collectFields(r));
   },
 
   submitButton() {

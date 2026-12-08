@@ -20,9 +20,9 @@
     "noSelfSubmit": true
   },
   "icims.html": {
-    "found": 7,
-    "labels": 6,
-    "filled": 6,
+    "found": 10,
+    "labels": 9,
+    "filled": 9,
     "maxWrong": 0,
     "area": true,
     "submit": true,
@@ -50,9 +50,9 @@
     "noSelfSubmit": true
   },
   "smartrecruiters.html": {
-    "found": 0,
-    "labels": 0,
-    "filled": 0,
+    "found": 10,
+    "labels": 10,
+    "filled": 9,
     "maxWrong": 0,
     "area": false,
     "submit": true,

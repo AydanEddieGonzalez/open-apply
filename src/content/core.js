@@ -55,6 +55,54 @@
     return r.width > 0 || r.height > 0 || el.offsetParent !== null;
   };
 
+  // ---------------- Shadow roots and frames ----------------
+
+  // The document or open shadow root an element lives in. Ids and label[for] are looked up there:
+  // a field inside a web component's shadow root (or a same-origin iframe) has its label beside it.
+  OA.rootOf = (el) => el.getRootNode();
+  const byId = (el, id) => {
+    const r = OA.rootOf(el);
+    try {
+      return r.getElementById?.(id) ?? r.querySelector("#" + CSS.escape(id));
+    } catch {
+      return null;
+    }
+  };
+  const labelOf = (el) => {
+    if (!el.id) return null;
+    try {
+      return OA.rootOf(el).querySelector(`label[for="${CSS.escape(el.id)}"]`);
+    } catch {
+      return null;
+    }
+  };
+
+  // Every open shadow root under root (recursively), plus the document of each same-origin iframe
+  // under it and the roots inside those. A cross-origin frame throws or gives null, and is skipped.
+  OA.openRoots = (root) => {
+    const out = [];
+    const walk = (r) => {
+      for (const el of r.querySelectorAll("*")) {
+        if (el.shadowRoot) {
+          out.push(el.shadowRoot);
+          walk(el.shadowRoot);
+        }
+        if (el.tagName === "IFRAME") {
+          let doc = null;
+          try {
+            doc = el.contentDocument;
+          } catch {}
+          if (doc?.documentElement) {
+            out.push(doc);
+            walk(doc);
+          }
+        }
+      }
+    };
+    walk(root);
+    return out;
+  };
+
   // ---------------- Label detection ----------------
 
   OA.labelFor = (el) => {
@@ -64,14 +112,10 @@
       if (t && !parts.includes(t)) parts.push(t);
     };
     if (el.getAttribute("aria-labelledby")) {
-      for (const id of el.getAttribute("aria-labelledby").split(/\s+/)) add(OA.text(document.getElementById(id)));
+      for (const id of el.getAttribute("aria-labelledby").split(/\s+/)) add(OA.text(byId(el, id)));
     }
-    if (el.id) {
-      try {
-        const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-        if (l) add(OA.text(l));
-      } catch {}
-    }
+    const forLabel = labelOf(el);
+    if (forLabel) add(OA.text(forLabel));
     const wrapLabel = el.closest("label");
     if (wrapLabel && !parts.length) add(OA.text(wrapLabel));
     add(el.getAttribute("aria-label"));
@@ -99,7 +143,7 @@
     const group = el.closest("[role='group'][aria-labelledby], fieldset");
     if (group) {
       const ids = group.getAttribute("aria-labelledby");
-      const t = ids ? ids.split(/\s+/).map((id) => OA.text(document.getElementById(id))).join(" ") : OA.text(group.querySelector(":scope > legend"));
+      const t = ids ? ids.split(/\s+/).map((id) => OA.text(byId(group, id))).join(" ") : OA.text(group.querySelector(":scope > legend"));
       if (t?.trim()) return t.replace(/\s+/g, " ").trim().slice(0, 500);
     }
     // Walk up: the closest label-like element (or heading) before the box that isn't a button word.
@@ -210,7 +254,7 @@
     const legend = container.querySelector("legend");
     if (legend) return OA.text(legend);
     const lb = container.getAttribute("aria-labelledby");
-    if (lb) return OA.text(document.getElementById(lb));
+    if (lb) return OA.text(byId(container, lb));
     if (container.getAttribute("aria-label")) return container.getAttribute("aria-label");
     // Look at the container's previous sibling or parent label.
     let node = container;
@@ -224,10 +268,8 @@
   }
 
   function optionLabel(input) {
-    if (input.id) {
-      const l = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
-      if (l) return OA.text(l);
-    }
+    const l = labelOf(input);
+    if (l) return OA.text(l);
     const wrap = input.closest("label");
     if (wrap) return OA.text(wrap);
     if (input.getAttribute("aria-label")) return input.getAttribute("aria-label");
@@ -402,9 +444,10 @@
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     if (setter) setter.call(el, text);
     else el.value = text;
-    const input = el.tagName === "SELECT" ? new Event("input", { bubbles: true }) : new InputEvent("input", { bubbles: true, inputType: "insertText", data: text });
+    // composed: a field inside a shadow root lets the page's listeners outside it hear the events too.
+    const input = el.tagName === "SELECT" ? new Event("input", { bubbles: true, composed: true }) : new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: text });
     el.dispatchEvent(input);
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
     if (commit) OA.leave(el);
   };
 
