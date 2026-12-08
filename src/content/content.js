@@ -19,7 +19,8 @@
   const stepSignature = () => `${location.pathname}|${adapter.stepName?.() || ""}`;
 
   async function currentJob() {
-    const scraped = adapter.getJob();
+    // An adapter can add what only its site's own API has (Oracle's form page shows no description).
+    const scraped = { ...adapter.getJob(), ...((await adapter.jobDetails?.().catch(() => null)) || {}) };
     try {
       lastJob = await OA.send("saveJob", { url: location.href, job: scraped });
     } catch {
@@ -142,7 +143,8 @@
         if (prefilled && !f.multi) continue;
         // Fields inside a filled section entry belong to that entry, not to the flat profile rules or the AI.
         if (f.el.closest("[data-oa-section]")) continue;
-        // Consent / legal attestations are never auto-checked unless the user opts in.
+        // Marketing sign-ups are never ticked; consent / legal attestations only when the user opts in.
+        if (OA.isOptInField(f)) continue;
         if (!settings.autoConsent && OA.isConsentField(f)) {
           continue; // left for the user
         }

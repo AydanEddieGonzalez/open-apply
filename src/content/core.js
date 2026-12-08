@@ -321,6 +321,8 @@
     const inputs = root.querySelectorAll("input, textarea, select");
     for (const el of inputs) {
       if (el.closest("[data-oa-ui]") || el.dataset.oaClaimed) continue;
+      // A honeypot: a box people never see, there to catch bots (Oracle's "honey-pot"). Never a field.
+      if (OA.HONEYPOT_RE.test(`${el.name || ""} ${el.id || ""} ${el.getAttribute("aria-label") || ""}`)) continue;
       const type = (el.type || "").toLowerCase();
       if (["hidden", "submit", "button", "reset", "image", "search"].includes(type)) continue;
       // Unknown sites: a password box is never a question for the rules or the AI.
@@ -398,10 +400,18 @@
     const lb = container.getAttribute("aria-labelledby");
     if (lb) return OA.text(byId(container, lb));
     if (container.getAttribute("aria-label")) return container.getAttribute("aria-label");
-    // Look at the container's previous sibling or parent label.
+    // The group around the choices names its question (Oracle: role=radiogroup aria-labelledby, with the
+    // options' own labels beside the radios inside it).
+    const group = els[0].closest("[role='radiogroup'][aria-labelledby], [role='group'][aria-labelledby]");
+    if (group && els.every((e) => group.contains(e))) {
+      const t = group.getAttribute("aria-labelledby").split(/\s+/).map((id) => OA.text(byId(group, id))).join(" ").trim();
+      if (t) return t;
+    }
+    // Look at the container's previous sibling or parent label. Not one option's own label ("Yes").
+    const ownLabel = (lab) => lab.matches("label[for]") && els.some((e) => e.id && e.id === lab.htmlFor);
     let node = container;
     for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
-      const lab = node.querySelector(":scope > label, :scope > [class*='label' i], :scope > [class*='question' i]");
+      const lab = [...node.querySelectorAll(":scope > label, :scope > [class*='label' i], :scope > [class*='question' i]")].find((l) => !ownLabel(l));
       if (lab && !els.some((e) => lab.contains(e))) return OA.text(lab);
       const prev = node.previousElementSibling;
       if (prev && OA.text(prev).length < 400 && !els.some((e) => prev.contains(e))) return OA.text(prev);
@@ -1397,6 +1407,11 @@
     return opts.some((o) => AGREE_OPTION_RE.test(o)) || opts.every((o) => /^(yes|no)\b/i.test(o.trim()));
   };
 
+  OA.HONEYPOT_RE = /honey.?pot/i;
+  // A sign-up for marketing (emails, newsletters, job alerts, a talent community): never ticked, even
+  // with auto-consent on, which is for the agreements an application requires.
+  OA.isOptInField = (f) =>
+    f.kind === "checkbox" && /\b(marketing|newsletters?|promotional|job alerts?|talent (community|network)|receive (emails|updates|communications|news))\b/i.test(f.label || "");
   OA.isResumeField = (f) => /resume|cv\b|curriculum/i.test(f.label + " " + f.name) && !/cover/i.test(f.label + " " + f.name);
   OA.isCoverLetterField = (f) => /cover.?letter/i.test(f.label + " " + f.name);
   // Upload fields that want some other document. A lone file field only gets the resume when it isn't one of these.

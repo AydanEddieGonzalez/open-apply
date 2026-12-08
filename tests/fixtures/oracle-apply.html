@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- e2e mock of an Oracle Recruiting Cloud application (tests/e2e.py). Structure copied from a live
+     Candidate Experience form (Texas Instruments, Dec 2026), made-up company and wording.
+     Served at .../job/1001/apply/email: email, a hidden honeypot, the terms box, NEXT. NEXT moves to
+     .../apply/section/1 with no page load (like the live app) and shows the one-page form: pick-from-list
+     boxes (cx-select: input role=combobox + listbox), an address box that suggests as you type, ZIP
+     whose pick fills City, State, and County, real radios, the resume import, the marketing opt-in, and
+     the E-Signature. -->
+<html><head><meta charset="utf-8"><title>Robotics Software Intern - Bluefin Robotics Careers</title>
+<style>body{font-family:sans-serif;margin:24px}.input-row{margin:8px 0}[role=listbox]{border:1px solid #999;margin:0;padding:0;list-style:none}
+.input-row--invisible{position:absolute;left:-9999px}</style></head>
+<body>
+<main id="main">
+<section class="apply-flow__content" id="email-step"><form>
+  <h1>You don't need to have an account</h1>
+  <div class="input-row"><label for="primary-email-0">Email Address</label><input id="primary-email-0" name="primary-email" type="email" aria-required="true"></div>
+  <div class="input-row input-row--invisible"><label for="honey-pot-1">honeypot</label><input id="honey-pot-1" name="honey-pot"></div>
+  <label for="legal-disclaimer-checkbox"><input id="legal-disclaimer-checkbox" type="checkbox" required> I agree with the terms and conditions *</label>
+  <button type="button" id="next">NEXT</button>
+</form></section>
+</main>
+<template id="form-step"><section class="apply-flow__content-container"><form class="apply-flow__content apply-flow__content-form">
+  <div class="apply-flow-profile-import"><input type="file" aria-label="Import your profile from resume" class="apply-flow-profile-import-awli__file-upload"></div>
+  <div class="input-row"><label for="firstName-21">First Name *</label><input id="firstName-21" name="firstName" aria-required="true"></div>
+  <div class="input-row"><label for="knownAs-22">Preferred First Name *</label><input id="knownAs-22" name="knownAs" aria-required="true"></div>
+  <div class="input-row"><label for="lastName-24">Last Name *</label><input id="lastName-24" name="lastName" aria-required="true"></div>
+  <div class="input-row" data-list="Mr.|Ms.|Mx.|Dr."><label for="title-25">Title</label><input id="title-25" name="title" type="text" role="combobox" aria-controls="title-25-listbox"></div>
+  <div class="input-row"><label for="email-26">Email Address</label><input id="email-26" name="email" type="email" disabled></div>
+  <div class="input-row" data-list="United States|Canada|Mexico"><label for="country-20">Country *</label><input id="country-20" name="country" type="text" role="combobox" aria-controls="country-20-listbox" aria-required="true" value="United States"></div>
+  <div class="input-row" data-suggest="1"><label for="addressLine1-28">Address Line 1 *</label><input id="addressLine1-28" name="addressLine1" type="text" role="combobox" aria-controls="addressLine1-28-listbox" aria-required="true"></div>
+  <div class="input-row" data-list="94704|94705|94709"><label for="postalCode-31">ZIP Code *</label><input id="postalCode-31" name="postalCode" type="text" role="combobox" aria-controls="postalCode-31-listbox" aria-required="true"></div>
+  <div class="input-row" data-list="BERKELEY|OAKLAND"><label for="city-32">City *</label><input id="city-32" name="city" type="text" role="combobox" aria-controls="city-32-listbox" aria-required="true"></div>
+  <div class="input-row" data-list="CA|NV"><label for="region2-33">State *</label><input id="region2-33" name="region2" type="text" role="combobox" aria-controls="region2-33-listbox" aria-required="true"></div>
+  <div class="input-row" data-list="ALAMEDA|CONTRA COSTA"><label for="region1-35">County *</label><input id="region1-35" name="region1" type="text" role="combobox" aria-controls="region1-35-listbox" aria-required="true"></div>
+  <div role="radiogroup" aria-labelledby="q-auth-label" class="input-row input-row--radiogroup">
+    <label id="q-auth-label">U.S. Immigration Form: Are you authorized to work in the United States? *</label>
+    <div class="input-row__control-container">
+      <input id="q-auth-y" name="q-auth" type="radio" value="1" required><label for="q-auth-y">Yes</label>
+      <input id="q-auth-n" name="q-auth" type="radio" value="0" required><label for="q-auth-n">No</label>
+    </div>
+  </div>
+  <div class="file-form-element"><input id="attachment-upload-2" name="attachment-upload" type="file" aria-required="true"><label for="attachment-upload-2"><span>Upload Resume</span></label></div>
+  <div class="file-form-element"><input id="attachment-upload-3" name="attachment-upload" type="file"><label for="attachment-upload-3"><span>Upload Cover Letter</span></label></div>
+  <label id="opt-in-checkbox-label"><input id="opt-in" type="checkbox" aria-labelledby="opt-in-checkbox-label"> I agree to receive marketing communications</label>
+  <div class="apply-flow-block apply-flow-block--apply-flow-e-signature"><h3>E-Signature</h3>
+    <div class="input-row"><label for="fullName-4">Full Name *</label><input id="fullName-4" name="fullName" aria-required="true"></div></div>
+  <div class="apply-flow-pagination"><button type="button" id="submit">Submit</button></div>
+</form></section></template>
+<script>
+// A cx-select: clicking, ArrowDown, or typing opens its listbox of role=option rows; a click on a row picks it.
+// The address box lists suggestions for what's typed but keeps what was typed.
+function wire(row) {
+  const input = row.querySelector("input[role=combobox]");
+  const list = document.createElement("ul");
+  list.id = input.getAttribute("aria-controls");
+  list.setAttribute("role", "listbox");
+  list.hidden = true;
+  row.append(list);
+  const all = () => (row.dataset.suggest ? (input.value.length > 2 ? [input.value + " (suggested)"] : []) : row.dataset.list.split("|"));
+  const open = () => {
+    const q = row.dataset.suggest ? "" : input.value.trim().toLowerCase();
+    const items = all().filter((o) => !q || o.toLowerCase().startsWith(q) || o.toLowerCase() === q);
+    list.innerHTML = items.map((o) => `<li role="option">${o}</li>`).join("");
+    list.hidden = !items.length;
+  };
+  input.addEventListener("click", open);
+  input.addEventListener("input", () => setTimeout(open, 100));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") open();
+    if (e.key === "Escape") list.hidden = true;
+  });
+  list.addEventListener("click", (e) => {
+    const li = e.target.closest("li");
+    if (!li) return;
+    input.value = li.textContent;
+    list.hidden = true;
+    // Picking a ZIP fills the place it's in, like Oracle's geography lists.
+    if (input.name === "postalCode") {
+      document.getElementById("city-32").value = "BERKELEY";
+      document.getElementById("region2-33").value = "CA";
+      document.getElementById("region1-35").value = "ALAMEDA";
+    }
+  });
+}
+document.getElementById("next").addEventListener("click", () => {
+  history.pushState({}, "", location.pathname.replace(/\/email$/, "/section/1"));
+  document.getElementById("email-step").replaceWith(document.getElementById("form-step").content.cloneNode(true));
+  document.getElementById("email-26").value = document.getElementById("primary-email-0")?.value || "aydan@example.com";
+  document.querySelectorAll(".input-row[data-list], .input-row[data-suggest]").forEach(wire);
+  // The import reads the resume (here: a moment later it adds a profile item).
+  document.querySelector(".apply-flow-profile-import-awli__file-upload").addEventListener("change", () => setTimeout(() => (document.body.dataset.imported = "1"), 500));
+  document.getElementById("submit").addEventListener("click", () => {
+    document.querySelector(".apply-flow__content-container").outerHTML = "<h1>Thank you for applying. Your application was submitted.</h1>";
+  });
+});
+</script>
+</body></html>

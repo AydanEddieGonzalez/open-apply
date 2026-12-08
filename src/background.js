@@ -53,6 +53,7 @@ const CONTENT_FILES = [
   "src/content/adapters/ashby.js",
   "src/content/adapters/workday.js",
   "src/content/adapters/smartrecruiters.js",
+  "src/content/adapters/oracle.js",
   "src/content/adapters/generic.js",
   "src/content/submitted.js",
   "src/content/content.js",

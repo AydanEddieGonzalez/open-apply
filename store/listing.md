@@ -119,6 +119,9 @@ Fills in job applications on Workday sites that use this domain.
 ### https://jobs.smartrecruiters.com/*
 Fills in job applications on SmartRecruiters.
 
+### https://*.oraclecloud.com/hcmUI/CandidateExperience/*
+Fills in job applications on Oracle Recruiting Cloud career sites (only their application pages).
+
 ### <all_urls>
 Optional, and only requested when you click "Try it on this page anyway" on a job site OpenApply doesn't support yet. Used only to fill in the application on that page.
 
