@@ -58,3 +58,12 @@ test("a section's dates aren't the user's start date", () => {
   assert.equal(OA.ruleValue({ label: "Work experience · End date", name: "" }, { startDate: "2027-06-01" }), undefined);
   assert.equal(OA.ruleValue({ label: "Available start date", name: "" }, { startDate: "2027-06-01" }), "2027-06-01");
 });
+
+test("a job title heading never hides the applicant's own fields", () => {
+  const p = { firstName: "A", lastName: "G", email: "a@x.com", phone: "555", startDate: "2027-06-01" };
+  assert.equal(OA.ruleValue({ label: OA.withSection("Email", "Apply: Product Manager"), name: "" }, p), "a@x.com");
+  assert.equal(OA.ruleValue({ label: "Engineering Manager, Payments · Phone", name: "" }, p), "555");
+  assert.equal(OA.ruleValue({ label: "Senior Engineer, Developer Experience · Start date", name: "" }, p), "2027-06-01");
+  assert.equal(OA.ruleValue({ label: "Work experience · Start date", name: "" }, p), undefined);
+  assert.equal(OA.ruleValue({ label: "Manager's details · Phone", name: "" }, p), undefined);
+});

@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Custom company careers page look-alike (written 2026-12-07): the apply box opens with an "Apply for <job>" heading and
+     goes straight into name, email, and phone, with no "Personal information" heading. Structure from
+     known patterns of hand-built apply pages, re-check live. Made-up company "Tidewater Grid", made-up
+     copy, no logos, blank form. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product Manager, Payments | Tidewater Grid</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #1b2430; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px; }
+  .apply-box { border: 1px solid #ccd6e0; border-radius: 8px; padding: 20px; }
+  .row { display: grid; gap: 4px; margin: 12px 0; }
+  .lbl { font-weight: 600; font-size: 14px; }
+  input, textarea { font: inherit; padding: 6px 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Engineering Manager, Payments</h1>
+  <p>Tidewater Grid runs billing for small power co-ops. Lead the team that settles every meter read.</p>
+
+  <div id="apply" class="apply-box">
+    <h2>Apply for Product Manager</h2>
+    <div class="row"><div class="lbl">Name</div><input id="name" type="text" autocomplete="off"></div>
+    <div class="row"><div class="lbl">Email</div><input id="email" type="email" autocomplete="off"></div>
+    <div class="row"><div class="lbl">Phone</div><input id="phone" type="tel" autocomplete="off"></div>
+    <div class="row"><div class="lbl">Resume</div><input id="resume" type="file" accept=".pdf"></div>
+    <div class="row"><div class="lbl">Start date</div><input id="start" type="text"></div>
+    <div class="row"><div class="lbl">LinkedIn profile</div><input id="linkedin" type="url"></div>
+    <div class="row"><div class="lbl">What would you change first about how co-ops get billed?</div><textarea id="change-first" rows="4"></textarea></div>
+
+    <h3>Emergency contact</h3>
+    <div class="row"><div class="lbl">Name</div><input id="ec-name" type="text"></div>
+    <button type="button" id="send" class="btn-primary">Submit application</button>
+  </div>
+</main>
+<script>
+  document.getElementById("send").addEventListener("click", () => {
+    document.getElementById("apply").innerHTML = "<h2>Thanks!</h2><p>We have received your application.</p>";
+  });
+</script>
+</body>
+</html>

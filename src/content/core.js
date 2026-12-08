@@ -128,21 +128,30 @@
     return `${heading}${OA.SECTION_SEP}${label}`;
   };
   // The heading of a label made by withSection ("" when there's none).
-  const SCHOOL_WORK_SECTION_RE = /education|experience|employment|work history|school/i;
+  const SCHOOL_WORK_SECTION_RE = /^(education|work experience|experience|employment|work history|school)\b/i;
   const sectionOf = (label) => {
     const i = (label || "").indexOf(OA.SECTION_SEP);
     return i < 0 ? "" : label.slice(0, i);
   };
 
   const HEADING_SEL = "h1, h2, h3, h4, legend, [role='heading']";
-  // The nearest heading before el: the last one before it in the closest box that has any, never
-  // looking past the application area (generic.js keeps it in OA.applyArea).
+  const AREA_FIELD_SEL = "input:not([type='hidden']), textarea, select, [role='combobox'], [role='radiogroup'], [role='checkbox'], [role='switch']";
+  // The nearest heading before el inside the application area (generic.js keeps it in
+  // OA.applyArea): the last one before it in the closest box that has any. A heading before the
+  // area's first field titles the whole form ("Apply for Product Manager"), not a section, and
+  // there's no section without a known area (the page's h1 is the job title).
   function sectionHeading(el) {
-    const stop = OA.applyArea;
+    const area = OA.applyArea;
+    if (!area || !area.contains(el)) return "";
     for (let node = el.parentElement; node; node = node.parentElement) {
       const before = [...node.querySelectorAll(HEADING_SEL)].filter((h) => !h.contains(el) && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-      if (before.length) return OA.text(before[before.length - 1]);
-      if (node === stop) break;
+      if (before.length) {
+        const h = before[before.length - 1];
+        const first = area.querySelector(AREA_FIELD_SEL);
+        if (first && h.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) return "";
+        return OA.text(h);
+      }
+      if (node === area) break;
     }
     return "";
   }
@@ -906,7 +915,7 @@
   );
 
   // A section about someone else ("References · Email", "Supervisor · Phone").
-  const OTHER_PERSON_SECTION_RE = /referr|reference|recruiter|emergency|supervisor|manager|spouse|parent|guardian|relative/i;
+  const OTHER_PERSON_SECTION_RE = /^(emergency|references?|referr\w*|recruiter|supervisor|manager|spouse|parent|guardian|relative)\b/i;
 
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";
