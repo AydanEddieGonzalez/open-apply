@@ -816,6 +816,22 @@
       currentJob().catch(() => {});
       return false;
     }
+    // What the finder sees on this page, for the benchmark (tests/generic_bench.py). Read-only: field
+    // descriptions only, never values or profile data. submitId is the data-oa-id put on the submit button.
+    if (msg.type === "oa:fields") {
+      const btn = adapter.submitButton?.();
+      if (btn && !btn.dataset.oaId) btn.dataset.oaId = "oa-submit";
+      const root = adapter.formRoot();
+      sendResponse({
+        adapter: adapter.name,
+        area: root !== document,
+        url: location.href,
+        frame: isTop ? "top" : "iframe",
+        submitId: btn?.dataset.oaId || null,
+        fields: collect().map((f) => ({ id: f.id, kind: f.kind, label: f.label || "", required: !!f.required, options: f.options || null })),
+      });
+      return false;
+    }
     if (msg.type === "oa:reveal") {
       // Only the frame that has the field answers.
       if (!reveal(msg)) return false;

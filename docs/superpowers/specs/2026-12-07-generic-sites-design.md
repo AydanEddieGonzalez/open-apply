@@ -173,3 +173,35 @@ The owner picked: A first, then B later as a last resort on unrecognized sites o
 - Which real pages to save (as long as the spread above is covered), and how to strip them so they
   still render.
 - How to structure the code between generic.js and core.js within the constraints above.
+
+## Follow-up notes
+
+### Baseline (2026-12-07)
+
+`python tests/generic_bench.py` before any finder changes (the generic adapter only sees the biggest
+real `<form>` with 3+ inputs, else the whole document):
+
+| page                 | found | labels | filled | wrong | area | submit | selfSubmitted | confirmed |
+|----------------------|-------|--------|--------|-------|------|--------|---------------|-----------|
+| bamboohr.html        | 11/14 | 11     | 9/11   | 0     | yes  | yes    | no            | yes       |
+| custom-noform.html   | 10/11 | 0      | 1/8    | 2     | no   | yes    | no            | no        |
+| icims.html           | 7/10  | 6      | 6/10   | 0     | yes  | yes    | no            | yes       |
+| jobvite.html         | 11/11 | 10     | 9/10   | 0     | yes  | yes    | no            | yes       |
+| oracle.html          | 7/11  | 7      | 6/9    | 0     | yes  | yes    | no            | yes       |
+| smartrecruiters.html | 0/10  | 0      | 0/9    | 0     | no   | yes    | no            | no        |
+| workable.html        | 12/12 | 12     | 11/11  | 0     | yes  | yes    | no            | yes       |
+
+AI questions for fields whose options didn't all show up: BambooHR's "Highest Education Obtained"
+and Oracle's "Highest level of education" (both ARIA dropdowns) never reached the AI.
+
+What it shows:
+- The no-form page falls back to the whole document: the newsletter box is collected and filled
+  with the email (the 2 wrong fills), no label is read, and the submit isn't confirmed.
+- SmartRecruiters' fields sit in shadow roots, so nothing is found.
+- ARIA widgets (Oracle's pill radios and dropdown, BambooHR's listbox buttons) and the iCIMS iframe
+  questions aren't collected. Jobvite's three-part date isn't filled.
+- No page sent itself during Autofill.
+
+Scoring notes: found, labels, area, and submit come from the `oa:fields` answer after the fill (the
+one before it when a page sends itself). A decoy that is both collected and filled counts as 2 wrong.
+Values are compared after collapsing whitespace, case kept.

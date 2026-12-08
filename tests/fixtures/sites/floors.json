@@ -1,0 +1,72 @@
+{
+  "bamboohr.html": {
+    "found": 11,
+    "labels": 11,
+    "filled": 9,
+    "maxWrong": 0,
+    "area": true,
+    "submit": true,
+    "confirmed": true,
+    "noSelfSubmit": true
+  },
+  "custom-noform.html": {
+    "found": 10,
+    "labels": 0,
+    "filled": 1,
+    "maxWrong": 2,
+    "area": false,
+    "submit": true,
+    "confirmed": false,
+    "noSelfSubmit": true
+  },
+  "icims.html": {
+    "found": 7,
+    "labels": 6,
+    "filled": 6,
+    "maxWrong": 0,
+    "area": true,
+    "submit": true,
+    "confirmed": true,
+    "noSelfSubmit": true
+  },
+  "jobvite.html": {
+    "found": 11,
+    "labels": 10,
+    "filled": 9,
+    "maxWrong": 0,
+    "area": true,
+    "submit": true,
+    "confirmed": true,
+    "noSelfSubmit": true
+  },
+  "oracle.html": {
+    "found": 7,
+    "labels": 7,
+    "filled": 6,
+    "maxWrong": 0,
+    "area": true,
+    "submit": true,
+    "confirmed": true,
+    "noSelfSubmit": true
+  },
+  "smartrecruiters.html": {
+    "found": 0,
+    "labels": 0,
+    "filled": 0,
+    "maxWrong": 0,
+    "area": false,
+    "submit": true,
+    "confirmed": false,
+    "noSelfSubmit": true
+  },
+  "workable.html": {
+    "found": 12,
+    "labels": 12,
+    "filled": 11,
+    "maxWrong": 0,
+    "area": true,
+    "submit": true,
+    "confirmed": true,
+    "noSelfSubmit": true
+  }
+}
