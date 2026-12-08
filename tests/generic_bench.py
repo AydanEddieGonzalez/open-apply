@@ -495,6 +495,51 @@ def decoy_check(ctx, sw, files):
     return failures
 
 
+def date_check(ctx, sw, files):
+    """Month / Day / Year groups (date-edge.html): a 0-indexed month select gets the right month,
+    placeholders with values ("-1", "0") don't count as an answer (the group is filled, and a required
+    one nobody answers is marked missing), and text boxes take 2 digits where the year box says YY.
+    Returns a list of failure messages."""
+    CURRENT["key"] = None
+    name = "date-edge.html"
+    url = f"https://{HOST}/sites/{name}"
+    want = {
+        "zero-month": "June", "zero-day": "1", "zero-year": "2027",
+        "ph-month": "June", "ph-day": "1", "ph-year": "2027",
+        "none-month": "Month", "none-day": "Day", "none-year": "Year",
+        "yy-month": "06", "yy-day": "01", "yy-year": "27",
+        "yyyy-month": "06", "yyyy-day": "01", "yyyy-year": "2027",
+    }
+    failures = []
+    page = ctx.new_page()
+    try:
+        page.goto(url)
+        page.wait_for_timeout(800)
+        sw.evaluate("""async ([url, files]) => {
+            const [tab] = await chrome.tabs.query({ url });
+            await chrome.scripting.insertCSS({ target: { tabId: tab.id, allFrames: true }, files: ["src/content/content.css"] });
+            await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files });
+            await new Promise((r) => setTimeout(r, 500));
+        }""", [url, files])
+        send(sw, url, {"type": "oa:fill"})
+        page.wait_for_timeout(500)
+        got = page.evaluate("""(ids) => Object.fromEntries(ids.map((id) => {
+            const el = document.getElementById(id);
+            return [id, el.tagName === "SELECT" ? el.options[el.selectedIndex].text : el.value];
+        }))""", list(want))
+        for k, v in want.items():
+            if got[k] != v:
+                failures.append(f"dates: {name} #{k} is {got[k]!r}, expected {v!r}")
+        if not page.evaluate("() => document.getElementById('g-none').classList.contains('oa-missing')"):
+            failures.append(f"dates: {name} the required empty date #g-none is not marked missing")
+    finally:
+        try:
+            page.close()
+        except Exception:
+            pass
+    return failures
+
+
 def ai_log_report(key):
     lines = []
     for f in key["fields"]:
@@ -570,7 +615,7 @@ def main():
     if args.only:
         want = args.only if args.only.endswith(".html") else args.only + ".html"
         keys = {k: v for k, v in keys.items() if k == want}
-        if not keys:
+        if not keys and want != "date-edge.html":  # date-edge has no key: --only runs its own check
             sys.exit(f"no answer key for {args.only}")
     for f in os.listdir(SITES):  # every page, iframe helpers included (they have no key)
         if f.endswith(".html"):
@@ -613,6 +658,7 @@ def main():
         gate_failure = gate_check(ctx, sw, files) if not args.only else None
         goto_failures = goto_check(ctx, sw, files) if not args.only else []
         goto_failures += decoy_check(ctx, sw, files) if not args.only else []
+        goto_failures += date_check(ctx, sw, files) if not args.only or args.only.startswith("date-edge") else []
         spare.close()
         ctx.close()
 

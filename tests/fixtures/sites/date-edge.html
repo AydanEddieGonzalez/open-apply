@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): Month / Day / Year groups the way real sites build them.
+     #g-zero: a month select with values 0-11 (JS-built, January = "0").
+     #g-ph: placeholders with values "-1" / "0" ("Month", "Day", "Year"), so an empty group has values.
+     #g-none: a required date no rule or AI answers: left empty and marked missing.
+     #g-yy: MM / DD / YY text boxes (the year box takes 2 digits). #g-yyyy: MM / DD / YYYY text boxes.
+     Made-up company "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Technician - Northwind Labs</title>
+<style> .dates { display: flex; gap: 8px; } .row { margin: 10px 0; } </style>
+</head>
+<body>
+<main>
+  <h1>Field Technician</h1>
+  <form id="app" novalidate>
+    <div class="row"><label>First name <input name="first_name" type="text"></label></div>
+    <div class="row"><label>Email <input id="email" name="email" type="email"></label></div>
+    <div class="row"><label>Phone <input name="phone" type="tel"></label></div>
+
+    <div class="row">
+      <span id="l-zero">Earliest start date *</span>
+      <div class="dates" id="g-zero" role="group" aria-labelledby="l-zero">
+        <select id="zero-month" aria-label="Month" required><option value="">Month</option></select>
+        <select id="zero-day" aria-label="Day" required><option value="">Day</option></select>
+        <select id="zero-year" aria-label="Year" required><option value="">Year</option></select>
+      </div>
+    </div>
+
+    <div class="row">
+      <span id="l-ph">Available to start *</span>
+      <div class="dates" id="g-ph" role="group" aria-labelledby="l-ph">
+        <select id="ph-month" aria-label="Month" required><option value="-1">Month</option></select>
+        <select id="ph-day" aria-label="Day" required><option value="0">Day</option></select>
+        <select id="ph-year" aria-label="Year" required><option value="-1">Year</option></select>
+      </div>
+    </div>
+
+    <div class="row">
+      <span id="l-none">Date of your last safety certification *</span>
+      <div class="dates" id="g-none" role="group" aria-labelledby="l-none">
+        <select id="none-month" aria-label="Month" required><option value="-1">Month</option></select>
+        <select id="none-day" aria-label="Day" required><option value="0">Day</option></select>
+        <select id="none-year" aria-label="Year" required><option value="-1">Year</option></select>
+      </div>
+    </div>
+
+    <div class="row">
+      <span id="l-yy">When can you start? *</span>
+      <div class="dates" id="g-yy" role="group" aria-labelledby="l-yy">
+        <input id="yy-month" type="text" placeholder="MM" maxlength="2" required>
+        <input id="yy-day" type="text" placeholder="DD" maxlength="2" required>
+        <input id="yy-year" type="text" placeholder="YY" maxlength="2" required>
+      </div>
+    </div>
+
+    <div class="row">
+      <span id="l-yyyy">Earliest availability *</span>
+      <div class="dates" id="g-yyyy" role="group" aria-labelledby="l-yyyy">
+        <input id="yyyy-month" type="text" placeholder="MM" maxlength="2" required>
+        <input id="yyyy-day" type="text" placeholder="DD" maxlength="2" required>
+        <input id="yyyy-year" type="text" placeholder="YYYY" maxlength="4" required>
+      </div>
+    </div>
+
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+<script>
+  const names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const fill = (id, list) => { const s = document.getElementById(id); for (const [text, value] of list) s.add(new Option(text, value)); };
+  const days = Array.from({ length: 31 }, (_, i) => [String(i + 1), String(i + 1)]);
+  const years = [2026, 2027, 2028].map((y) => [String(y), String(y)]);
+  fill("zero-month", names.map((n, i) => [n, String(i)]));
+  fill("zero-day", days);
+  fill("zero-year", years);
+  for (const p of ["ph", "none"]) {
+    fill(p + "-month", names.map((n, i) => [n, String(i + 1)]));
+    fill(p + "-day", days);
+    fill(p + "-year", years);
+  }
+  document.getElementById("app").addEventListener("submit", (e) => e.preventDefault());
+</script>
+</body>
+</html>

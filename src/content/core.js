@@ -898,6 +898,13 @@
   // Which part of a date a select or box is: by its options (twelve month names, 1-31, years), else by
   // its name, id, placeholder, or aria-label, split into words ("startMonth" -> start, month).
   const DATE_HINTS = { m: ["month", "mm", "mon"], d: ["day", "dd"], y: ["year", "yyyy", "yy"] };
+  const hintWords = (el) =>
+    ["name", "id", "placeholder", "aria-label"]
+      .map((a) => el.getAttribute(a) || "")
+      .join(" ")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z]+/);
   const optionTexts = (sel) => [...sel.options].map((o) => o.text.trim()).filter(Boolean);
   function datePartKind(el) {
     if (el.tagName === "SELECT") {
@@ -907,29 +914,34 @@
       if (texts.filter((t) => /^\d{4}$/.test(t)).length >= 2) return "y";
       if (nums.length >= 28 && Math.max(...nums) <= 31) return "d";
     }
-    const words = ["name", "id", "placeholder", "aria-label"]
-      .map((a) => el.getAttribute(a) || "")
-      .join(" ")
-      .replace(/([a-z])([A-Z])/g, "$1 $2")
-      .toLowerCase()
-      .split(/[^a-z]+/);
+    const words = hintWords(el);
     return Object.keys(DATE_HINTS).find((k) => DATE_HINTS[k].some((h) => words.includes(h))) || null;
   }
 
-  // The option (or text) for one part's number: by number in the option's text or value, a month also
-  // by name.
+  // The option (or text) for one part's number. A month select that lists month names is matched by
+  // name only: JS-built ones often number their values from 0 (January = "0"), so value "6" is July.
+  // Otherwise by number in the option's text, then its value. A year box that takes 2 digits (YY,
+  // maxlength 2) gets 2.
   function datePartValue(el, kind, n) {
-    if (el.tagName !== "SELECT") return kind === "y" ? String(n) : pad2(n);
-    const opts = [...el.options].filter((o) => o.value !== "");
-    let o = opts.find((x) => /^\d+$/.test(x.text.trim()) && +x.text.trim() === n) || opts.find((x) => /^\d+$/.test(x.value) && +x.value === n);
-    if (!o && kind === "m") {
-      const i = OA.matchOption(opts.map((x) => x.text.trim()), OA.MONTHS[n - 1]);
-      o = opts[i];
+    if (el.tagName !== "SELECT") {
+      if (kind !== "y") return pad2(n);
+      return el.maxLength === 2 || hintWords(el).includes("yy") ? pad2(n % 100) : String(n);
     }
+    const opts = [...el.options];
+    if (kind === "m" && opts.filter((x) => monthNumber(x.text.trim())).length >= 12) {
+      return opts.find((x) => monthNumber(x.text.trim()) === n)?.value ?? null;
+    }
+    const o = opts.find((x) => /^\d+$/.test(x.text.trim()) && +x.text.trim() === n) || opts.find((x) => x.value !== "" && /^\d+$/.test(x.value) && +x.value === n);
     return o ? o.value : null;
   }
 
-  const partText = (el) => (el.tagName === "SELECT" ? (el.value ? el.options[el.selectedIndex]?.text.trim() || "" : "") : (el.value || "").trim());
+  // What a part shows, or "" while it's empty. A select counts only with a number or a month name
+  // picked: placeholders often carry a value too ("Month" = "-1", "Day" = "0").
+  const partText = (el) => {
+    if (el.tagName !== "SELECT") return (el.value || "").trim();
+    const t = el.options[el.selectedIndex]?.text.trim() || "";
+    return /^\d+$/.test(t) || monthNumber(t) ? t : "";
+  };
 
   /**
    * A date asked as three boxes side by side (Month / Day / Year selects or inputs, one parent and
