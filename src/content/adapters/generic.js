@@ -5,9 +5,16 @@
     "[role='combobox'], [aria-haspopup='listbox'], [role='radiogroup'], [role='checkbox'], [role='switch']";
   const BUTTON_SEL = "button, input[type='submit'], [role='button']";
   const PERSON_RE = /e-?mail|phone|first.?name|last.?name|full.?name/i;
-  const MAX_AGE = 2000; // ms: a safety net for a form shown by a class change the observer doesn't watch
+  // A search box or search region: whatever holds one is a site header or search bar, not the application.
+  const SEARCH_SEL = "[role='search'], input[type='search']";
+  const MAX_AGE = 2000; // ms: a safety net for changes the observer can't see (inside shadow roots and iframes)
 
-  const buttonText = (b) => (b.tagName === "INPUT" ? (b.value || "").trim() : OA.text(b));
+  // A button's words, or its name when it shows only an icon or an arrow (aria-label="Search").
+  const buttonText = (b) => {
+    const t = b.tagName === "INPUT" ? (b.value || "").trim() : OA.text(b);
+    if (/[\p{L}\p{N}]/u.test(t)) return t;
+    return (b.getAttribute?.("aria-label") || b.getAttribute?.("title") || b.value || "").replace(/\s+/g, " ").trim();
+  };
   // The next box out, through shadow hosts and same-origin iframes.
   const up = (el) => {
     if (el.parentElement) return el.parentElement;
@@ -66,16 +73,28 @@
       }
     }
     for (const pw of all("input[type='password']")) for (const b of boxes(pw)) if (info.has(b)) of(b).password = true;
+    for (const s of all(SEARCH_SEL)) for (const b of [s, ...boxes(s)]) if (info.has(b)) of(b).decoy = true;
 
     let best = null;
     let bestKey = null;
+    const qualifies = (i) => i.n >= 3 && i.submit && !i.decoy && !i.password;
     for (const [box, i] of info) {
-      if (i.n < 3 || !i.submit || i.decoy || i.password) continue;
+      if (!qualifies(i)) continue;
       const key = [i.n, box.tagName === "FORM" ? 1 : 0, boxes(box).length];
       if (!bestKey || key[0] > bestKey[0] || (key[0] === bestKey[0] && (key[1] > bestKey[1] || (key[1] === bestKey[1] && key[2] > bestKey[2])))) {
         best = box;
         bestKey = key;
       }
+    }
+    // A <form> inside the winner that holds most of its fields is the application; the rest are
+    // boxes around it a decoy check didn't catch (a language picker, an unnamed newsletter box).
+    if (best && best.tagName !== "FORM") {
+      const n = info.get(best).n;
+      let form = null;
+      for (const [box, i] of info) {
+        if (box.tagName === "FORM" && qualifies(i) && i.n * 3 >= n * 2 && boxes(box).includes(best) && (!form || i.n > info.get(form).n)) form = box;
+      }
+      if (form) best = form;
     }
     const inside = (el) => best && (el === best || boxes(el).includes(best));
     return { area: best, fields: best ? fields.filter(inside) : [], buttons: best ? buttons.filter(inside) : [], at: Date.now() };

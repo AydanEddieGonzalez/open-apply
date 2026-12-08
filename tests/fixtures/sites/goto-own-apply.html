@@ -2,8 +2,9 @@
 <!-- Bench-only page (no answer key): two question boxes whose own button says "Apply", and no
      application fields (no file, email, phone, or name), so it isn't an application page and Autofill
      looks for an Apply button to open the form. Neither box's own Apply may be clicked: a <div> box
-     with a type="button" Apply (it's the application area) and a <form> with an untyped Apply (its
-     submit button). The header's "Sign in" keeps <body> from being the area. Made-up company "Northwind Labs". -->
+     with a type="button" Apply (inside the application area, which is <main>: it holds both boxes and
+     their Apply buttons) and a <form> with an untyped Apply (its submit button). The header's
+     "Sign in" keeps <body> from being the area. Made-up company "Northwind Labs". -->
 <html lang="en">
 <head>
 <meta charset="utf-8">

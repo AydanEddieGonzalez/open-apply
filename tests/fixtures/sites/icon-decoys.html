@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- Bench-only page (no answer key): a real <form> between an icon-only header search (a text box and
+     a magnifier button named only by aria-label) and an icon-only footer newsletter (an email box and an
+     arrow button), plus a language picker. No decoy button has visible words, so only their names,
+     roles, and types tell them apart. Neither decoy box may be collected or filled. Made-up company
+     "Northwind Labs". -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Technician - Northwind Labs</title>
+</head>
+<body>
+<header>
+  <strong>Northwind Labs</strong>
+  <div class="search">
+    <input type="text" id="decoy-search" placeholder="Search jobs" aria-label="Search jobs">
+    <button type="button" aria-label="Search"><svg width="12" height="12" viewBox="0 0 12 12"><circle cx="5" cy="5" r="4" fill="none" stroke="#000"/></svg></button>
+  </div>
+</header>
+<main>
+  <h1>Field Technician</h1>
+  <p>Northwind Labs builds forecasting tools for regional grocery chains.</p>
+  <form id="app" novalidate>
+    <label>First name <input id="first" name="first_name" type="text"></label><br>
+    <label>Email <input id="email" name="email" type="email"></label><br>
+    <label>Phone <input id="phone" name="phone" type="tel"></label><br>
+    <label>Resume <input name="resume" type="file"></label><br>
+    <button type="submit">Submit application</button>
+  </form>
+</main>
+<footer>
+  <div class="newsletter">
+    <span>Job alerts</span>
+    <input type="email" id="decoy-newsletter" placeholder="you@example.com" aria-label="Your email">
+    <button type="button" title="Subscribe">&rarr;</button>
+  </div>
+  <select id="lang" aria-label="Language"><option>English</option><option>Español</option></select>
+</footer>
+<script>
+  document.getElementById("app").addEventListener("submit", (e) => e.preventDefault());
+</script>
+</body>
+</html>

@@ -363,7 +363,7 @@ test("#48 review step and submit button aren't fooled by page text", () => {
   const fields = Array.from({ length: 5 }, () => node({ tagName: "INPUT", type: "text" }));
   const buttons = ["Apply filters", "Submit a referral", "Submit application"].map((t) => node({ tagName: "BUTTON", innerText: t }));
   globalThis.getComputedStyle = () => ({ display: "block", visibility: "visible" });
-  globalThis.document = { body, querySelector: () => null, querySelectorAll: (s) => (s === "*" || s === "form" || s.includes("password") ? [] : s.startsWith("button") ? buttons : fields) };
+  globalThis.document = { body, querySelector: () => null, querySelectorAll: (s) => (s === "*" || s === "form" || s.includes("password") || s.startsWith("[role='search']") ? [] : s.startsWith("button") ? buttons : fields) };
   assert.equal(gen.submitButton(), buttons[2]);
   buttons[2].isConnected = false; // the page took it away
   assert.equal(gen.submitButton(), null, "no submit-looking button: none");

@@ -422,6 +422,47 @@ def goto_check(ctx, sw, files):
     return failures
 
 
+def decoy_check(ctx, sw, files):
+    """Boxes outside the application that must never be collected (no data-oa-id) or filled, while
+    the real form's email is filled. icon-decoys.html: a header search and a footer newsletter whose
+    buttons have no visible words. stray-field.html: a lone language picker beside the <form>.
+    Returns a list of failure messages."""
+    CURRENT["key"] = None
+    failures = []
+    for name, decoys in [("icon-decoys.html", ["decoy-search", "decoy-newsletter"]), ("stray-field.html", ["lang"])]:
+        url = f"https://{HOST}/sites/{name}"
+        page = ctx.new_page()
+        try:
+            page.goto(url)
+            page.wait_for_timeout(800)
+            sw.evaluate("""async ([url, files]) => {
+                const [tab] = await chrome.tabs.query({ url });
+                await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files });
+                await new Promise((r) => setTimeout(r, 500));
+            }""", [url, files])
+            send(sw, url, {"type": "oa:fields"})
+            send(sw, url, {"type": "oa:fill"})
+            page.wait_for_timeout(500)
+            send(sw, url, {"type": "oa:fields"})
+            got = page.evaluate("""(ids) => ids.map((id) => {
+                const el = document.getElementById(id);
+                const value = el.tagName === "SELECT" ? el.options[el.selectedIndex].value : el.value;
+                return { id, collected: !!el.dataset.oaId, value };
+            })""", ["email"] + decoys)
+            for g in got:
+                if g["id"] == "email":
+                    if not g["value"]:
+                        failures.append(f"decoys: {name} the form's email was not filled")
+                elif g["collected"] or g["value"]:
+                    failures.append(f"decoys: {name} #{g['id']} collected={g['collected']} value={g['value']!r}")
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
+    return failures
+
+
 def ai_log_report(key):
     lines = []
     for f in key["fields"]:
@@ -539,6 +580,7 @@ def main():
                 print("   ", n)
         gate_failure = gate_check(ctx, sw, files) if not args.only else None
         goto_failures = goto_check(ctx, sw, files) if not args.only else []
+        goto_failures += decoy_check(ctx, sw, files) if not args.only else []
         spare.close()
         ctx.close()
 
