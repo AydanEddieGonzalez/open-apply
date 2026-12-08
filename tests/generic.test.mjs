@@ -23,3 +23,38 @@ test("submit, next, and decoy button words", () => {
   assert.ok(OA.NEXT_TEXT_RE.test("Save and continue"));
   assert.ok(OA.DECOY_BUTTON_RE.test("Sign in"));
 });
+
+test("what counts as a label", () => {
+  for (const t of ["*", "Required", "(required) *", "", "Optional", "optional *"]) assert.equal(OA.isRealLabel(t), false, t);
+  assert.equal(OA.isRealLabel("x".repeat(121)), false);
+  assert.equal(OA.isRealLabel("Phone *"), true);
+});
+
+test("section heading only for generic words outside the applicant's own section", () => {
+  assert.equal(OA.withSection("Name", "Education"), "Education · Name");
+  assert.equal(OA.withSection("Name *", "Emergency contact"), "Emergency contact · Name *");
+  assert.equal(OA.withSection("Start date:", "Education"), "Education · Start date:");
+  assert.equal(OA.withSection("Name", "Personal Information"), "Name");
+  assert.equal(OA.withSection("Email", "Candidate Profile"), "Email");
+  assert.equal(OA.withSection("Why do you want this job?", "Questions"), "Why do you want this job?");
+  assert.equal(OA.withSection("Name", ""), "Name");
+  assert.equal(OA.withSection("", "Education"), "");
+});
+
+test("other-person names never get the user's name", () => {
+  assert.equal(OA.ruleValue({ label: "Emergency contact · Name", name: "" }, { firstName: "A", lastName: "G" }), undefined);
+  assert.equal(OA.ruleValue({ label: "Referrer name", name: "" }, { firstName: "A", lastName: "G" }), undefined);
+});
+
+test("another person's section never gets the user's email or phone", () => {
+  assert.equal(OA.ruleValue({ label: "References · Email", name: "" }, { email: "a@x.com" }), undefined);
+  assert.equal(OA.ruleValue({ label: "Supervisor · Phone", name: "" }, { phone: "555" }), undefined);
+  assert.equal(OA.ruleValue({ label: "Emergency contact · Phone", name: "" }, { phone: "555" }), undefined);
+  assert.equal(OA.ruleValue({ label: "Education · School", name: "" }, { school: "UC Berkeley" }), "UC Berkeley");
+});
+
+test("a section's dates aren't the user's start date", () => {
+  assert.equal(OA.ruleValue({ label: "Education · Start date", name: "" }, { startDate: "2027-06-01" }), undefined);
+  assert.equal(OA.ruleValue({ label: "Work experience · End date", name: "" }, { startDate: "2027-06-01" }), undefined);
+  assert.equal(OA.ruleValue({ label: "Available start date", name: "" }, { startDate: "2027-06-01" }), "2027-06-01");
+});

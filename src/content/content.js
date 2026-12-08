@@ -4,6 +4,8 @@
   window.__oaContentLoaded = true;
 
   const adapter = OA.pickAdapter();
+  // Unknown sites get the extra label fallbacks in core.js; the written adapters behave as before.
+  OA.generic = adapter.name === "generic";
   const isTop = window.top === window;
   const supported = adapter.name !== "generic";
   let running = false;

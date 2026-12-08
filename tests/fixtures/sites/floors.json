@@ -11,8 +11,8 @@
   },
   "custom-noform.html": {
     "found": 10,
-    "labels": 0,
-    "filled": 1,
+    "labels": 10,
+    "filled": 7,
     "maxWrong": 0,
     "area": true,
     "submit": true,
@@ -21,8 +21,8 @@
   },
   "icims.html": {
     "found": 10,
-    "labels": 9,
-    "filled": 9,
+    "labels": 10,
+    "filled": 10,
     "maxWrong": 0,
     "area": true,
     "submit": true,

@@ -126,6 +126,7 @@
   function current() {
     watch();
     if (!cache || Date.now() - cache.at > MAX_AGE || (cache.area && !cache.area.isConnected)) cache = findArea();
+    OA.applyArea = cache.area; // labelFor's section headings stay inside it
     return cache;
   }
 

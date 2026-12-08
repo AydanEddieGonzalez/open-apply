@@ -211,7 +211,12 @@ def score_finder(page, key, resp):
         if k is not None:
             labels_by_key.setdefault(k, []).append(f["label"] or "")
     found = [k for k in labels_by_key if not key["fields"][k].get("decoy")]
-    labeled = [k for k in found if any(key["fields"][k]["label"].lower() in lab.lower() for lab in labels_by_key[k])]
+    # "labelStarts": the label must begin with the key's text, so a wrong section prefix
+    # ("One question · What would...") counts as unlabeled.
+    def labeled_ok(f, lab):
+        want, lab = f["label"].lower(), lab.lower()
+        return lab.startswith(want) if f.get("labelStarts") else want in lab
+    labeled = [k for k in found if any(labeled_ok(key["fields"][k], lab) for lab in labels_by_key[k])]
     decoys = [k for k in labels_by_key if key["fields"][k].get("decoy")]
     area = bool((resp or {}).get("area")) and bool(fields) and all(v["inArea"] for v in info["fields"].values())
     return {"found": set(found), "labeled": set(labeled), "labelsByKey": labels_by_key, "decoys": len(decoys), "area": area,

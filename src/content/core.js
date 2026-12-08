@@ -112,6 +112,56 @@
 
   // ---------------- Label detection ----------------
 
+  // Text that says what a field is, not just that it's required.
+  OA.isRealLabel = (text) => {
+    const t = (text || "").replace(/\s+/g, " ").trim();
+    return !!t && t.length <= 120 && !/^\*?\s*(\(?(required|optional)\)?)?\s*\*?$/i.test(t);
+  };
+  // Labels that mean nothing without their section ("Name" under "Emergency contact").
+  OA.GENERIC_LABEL_RE = /^(name|email|email address|phone|phone number|date|start|start date|end|end date|title|company|school)$/i;
+  OA.APPLICANT_HEADING_RE = /personal|contact (info|details|information)|your (info|details)|about you|applicant|candidate/i;
+  OA.SECTION_SEP = " \u00B7 ";
+  const isGenericLabel = (label) => OA.GENERIC_LABEL_RE.test((label || "").replace(/[*:]/g, "").replace(/\s+/g, " ").trim());
+  OA.withSection = (label, heading) => {
+    heading = (heading || "").replace(/\s+/g, " ").trim();
+    if (!heading || !isGenericLabel(label) || OA.APPLICANT_HEADING_RE.test(heading)) return label;
+    return `${heading}${OA.SECTION_SEP}${label}`;
+  };
+  // The heading of a label made by withSection ("" when there's none).
+  const SCHOOL_WORK_SECTION_RE = /education|experience|employment|work history|school/i;
+  const sectionOf = (label) => {
+    const i = (label || "").indexOf(OA.SECTION_SEP);
+    return i < 0 ? "" : label.slice(0, i);
+  };
+
+  const HEADING_SEL = "h1, h2, h3, h4, legend, [role='heading']";
+  // The nearest heading before el: the last one before it in the closest box that has any, never
+  // looking past the application area (generic.js keeps it in OA.applyArea).
+  function sectionHeading(el) {
+    const stop = OA.applyArea;
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      const before = [...node.querySelectorAll(HEADING_SEL)].filter((h) => !h.contains(el) && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (before.length) return OA.text(before[before.length - 1]);
+      if (node === stop) break;
+    }
+    return "";
+  }
+  // Text right before el (its previous sibling, else its parent's), when it reads as a label.
+  function precedingText(el) {
+    const prev = el.previousElementSibling || el.parentElement?.previousElementSibling;
+    if (!prev || prev.matches("input, textarea, select") || prev.querySelector("input, textarea, select")) return "";
+    const forId = prev.tagName === "LABEL" && prev.getAttribute("for");
+    if (forId && forId !== el.id) return "";
+    const t = OA.text(prev);
+    return OA.isRealLabel(t) ? t : "";
+  }
+  function describedBy(el) {
+    const ids = el.getAttribute("aria-describedby");
+    if (!ids) return "";
+    const t = ids.split(/\s+/).map((id) => OA.text(byId(el, id))).filter(Boolean).join(" ");
+    return OA.isRealLabel(t) && t.length <= 80 ? t : "";
+  }
+
   OA.labelFor = (el) => {
     const parts = [];
     const add = (t) => {
@@ -134,6 +184,19 @@
           ":scope > label, :scope > legend, :scope > [class*='label' i], :scope > [class*='question' i], :scope > [data-automation-id*='label' i]"
         );
         if (lab && !lab.contains(el)) add(OA.text(lab));
+      }
+    }
+    // Unknown sites: a lone "*" or "Required" isn't a label; look at the description, the text
+    // before the field, and the section heading.
+    if (OA.generic) {
+      if (parts.length && !OA.isRealLabel(parts.join(" ")) && parts.join(" ").length <= 120) parts.length = 0;
+      if (!parts.length) add(describedBy(el));
+      if (!parts.length) add(precedingText(el));
+      if (parts.length) {
+        const label = parts.join(" ");
+        const withHeading = isGenericLabel(label) ? OA.withSection(label, sectionHeading(el)) : label;
+        parts.length = 0;
+        parts.push(withHeading);
       }
     }
     if (!parts.length) add(el.getAttribute("placeholder"));
@@ -777,7 +840,8 @@
     { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github },
     { re: /relocat/i, get: (p) => p.willingToRelocate },
     { re: /salary|compensation|pay (expectation|requirement)|desired pay/i, get: (p) => p.salaryExpectation },
-    { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p) => p.startDate },
+    // Not a date inside an education or work entry ("Education · Start date").
+    { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p, label) => (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) ? undefined : p.startDate) },
     { re: /\bgpa\b|grade point/i, get: (p) => p.gpa },
     { re: /graduation (year)|grad(uation)? year|class of/i, get: (p) => p.gradYear },
     { re: /graduation|expected grad/i, get: (p) => [p.gradMonth, p.gradYear].filter(Boolean).join(" ") },
@@ -841,10 +905,13 @@
     "i"
   );
 
+  // A section about someone else ("References · Email", "Supervisor · Phone").
+  const OTHER_PERSON_SECTION_RE = /referr|reference|recruiter|emergency|supervisor|manager|spouse|parent|guardian|relative/i;
+
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";
     const name = field.name || "";
-    if (OTHER_PERSON_RE.test(label)) return undefined;
+    if (OTHER_PERSON_RE.test(label) || OTHER_PERSON_SECTION_RE.test(sectionOf(label))) return undefined;
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
     for (const rule of RULES) {
