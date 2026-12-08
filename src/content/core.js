@@ -128,7 +128,7 @@
     return `${heading}${OA.SECTION_SEP}${label}`;
   };
   // The heading of a label made by withSection ("" when there's none).
-  const SCHOOL_WORK_SECTION_RE = /^(education|work experience|experience|employment|work history|school)\b/i;
+  const SCHOOL_WORK_SECTION_RE = /\b(education|experience|employment|work history|school)\b/i;
   const sectionOf = (label) => {
     const i = (label || "").indexOf(OA.SECTION_SEP);
     return i < 0 ? "" : label.slice(0, i);
@@ -136,10 +136,17 @@
 
   const HEADING_SEL = "h1, h2, h3, h4, legend, [role='heading']";
   const AREA_FIELD_SEL = "input:not([type='hidden']), textarea, select, [role='combobox'], [role='radiogroup'], [role='checkbox'], [role='switch']";
+  // A heading that titles the form rather than a section: "Apply for ...", or one naming the job.
+  OA.isTitleHeading = (text, jobTitle) => {
+    const t = (text || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const job = (jobTitle || "").replace(/\s+/g, " ").trim().toLowerCase();
+    return /^apply\b/.test(t) || (!!job && t.includes(job));
+  };
   // The nearest heading before el inside the application area (generic.js keeps it in
-  // OA.applyArea): the last one before it in the closest box that has any. A heading before the
-  // area's first field titles the whole form ("Apply for Product Manager"), not a section, and
-  // there's no section without a known area (the page's h1 is the job title).
+  // OA.applyArea, and the job title in OA.applyJobTitle): the last one before it in the closest box
+  // that has any. The area's leading heading (before its first field) is the form's title, not a
+  // section, when it reads like one: "Apply for ...", the job title, or the page's h1. There's no
+  // section without a known area.
   function sectionHeading(el) {
     const area = OA.applyArea;
     if (!area || !area.contains(el)) return "";
@@ -148,8 +155,10 @@
       if (before.length) {
         const h = before[before.length - 1];
         const first = area.querySelector(AREA_FIELD_SEL);
-        if (first && h.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) return "";
-        return OA.text(h);
+        const text = OA.text(h);
+        const leading = first && h.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING;
+        if (leading && (h === h.ownerDocument.querySelector("h1") || OA.isTitleHeading(text, OA.applyJobTitle?.()))) return "";
+        return text;
       }
       if (node === area) break;
     }
@@ -915,7 +924,7 @@
   );
 
   // A section about someone else ("References · Email", "Supervisor · Phone").
-  const OTHER_PERSON_SECTION_RE = /^(emergency|references?|referr\w*|recruiter|supervisor|manager|spouse|parent|guardian|relative)\b/i;
+  const OTHER_PERSON_SECTION_RE = /\b(emergency|references?|referr\w*|supervisor|guardian|next of kin|spouse|parent)\b/i;
 
   OA.ruleValue = (field, profile) => {
     const label = field.label || "";

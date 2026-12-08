@@ -36,6 +36,9 @@
     return out;
   };
 
+  const jobTitle = () => OA.text(document.querySelector("h1")) || document.title;
+  OA.applyJobTitle = jobTitle; // labelFor tells the form's title heading from a section with it
+
   let cache = null; // { area, fields, buttons, at }
   let observer = null;
   const watch = () => {
@@ -145,7 +148,7 @@
     },
 
     getJob() {
-      const title = OA.text(document.querySelector("h1")) || document.title;
+      const title = jobTitle();
       const company = document.querySelector("meta[property='og:site_name']")?.content || location.host.replace(/^www\.|^jobs\.|^careers\./, "").split(".")[0];
       const description = OA.textWithoutForms(document.querySelector("[class*='description' i], article, main")) || OA.textWithoutForms(document.body).slice(0, 15000);
       return { title, company, description: description.slice(0, 20000) };

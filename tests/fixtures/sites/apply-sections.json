@@ -1,0 +1,20 @@
+{
+  "system": "Custom",
+  "copied": "2026-12-07",
+  "page": "apply-sections.html",
+  "area": "#apply",
+  "submit": "#send",
+  "thanks": "We have received your application",
+  "covers": ["no-form", "label-bare-div", "label-section-generic", "label-section-applicant", "label-section-date", "other-person-name"],
+  "fields": [
+    { "sel": "#edu-school", "label": "Education · School", "labelStarts": true, "kind": "text", "expect": "UC Berkeley", "source": "rule" },
+    { "sel": "#edu-start", "label": "Education · Start date", "labelStarts": true, "kind": "text", "expect": "leave" },
+    { "sel": "#name", "label": "Name", "labelStarts": true, "kind": "text", "expect": "Aydan Gonzalez", "source": "rule" },
+    { "sel": "#email", "label": "Email", "labelStarts": true, "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#phone", "label": "Phone", "labelStarts": true, "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#resume", "label": "Resume", "kind": "file", "expect": "file", "source": "rule" },
+    { "sel": "#ref-name", "label": "Professional references · Name", "labelStarts": true, "kind": "text", "expect": "leave" },
+    { "sel": "#ref-email", "label": "Professional references · Email", "labelStarts": true, "kind": "text", "expect": "leave" },
+    { "sel": "#start", "label": "Available start date", "labelStarts": true, "kind": "text", "expect": "2027-06-01", "source": "rule" }
+  ]
+}

@@ -1,4 +1,14 @@
 {
+  "apply-sections.html": {
+    "found": 9,
+    "labels": 9,
+    "filled": 6,
+    "maxWrong": 0,
+    "area": true,
+    "submit": true,
+    "confirmed": true,
+    "noSelfSubmit": true
+  },
   "apply-title.html": {
     "found": 8,
     "labels": 8,

@@ -63,7 +63,22 @@ test("a job title heading never hides the applicant's own fields", () => {
   const p = { firstName: "A", lastName: "G", email: "a@x.com", phone: "555", startDate: "2027-06-01" };
   assert.equal(OA.ruleValue({ label: OA.withSection("Email", "Apply: Product Manager"), name: "" }, p), "a@x.com");
   assert.equal(OA.ruleValue({ label: "Engineering Manager, Payments · Phone", name: "" }, p), "555");
-  assert.equal(OA.ruleValue({ label: "Senior Engineer, Developer Experience · Start date", name: "" }, p), "2027-06-01");
   assert.equal(OA.ruleValue({ label: "Work experience · Start date", name: "" }, p), undefined);
-  assert.equal(OA.ruleValue({ label: "Manager's details · Phone", name: "" }, p), undefined);
+  // A job title in the area's leading heading is a title, not a section ("Developer Experience").
+  const job = "Senior Engineer, Developer Experience";
+  assert.equal(OA.isTitleHeading(job, job), true);
+  assert.equal(OA.isTitleHeading("Apply for Product Manager", job), true);
+  assert.equal(OA.isTitleHeading("Apply: Product Manager", ""), true);
+  assert.equal(OA.isTitleHeading("Education", job), false);
+  assert.equal(OA.isTitleHeading("Work experience", ""), false);
+  assert.equal(OA.isTitleHeading("Applicant details", ""), false);
+});
+
+test("sections named with another word first still count", () => {
+  const p = { email: "a@x.com", phone: "555", startDate: "2027-06-01" };
+  assert.equal(OA.ruleValue({ label: "Professional references · Email", name: "" }, p), undefined);
+  assert.equal(OA.ruleValue({ label: "Your references · Phone", name: "" }, p), undefined);
+  assert.equal(OA.ruleValue({ label: "Professional experience · Start date", name: "" }, p), undefined);
+  assert.equal(OA.ruleValue({ label: "Previous employment · Start date", name: "" }, p), undefined);
+  assert.equal(OA.ruleValue({ label: "Your education · Start date", name: "" }, p), undefined);
 });
