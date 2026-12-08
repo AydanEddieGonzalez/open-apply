@@ -335,6 +335,60 @@ def run_page(ctx, sw, files, key):
     }
 
 
+def gate_check(ctx, sw, files):
+    """Autopilot with auto-submit on must still not submit on an unknown site (the review gate).
+
+    gate.html has every required field fillable, so a broken gate really sends it. Returns a failure
+    message, or None when the page was filled and left unsent."""
+    name = "gate.html"
+    url = f"https://{HOST}/sites/{name}"
+    CURRENT["key"] = None
+    sw.evaluate("""async () => {
+        const { settings, queue } = await chrome.storage.local.get(["settings", "queue"]);
+        await chrome.storage.local.set({ gateBackup: { settings, queue: queue || null } });
+    }""")
+    page = ctx.new_page()
+    try:
+        page.goto(url)
+        page.wait_for_timeout(800)
+        sw.evaluate("""async ([url, files]) => {
+            const [tab] = await chrome.tabs.query({ url });
+            await chrome.scripting.insertCSS({ target: { tabId: tab.id, allFrames: true }, files: ["src/content/content.css"] });
+            await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files });
+            await new Promise((r) => setTimeout(r, 500));
+        }""", [url, files])
+        sw.evaluate("""async (url) => {
+            const [tab] = await chrome.tabs.query({ url });
+            const { settings } = await chrome.storage.local.get("settings");
+            await chrome.storage.local.set({
+                settings: { ...settings, autoSubmit: true, autoConsent: true },
+                queue: { items: [{ url, status: "running" }], running: true, currentIndex: 0, tabId: tab.id },
+            });
+        }""", url)
+        resp = send(sw, url, {"type": "oa:continue"}) or {}
+        page.wait_for_timeout(4000)
+        sent = "your application has been received" in page_text(page).lower()
+        if "summary" not in resp or resp.get("atSubmit"):
+            return f"gate: oa:continue did not run the queue fill (response {resp!r})"
+        if resp["summary"].get("missing") and not sent:
+            return f"gate: a required field was left empty, so the check proves nothing: {resp['summary']!r}"
+        if sent:
+            return "gate: Autopilot with auto-submit on submitted an unknown site"
+        return None
+    finally:
+        sw.evaluate("""async () => {
+            const { gateBackup } = await chrome.storage.local.get("gateBackup");
+            await chrome.storage.local.set({ settings: gateBackup.settings });
+            if (gateBackup.queue) await chrome.storage.local.set({ queue: gateBackup.queue });
+            else await chrome.storage.local.remove("queue");
+            await chrome.storage.local.remove("gateBackup");
+        }""")
+        try:
+            page.close()
+        except Exception:
+            pass
+
+
 def ai_log_report(key):
     lines = []
     for f in key["fields"]:
@@ -450,6 +504,7 @@ def main():
             print(f"{name}: adapter={r['adapter']} fill={r['fill']}")
             for n in r["notes"] + [f"label missed: {u}" for u in r["unlabeled"]] + [f"ID CLASH: {c}" for c in r["clashes"]]:
                 print("   ", n)
+        gate_failure = gate_check(ctx, sw, files) if not args.only else None
         spare.close()
         ctx.close()
 
@@ -463,6 +518,8 @@ def main():
         update_floors(results, floors)
         print(f"\nfloors written to {os.path.relpath(FLOORS, ROOT)}")
     failures = check_floors(results, floors)
+    if gate_failure:
+        failures.append(gate_failure)
     if failures:
         print("\nBELOW FLOOR:")
         print("\n".join("  " + f for f in failures))

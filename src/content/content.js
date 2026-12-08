@@ -283,7 +283,7 @@
           await OA.waitFor(() => collect().length >= 1, { timeout: 8000 });
           return fillPage({ auto: true });
         }
-        if ((!adapter.multiStep || adapter.isReviewStep()) && settings.autoSubmit) {
+        if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings)) {
           const btn = adapter.submitButton();
           if (btn) {
             await OA.sleep(1500);

@@ -862,5 +862,7 @@
     );
 
   OA.registerAdapter = (a) => OA.adapters.push(a);
+  // The review gate for unknown sites: Autopilot may press Submit only where an adapter was written for the site.
+  OA.mayAutoSubmit = (adapterName, settings) => !!settings?.autoSubmit && adapterName !== "generic";
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");
 })();

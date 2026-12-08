@@ -23,7 +23,14 @@ OA.registerAdapter({
 
   async goToApplication() {
     if (this.isApplicationPage()) return true;
-    const btn = [...document.querySelectorAll("a, button")].find((b) => /^(apply|apply now|apply for this (job|role|position))$/i.test(OA.text(b)));
+    // Only a link, or a plain button outside any form: a form's own "Apply" is its submit button.
+    const FIELDS = "input:not([type='hidden']), textarea, select";
+    const insideFields = (b) => {
+      for (let e = b.parentElement; e; e = e.parentElement) if (e.querySelectorAll(FIELDS).length >= 3) return true;
+      return false;
+    };
+    const clickable = (b) => b.tagName === "A" || (b.type !== "submit" && !b.closest("form") && !insideFields(b));
+    const btn = [...document.querySelectorAll("a, button")].find((b) => /^(apply|apply now|apply for this (job|role|position))$/i.test(OA.text(b)) && clickable(b));
     if (btn) {
       btn.click();
       return "navigating";
