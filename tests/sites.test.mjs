@@ -7,13 +7,14 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DIR = "tests/fixtures/sites";
-const KINDS = new Set(["text", "textarea", "select", "radio", "checkbox", "file", "combobox", "date", "aria-combobox", "aria-listbox", "aria-radio", "aria-checkbox", "aria-switch"]);
+const KINDS = new Set(["text", "textarea", "select", "radio", "checkbox", "file", "combobox", "date", "aria-combobox", "aria-listbox", "aria-radio", "aria-checkbox", "aria-switch", "input-in"]);
 const SOURCES = new Set(["rule", "ai", "user"]);
 const TAGS = [
   "no-form", "shadow-root", "same-origin-iframe", "aria-combobox", "aria-haspopup-listbox", "aria-radiogroup",
   "aria-checkbox-consent", "aria-switch", "date-native", "date-three-part", "label-bare-div", "label-describedby",
   "label-section-generic", "label-section-applicant", "label-section-date", "other-person-name", "decoy-search",
   "decoy-newsletter", "decoy-login", "aria-no-match", "date-unparseable",
+  "aria-slow-close", "aria-combo-with-toggle", "aria-combobox-inner-button", "aria-hidden-input",
 ];
 const SYSTEMS = ["icims", "smartrecruiters", "workable", "bamboohr", "jobvite", "oracle", "taleo"];
 

@@ -19,6 +19,16 @@
     "confirmed": true,
     "noSelfSubmit": true
   },
+  "aria-edge.html": {
+    "found": 8,
+    "labels": 8,
+    "filled": 8,
+    "maxWrong": 0,
+    "area": true,
+    "submit": true,
+    "confirmed": true,
+    "noSelfSubmit": true
+  },
   "bamboohr.html": {
     "found": 14,
     "labels": 14,

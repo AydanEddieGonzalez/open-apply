@@ -680,7 +680,8 @@
   // the consent check, the rules, and the AI treat it like the native one. Only the generic adapter
   // asks for these (its extraFields); the known sites' adapters handle their own widgets.
   const ARIA_PLACEHOLDER_RE = /^(select|choose|please select|--)/i;
-  const NATIVE_SEL = "input, textarea, select";
+  // A hidden form input inside a custom widget only carries its value: the widget is still the field.
+  const NATIVE_SEL = "input:not([type='hidden']), textarea, select";
   // A composed Escape: heard by the page's listeners even from inside a shadow root.
   const escape = (el) =>
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true }));
@@ -693,11 +694,13 @@
 
   // The dropdown's own listbox while it's open: the one it names (aria-controls / aria-owns), else
   // the nearest listbox that wasn't showing before it was pressed.
+  // The ids a widget names as its popup.
+  const idList = (el) => `${el.getAttribute("aria-controls") || ""} ${el.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean);
   function ariaListbox(el, before) {
-    const ids = `${el.getAttribute("aria-controls") || ""} ${el.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean);
-    for (const id of ids) {
+    for (const id of idList(el)) {
       const l = byId(el, id) || document.getElementById(id);
-      if (l) return OA.isVisible(l) ? l : null;
+      // Still showing while its trigger says closed: a close animation (MUI keeps it ~200ms), not open.
+      if (l) return OA.isVisible(l) && el.getAttribute("aria-expanded") !== "false" ? l : null;
     }
     if (!before) return null;
     const r = el.getBoundingClientRect();
@@ -727,12 +730,18 @@
     await OA.waitFor(() => listOptions(list).length > 0, { timeout: 500, interval: 100 });
     return { list, options: listOptions(list), before };
   }
+  // Closes the menu. A list can stay mounted for its exit animation, so wait for it to go before
+  // pressing the trigger: pressing a closing menu's trigger opens it again.
+  const listGone = (list) => !list.isConnected || !OA.isVisible(list);
   async function closeAriaList(el, list) {
-    if (!list || !OA.isVisible(list)) return;
-    escape(el);
-    await OA.sleep(50);
-    if (OA.isVisible(list) && list.isConnected) OA.press(el); // Escape ignored: the trigger toggles it shut
-    await OA.sleep(50);
+    if (!list || listGone(list)) return;
+    if (el.getAttribute("aria-expanded") !== "false") escape(el);
+    if (await OA.waitFor(() => listGone(list), { timeout: 400, interval: 50 })) return;
+    // Escape ignored and the trigger still says open: the trigger toggles it shut.
+    if (el.getAttribute("aria-expanded") !== "false") {
+      OA.press(el);
+      await OA.waitFor(() => listGone(list), { timeout: 400, interval: 50 });
+    }
   }
 
   function ariaSelect(el) {
@@ -764,7 +773,7 @@
         OA.press(option);
         const want = OA.norm(texts[idx]);
         const ok = !!(await OA.waitFor(() => OA.norm(shown()).includes(want), { timeout: 600, interval: 100 }));
-        await closeAriaList(el, ariaListbox(el, open.before));
+        await closeAriaList(el, open.list);
         return ok;
       },
       hasValue,
@@ -807,6 +816,16 @@
     };
   }
 
+  // A toggle button that belongs to a native combobox (Headless UI: an input role=combobox with an
+  // arrow button beside it for the same listbox). The input is the field; collecting the button too
+  // would answer the question twice.
+  function togglesNativeCombo(el) {
+    if (el.parentElement?.querySelector(":scope > input[role='combobox']")) return true;
+    const ids = idList(el);
+    if (!ids.length) return false;
+    return [...OA.rootOf(el).querySelectorAll("input[aria-controls], input[aria-owns]")].some((i) => idList(i).some((id) => ids.includes(id)));
+  }
+
   OA.ariaFields = (root = document) => {
     const fields = [];
     const seen = new Set();
@@ -814,13 +833,14 @@
       !seen.has(el) &&
       !el.matches(NATIVE_SEL) &&
       !el.querySelector(NATIVE_SEL) &&
+      !el.parentElement?.closest("[role='combobox']") && // a combobox's own toggle button: the combobox is the field
       !el.closest("[data-oa-ui]") &&
       el.getAttribute("aria-disabled") !== "true" &&
       !el.disabled &&
       OA.isVisible(el);
     for (const r of [root, ...OA.openRoots(root)]) {
       for (const el of r.querySelectorAll("[role='combobox'], button[aria-haspopup='listbox']")) {
-        if (!usable(el)) continue;
+        if (!usable(el) || togglesNativeCombo(el)) continue;
         seen.add(el);
         fields.push(ariaSelect(el));
       }

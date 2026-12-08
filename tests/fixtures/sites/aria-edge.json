@@ -1,0 +1,19 @@
+{
+  "system": "ARIA edge cases",
+  "copied": "2026-12-07",
+  "page": "aria-edge.html",
+  "area": "#edge-form",
+  "submit": "#edge-submit",
+  "thanks": "Your application was received",
+  "covers": ["aria-slow-close", "aria-combo-with-toggle", "aria-combobox-inner-button", "aria-hidden-input"],
+  "fields": [
+    { "sel": "#full-name", "label": "Full name", "kind": "text", "expect": "Aydan Gonzalez", "source": "rule" },
+    { "sel": "#email", "label": "Email", "kind": "text", "expect": "aydan@example.com", "source": "rule" },
+    { "sel": "#phone", "label": "Phone", "kind": "text", "expect": "555-555-0100", "source": "rule" },
+    { "sel": "#edu", "label": "Highest level of education", "kind": "aria-listbox", "expect": "Bachelor's Degree", "source": "ai", "options": ["High School", "Bachelor's Degree", "Master's Degree"] },
+    { "sel": "#sponsor", "label": "require visa sponsorship", "kind": "aria-listbox", "expect": "No", "source": "rule" },
+    { "sel": "#country-box", "label": "Country", "kind": "input-in", "expect": "United States", "source": "rule" },
+    { "sel": "#arrangement", "label": "Preferred work arrangement", "kind": "aria-combobox", "expect": "Hybrid", "source": "ai", "options": ["Remote", "Hybrid", "On-site"] },
+    { "sel": "#auth-switch", "label": "authorized to work in the United States", "kind": "aria-switch", "expect": "checked", "source": "rule" }
+  ]
+}

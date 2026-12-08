@@ -129,6 +129,7 @@ SHOWN_JS = """(els, kind) => {
       }
       return "";
     }
+    case "input-in": return el.querySelector("input")?.value ?? "";
     case "aria-radio": return t(el.querySelector("[role=radio][aria-checked=true]")?.textContent);
     case "aria-switch": case "aria-checkbox": return el.getAttribute("aria-checked") === "true" ? "checked" : "";
     default: {
@@ -218,8 +219,11 @@ def score_finder(page, key, resp):
         return lab.startswith(want) if f.get("labelStarts") else want in lab
     labeled = [k for k in found if any(labeled_ok(key["fields"][k], lab) for lab in labels_by_key[k])]
     decoys = [k for k in labels_by_key if key["fields"][k].get("decoy")]
+    # One question collected as two fields (an input combobox and its toggle button) gets filled twice.
+    # A key with "parts" is several boxes on purpose (Month / Day / Year).
+    dupes = [key["fields"][k]["label"] for k, labs in labels_by_key.items() if len(labs) > 1 and not key["fields"][k].get("parts")]
     area = bool((resp or {}).get("area")) and bool(fields) and all(v["inArea"] for v in info["fields"].values())
-    return {"found": set(found), "labeled": set(labeled), "labelsByKey": labels_by_key, "decoys": len(decoys), "area": area,
+    return {"found": set(found), "labeled": set(labeled), "labelsByKey": labels_by_key, "decoys": len(decoys), "dupes": dupes, "area": area,
             "submit": info["submit"], "clashes": info["clashes"]}
 
 
@@ -295,6 +299,10 @@ def run_page(ctx, sw, files, key):
     finder_before = score_finder(page, key, before)
     fill = send(sw, url, {"type": "oa:fill"}) or {}
     page.wait_for_timeout(500)
+    # A dropdown menu still open after the fill: the fill reopened it, or never closed it.
+    open_menus = page.evaluate("""() => [...document.querySelectorAll("[role=listbox]")]
+        .filter((l) => { const s = getComputedStyle(l); const r = l.getBoundingClientRect(); return s.display !== "none" && s.visibility !== "hidden" && (r.width > 0 || r.height > 0); })
+        .map((l) => l.id || l.className)""")
     self_submitted = key["thanks"].lower() in page_text(page).lower()
     after = send(sw, url, {"type": "oa:fields"})
     # A field counts only if the finder saw it before the fill and still sees it after (nothing the
@@ -311,6 +319,11 @@ def run_page(ctx, sw, files, key):
     wrong += finder["decoys"]
     if finder["decoys"]:
         notes.append(f"wrong: {finder['decoys']} decoy field(s) collected")
+    wrong += len(finder.get("dupes", [])) + len(open_menus)
+    for d in finder.get("dupes", []):
+        notes.append(f"wrong: {d!r} collected as more than one field")
+    for m in open_menus:
+        notes.append(f"wrong: menu {m!r} left open after the fill")
     try:
         page.locator(key["submit"]).click(timeout=3000)
     except Exception:
