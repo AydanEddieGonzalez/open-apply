@@ -126,9 +126,32 @@
     return { area: best, fields: best ? fields.filter(inside) : [], buttons: best ? buttons.filter(inside) : [], at: Date.now() };
   }
 
+  // Confirmation state. A thank-you only counts once the form is gone, but a form can vanish for a
+  // moment (fields disabled while sending, a step hidden before the next shows), and postings say
+  // "Thank you for applying" too. So the thank-you must be new since the form was last seen, and the
+  // form must stay gone for two looks a second apart.
+  const thanksIn = (text) => (text.match(new RegExp(OA.GENERIC_THANKS_RE.source, "gi")) || []).map((t) => t.toLowerCase().replace(/\s+/g, " "));
+  const thanksWithArea = new Set(); // thank-you words on the page while the form was there
+  let lastArea = null;
+  let goneAt = 0; // first of the looks in a row that found the form gone
+  let lastLook = 0;
+  const GONE_MS = 1000;
+  // The form last seen, still on the page with a field and its Submit showing (disabled or not).
+  const areaStillThere = () => {
+    if (!lastArea?.isConnected) return false;
+    const shown = (sel) => [...lastArea.querySelectorAll(sel)].filter((el) => OA.isVisible(el));
+    return shown(FIELD_SEL).length > 0 && shown(BUTTON_SEL).some((b) => OA.SUBMIT_TEXT_RE.test(buttonText(b)) || OA.NEXT_TEXT_RE.test(buttonText(b)));
+  };
+
   function current() {
     watch();
-    if (!cache || Date.now() - cache.at > MAX_AGE || (cache.area && !cache.area.isConnected)) cache = findArea();
+    if (!cache || Date.now() - cache.at > MAX_AGE || (cache.area && !cache.area.isConnected)) {
+      cache = findArea();
+      if (cache.area) {
+        lastArea = cache.area;
+        for (const t of thanksIn(OA.pageText())) thanksWithArea.add(t);
+      }
+    }
     OA.applyArea = cache.area; // labelFor's section headings stay inside it
     return cache;
   }
@@ -194,14 +217,27 @@
     },
 
     // content.js skips its own "Submit still showing" check off the supported sites, so it's done
-    // here: thank-you words, plus a thank-you pop-up or the form (or its Submit) gone. A posting
-    // that says "Thank you for applying" beside the form is not a confirmation.
+    // here: thank-you words, plus a thank-you pop-up, or the form (or its Submit) gone with a
+    // thank-you that's new since the form was there, on two looks a second apart (the poll's pace).
     isConfirmation() {
-      if (!OA.saysThanks(OA.GENERIC_THANKS_RE)) return false;
+      const text = OA.pageText();
+      if (!OA.GENERIC_THANKS_RE.test(text)) {
+        goneAt = 0;
+        return false;
+      }
       if (OA.dialogSaysThanks()) return true;
       cache = null; // a fresh look: the form may have been swapped out a moment ago
-      const btn = this.submitButton();
-      return !btn || !OA.isVisible(btn);
+      const btn = this.submitButton(); // with the form there, this also notes its thank-you words
+      const gone = !(btn && OA.isVisible(btn)) && !areaStillThere();
+      const fresh = thanksIn(text).some((t) => !thanksWithArea.has(t));
+      if (!gone || !fresh) {
+        goneAt = 0;
+        return false;
+      }
+      // Consecutive looks only: a gone moment from long ago (before a pause in polling) starts over.
+      if (!goneAt || Date.now() - lastLook > 3 * GONE_MS) goneAt = Date.now();
+      lastLook = Date.now();
+      return Date.now() - goneAt >= GONE_MS;
     },
   });
 })();

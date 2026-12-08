@@ -542,9 +542,9 @@ def date_check(ctx, sw, files):
 
 def thanks_check(ctx, sw, files):
     """A posting whose own text thanks you (thanks-posting.html: "Thanks for your interest in ...",
-    "Thank you for applying") is not a confirmation: not before any Submit, and not after a Submit
-    the site turned down (the form and its Submit button still showing). The tracker never reaches
-    Applied. Returns a list of failure messages."""
+    "Thank you for applying") is not a confirmation: not before any Submit, not while the send
+    disables the whole form for 1.5s, and not after the site turns the Submit down (the form and its
+    Submit button still showing). The tracker never reaches Applied. Returns a list of failure messages."""
     CURRENT["key"] = None
     name = "thanks-posting.html"
     url = f"https://{HOST}/sites/{name}"
@@ -575,7 +575,7 @@ def thanks_check(ctx, sw, files):
         if not page.evaluate("() => !!document.body.dataset.submitTried"):
             failures.append(f"thanks: {name} the Submit click never reached the form, so the check proves nothing")
         elif sw.evaluate(applied, [url, APPLIED, 5000]):
-            failures.append(f"thanks: {name} marked Applied after a Submit the site turned down")
+            failures.append(f"thanks: {name} marked Applied after a Submit that was only sending, then turned down")
     finally:
         try:
             page.close()

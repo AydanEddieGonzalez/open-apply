@@ -114,38 +114,84 @@ test("thank-you wording on unknown sites", () => {
   for (const t of ["Thanks for your interest in Northwind Labs.", "Apply now", "Interested? Submit your application below."]) assert.ok(!OA.GENERIC_THANKS_RE.test(t), t);
 });
 
-test("a thank-you counts on an unknown site only once the form is gone", () => {
+test("a thank-you counts on an unknown site only once the form is gone, and stays gone", () => {
   if (!OA.adapters.some((a) => a.name === "generic")) new Function(fs.readFileSync("src/content/adapters/generic.js", "utf8"))();
   const gen = OA.adapters.find((a) => a.name === "generic");
-  const body = { tagName: "BODY", isConnected: true, innerText: "" };
-  const area = { tagName: "DIV", parentElement: body, isConnected: true, contains: () => true };
-  const node = (props) => ({ parentElement: area, isConnected: true, getBoundingClientRect: () => ({ width: 10, height: 10 }), matches: () => false, ...props });
-  const fields = Array.from({ length: 5 }, () => node({ tagName: "INPUT", type: "text" }));
-  const submit = node({ tagName: "BUTTON", innerText: "Submit application" });
-  const withForm = { body, querySelector: () => null, querySelectorAll: (s) => (s === "*" || s === "form" || s.includes("password") || s.startsWith("[role='search']") || s.includes("dialog") ? [] : s.startsWith("button") ? [submit] : fields) };
-  const empty = { body, querySelector: () => null, querySelectorAll: () => [] };
-  globalThis.getComputedStyle = () => ({ display: "block", visibility: "visible" });
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  // A page with an application area (5 fields and a Submit) that can be disabled, hidden, or removed.
+  const page = () => {
+    const body = { tagName: "BODY", isConnected: true, innerText: "" };
+    const area = { tagName: "DIV", parentElement: body, isConnected: true, contains: () => true };
+    const node = (props) => ({ parentElement: area, isConnected: true, getBoundingClientRect: () => (props.hidden ? { width: 0, height: 0 } : { width: 10, height: 10 }), matches: () => false, ...props });
+    const fields = Array.from({ length: 5 }, () => node({ tagName: "INPUT", type: "text" }));
+    const submit = node({ tagName: "BUTTON", innerText: "Submit application" });
+    const pick = (s) => (s.startsWith("button") ? [submit] : s.startsWith("input:not") ? fields : []);
+    area.querySelectorAll = pick;
+    const p = {
+      body, area, fields, submit,
+      doc: { body, querySelector: () => null, querySelectorAll: (s) => (area.isConnected ? pick(s) : []) },
+      text: (t) => (body.innerText = t),
+      set: (props) => [...fields, submit].forEach((e) => Object.assign(e, props)),
+      remove: () => [area, ...fields, submit].forEach((e) => (e.isConnected = false)),
+    };
+    globalThis.document = p.doc;
+    now += 5000; // past the area cache's max age, and the last look (no MutationObserver here)
+    return p;
+  };
+  const later = (ms = 1100) => (now += ms);
+  // Both checks, about a second apart (the poll's pace), must agree.
+  const twice = () => [gen.isConfirmation(), (later(), gen.isConfirmation())];
+  globalThis.getComputedStyle = (el) => ({ display: el.hidden ? "none" : "block", visibility: "visible" });
   try {
-    // A posting that thanks you for your interest, or for applying, with the form still there.
-    globalThis.document = withForm;
-    for (const t of ["Thanks for your interest in Northwind Labs. Thank you for applying!", "Your application has been received"]) {
-      body.innerText = t;
-      assert.equal(gen.isConfirmation(), false, t);
-    }
-    body.innerText = "Senior Engineer. Apply below.";
-    globalThis.document = empty;
-    assert.equal(gen.isConfirmation(), false, "no thank-you words: not a confirmation");
-    // The form swapped for a thank-you: read right away, not from the area found a moment ago.
-    globalThis.document = withForm;
+    let p = page();
+    p.text("Thanks for your interest in Northwind Labs. Thank you for applying!");
     gen.bestArea();
-    globalThis.document = empty;
-    body.innerText = "You have successfully applied!";
-    assert.equal(gen.isConfirmation(), true, "the area just went away");
-    // The area stays, but its Submit button is gone.
-    globalThis.document = { ...withForm, querySelectorAll: (s) => (s.startsWith("button") ? [] : withForm.querySelectorAll(s)) };
-    body.innerText = "Your application was submitted.";
-    assert.equal(gen.isConfirmation(), true, "no Submit button left");
+    assert.deepEqual(twice(), [false, false], "a posting that thanks you, beside the form");
+    p.set({ disabled: true }); // the site disables the form while it sends
+    assert.deepEqual(twice(), [false, false], "the form disabled while sending, under thanking posting text");
+    p.set({ disabled: false, hidden: true }); // one step hidden before the next shows
+    assert.deepEqual(twice(), [false, false], "a step hidden between steps, under thanking posting text");
+    p.set({ hidden: false });
+    p.text("Thanks for your interest. Once received, we review every application.");
+    later(3000);
+    gen.bestArea();
+    p.set({ disabled: true });
+    assert.deepEqual(twice(), [false, false], "posting text seen with the form isn't new");
+
+    p = page();
+    p.text("Senior Engineer. Apply below.");
+    gen.bestArea();
+    p.remove();
+    assert.equal(gen.isConfirmation(), false, "no thank-you words: not a confirmation");
+    p.text("You have successfully applied!");
+    assert.deepEqual(twice(), [false, true], "the form gone and a new thank-you: true on the second look");
+
+    p = page();
+    p.text("Data Analyst. Apply below.");
+    gen.bestArea();
+    p.remove();
+    p.text("Your application was submitted.");
+    assert.equal(gen.isConfirmation(), false);
+    later(300);
+    assert.equal(gen.isConfirmation(), false, "less than a second later is too soon");
+    later(10000);
+    assert.equal(gen.isConfirmation(), false, "a look long after the last one starts over");
+    [p.area, ...p.fields, p.submit].forEach((e) => (e.isConnected = true)); // the form comes back (a send that failed)
+    later();
+    assert.equal(gen.isConfirmation(), false, "the form came back: not a confirmation");
+
+    p = page();
+    p.text("QA Analyst. Apply below.");
+    gen.bestArea();
+    p.submit.isConnected = false; // the area stays, its Submit is gone
+    p.area.querySelectorAll = (s) => (s.startsWith("button") ? [] : s.startsWith("input:not") ? p.fields : []);
+    globalThis.document = { ...p.doc, querySelectorAll: (s) => p.area.querySelectorAll(s) };
+    p.text("We have received your application. QA Analyst.");
+    assert.deepEqual(twice(), [false, true], "no Submit left and a new thank-you");
   } finally {
+    Date.now = realNow;
     globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
     delete globalThis.getComputedStyle;
   }

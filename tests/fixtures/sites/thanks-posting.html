@@ -1,6 +1,6 @@
 <!doctype html>
-<!-- Bench-only page (no answer key): a posting whose own text thanks you, before and after a Submit
-     the site turns down. Neither is a confirmation. Made-up company "Northwind Labs". -->
+<!-- Bench-only page (no answer key): a posting whose own text thanks you, before a Submit, while the
+     form is disabled for the send, and after the site turns the Submit down. None is a confirmation. Made-up company "Northwind Labs". -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -20,11 +20,17 @@
   <button type="submit">Submit application</button>
 </form>
 <script>
-  // The site turns the Submit down: the form stays, with an error.
+  // The site sends for a moment (every field and the button disabled), then turns the Submit down:
+  // the form stays, with an error. It never thanks you.
   document.getElementById("app").addEventListener("submit", (e) => {
     e.preventDefault();
-    document.getElementById("error").hidden = false;
     document.body.dataset.submitTried = "1";
+    const parts = [...e.target.querySelectorAll("input, button")];
+    for (const el of parts) el.disabled = true;
+    setTimeout(() => {
+      for (const el of parts) el.disabled = false;
+      document.getElementById("error").hidden = false;
+    }, 1500);
   });
 </script>
 </body>
