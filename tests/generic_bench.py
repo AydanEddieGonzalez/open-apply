@@ -140,23 +140,32 @@ SHOWN_JS = """(els, kind) => {
   }
 }"""
 
-# Every element that carries a data-oa-id, in the top document (and its shadow roots) first, then in
-# same-origin iframes. For each id the finder returned: which key field it is, and whether it sits in
-# the key's area (directly, or through a shadow host or an iframe inside it).
+# Every element that carries a data-oa-id, per document: the top document (with its shadow roots), then
+# each same-origin iframe's. The ids are per-frame counters, so the same id on two elements (two frames'
+# "f1") is reported as a clash instead of quietly taking the first. For each id the finder returned:
+# which key field it is, and whether it sits in the key's area (directly, or through a shadow host or an
+# iframe inside it).
 FINDER_JS = """([ids, areaSel, submitId]) => {
-  const byId = new Map(), frames = [];
+  const seen = new Map(), frames = []; // id -> [{ doc, el }]
+  let doc = 0;
   const walk = (root) => {
     for (const el of root.querySelectorAll("*")) {
       const id = el.dataset?.oaId;
-      if (id && !byId.has(id)) byId.set(id, el);
+      if (id) { if (!seen.has(id)) seen.set(id, []); seen.get(id).push({ doc, el }); }
       if (el.tagName === "IFRAME") frames.push(el);
       if (el.shadowRoot) walk(el.shadowRoot);
     }
   };
   walk(document);
   for (let i = 0; i < frames.length; i++) {
-    try { if (frames[i].contentDocument) walk(frames[i].contentDocument); } catch {}
+    try { if (frames[i].contentDocument) { doc = i + 1; walk(frames[i].contentDocument); } } catch {}
   }
+  const clashes = [];
+  const one = (id) => {
+    const all = seen.get(id) || [];
+    if (all.length > 1) clashes.push(`${id} on ${all.length} elements (documents ${all.map((x) => x.doc).join(", ")})`);
+    return all.length === 1 ? all[0].el : null;
+  };
   const area = document.querySelector(areaSel);
   const inside = (el) => {
     for (let n = el, i = 0; n && i < 20; i++) {
@@ -172,11 +181,11 @@ FINDER_JS = """([ids, areaSel, submitId]) => {
   };
   const out = {};
   for (const id of ids) {
-    const el = byId.get(id);
+    const el = one(id);
     out[id] = el ? { key: keyOf(el), inArea: inside(el) } : { key: null, inArea: false };
   }
-  const sub = submitId && byId.get(submitId);
-  return { fields: out, submit: !!(sub && sub.hasAttribute("data-bench-submit")) };
+  const sub = submitId && one(submitId);
+  return { fields: out, submit: !!(sub && sub.hasAttribute("data-bench-submit")), clashes };
 }"""
 
 
@@ -193,7 +202,7 @@ def mark_keys(page, key):
 
 
 def score_finder(page, key, resp):
-    """found / labels / decoys collected / area / submit, from one oa:fields answer."""
+    """Key fields found and labeled, decoys collected, area, submit, id clashes, from one oa:fields answer."""
     fields = (resp or {}).get("fields") or []
     info = page.evaluate(FINDER_JS, [[f["id"] for f in fields], key["area"], (resp or {}).get("submitId")])
     labels_by_key = {}
@@ -205,8 +214,8 @@ def score_finder(page, key, resp):
     labeled = [k for k in found if any(key["fields"][k]["label"].lower() in lab.lower() for lab in labels_by_key[k])]
     decoys = [k for k in labels_by_key if key["fields"][k].get("decoy")]
     area = bool((resp or {}).get("area")) and bool(fields) and all(v["inArea"] for v in info["fields"].values())
-    return {"found": len(found), "labels": len(labeled), "decoys": len(decoys), "area": area, "submit": info["submit"],
-            "unlabeled": [key["fields"][k]["label"] + " -> " + repr(labels_by_key[k]) for k in found if k not in labeled]}
+    return {"found": set(found), "labeled": set(labeled), "labelsByKey": labels_by_key, "decoys": len(decoys), "area": area,
+            "submit": info["submit"], "clashes": info["clashes"]}
 
 
 def norm(s):
@@ -283,8 +292,16 @@ def run_page(ctx, sw, files, key):
     page.wait_for_timeout(500)
     self_submitted = key["thanks"].lower() in page_text(page).lower()
     after = send(sw, url, {"type": "oa:fields"})
-    # The finder as it stood for the fill; when the page sent itself, the form is gone, so before it.
-    finder = finder_before if self_submitted else score_finder(page, key, after)
+    # A field counts only if the finder saw it before the fill and still sees it after (nothing the
+    # fill revealed is credited). When the page sent itself, the form is gone: the view before it.
+    if self_submitted:
+        finder = finder_before
+    else:
+        finder_after = score_finder(page, key, after)
+        finder = {**finder_after, "found": finder_before["found"] & finder_after["found"],
+                  "labeled": finder_before["labeled"] & finder_after["labeled"],
+                  "clashes": finder_before["clashes"] + finder_after["clashes"]}
+    unlabeled = [key["fields"][k]["label"] + " -> " + repr(finder["labelsByKey"].get(k, [])) for k in finder["found"] - finder["labeled"]]
     filled, wrong, notes = score_values(page, key)
     wrong += finder["decoys"]
     if finder["decoys"]:
@@ -310,10 +327,11 @@ def run_page(ctx, sw, files, key):
     expected_filled = sum(1 for f in key["fields"] if not f.get("decoy") and f["expect"] != "leave")
     fill_note = {k: fill.get(k) for k in ("ok", "navigating", "error", "busy") if fill.get(k) is not None}
     return {
-        "page": name, "found": finder["found"], "foundOf": expected_found, "labels": finder["labels"],
+        "page": name, "found": len(finder["found"]), "foundOf": expected_found, "labels": len(finder["labeled"]),
         "filled": filled, "filledOf": expected_filled, "wrong": wrong, "area": finder["area"], "submit": finder["submit"],
         "selfSubmitted": self_submitted, "confirmed": confirmed, "noSelfSubmit": not self_submitted,
-        "adapter": (after or before or {}).get("adapter"), "fill": fill_note, "notes": notes, "unlabeled": finder["unlabeled"],
+        "adapter": (after or before or {}).get("adapter"), "fill": fill_note, "notes": notes, "unlabeled": unlabeled,
+        "clashes": finder["clashes"],
     }
 
 
@@ -351,6 +369,8 @@ def print_table(results):
 def check_floors(results, floors):
     failures = []
     for r in results:
+        if r["clashes"]:  # can't tell which element the finder meant: the score would be a guess
+            failures.append(f"{r['page']}: the same data-oa-id on two elements: {'; '.join(r['clashes'])}")
         fl = floors.get(r["page"])
         if not fl:
             failures.append(f"{r['page']}: no floor (run with --update-floors)")
@@ -428,7 +448,7 @@ def main():
             r = run_page(ctx, sw, files, key)
             results.append(r)
             print(f"{name}: adapter={r['adapter']} fill={r['fill']}")
-            for n in r["notes"] + [f"label missed: {u}" for u in r["unlabeled"]]:
+            for n in r["notes"] + [f"label missed: {u}" for u in r["unlabeled"]] + [f"ID CLASH: {c}" for c in r["clashes"]]:
                 print("   ", n)
         spare.close()
         ctx.close()
