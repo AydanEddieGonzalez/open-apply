@@ -1,0 +1,109 @@
+<!doctype html>
+<!-- e2e mock of a SmartRecruiters application form (tests/e2e.py), from nested-shadow.html.
+     Easy Apply "reads" an uploaded resume: a second later it fills the first name and redraws the
+     Resume box, so its file has to be put back.
+     Structure copied from a live SmartRecruiters (oneclick-ui) form, 2026-12-08: web components nested
+     several shadow roots deep. Made-up company, no real copy.
+     - City: the search box sits in one component's shadow root (x-field), its listbox in the outer
+       component's (x-autocomplete), and each option's role=option element in a third (x-option).
+       The answer only counts once an option is picked, like the real one.
+     - Upload boxes: the file input and its "Choose a file" label sit in x-dropzone's shadow root; the
+       real label is a section title outside it (x-title renders an h3 in its own shadow root). -->
+<html><head><meta charset="utf-8"><title>Apply - Bluefin Robotics</title>
+<style>body{font-family:sans-serif;margin:24px}.form-section{margin:16px 0}label{display:block}</style></head>
+<body>
+<h1>Robotics Software Intern</h1>
+<oc-oneclick-form><div id="app">
+  <div class="form-section" data-test="easy-apply-container">
+    <x-title data-test="section-title">Easy Apply</x-title>
+    <x-dropzone id="easy-drop" data-test="apply-with-resume-container"></x-dropzone>
+  </div>
+  <div class="form-section">
+    <x-title data-test="section-title">Personal information</x-title>
+    <input type="file" id="avatar" aria-label="Upload profile image" accept=".png,.jpg">
+    <label for="first">First name*</label><input id="first" required>
+    <label for="last">Last name*</label><input id="last" required>
+    <label for="email">Email*</label><input id="email" type="email" required>
+    <x-autocomplete id="city-box" data-test="location-autocomplete"></x-autocomplete>
+  </div>
+  <div class="form-section" data-test="resume-upload-container">
+    <x-title data-test="section-title">Resume<span data-test="section-required-mark">*</span></x-title>
+    <x-dropzone id="resume-drop" data-test="resume-upload"></x-dropzone>
+  </div>
+  <button type="submit" id="submit">Submit</button>
+</div></oc-oneclick-form>
+<script>
+const CITIES = ["Berkeley, MO, US", "Berkeley, CA, US", "Berkeley, IL, US", "Berkeley Heights, NJ, US"];
+customElements.define("x-title", class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<h3><slot></slot></h3>"; }
+});
+let dropN = 0;
+customElements.define("x-dropzone", class extends HTMLElement {
+  constructor() {
+    super();
+    const n = ++dropN;
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<div class="wrap"><label for="drop-${n}"><span>Choose a file</span><span> or drop it here</span></label>` +
+      `<input id="drop-${n}" type="file" accept=".pdf,.doc"><span>10MB size limit</span></div><ul></ul>`;
+  }
+});
+customElements.define("x-field", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML =
+      `<label id="city-label" for="city">City<span>*</span></label>` +
+      `<input id="city" type="text" role="combobox" aria-controls="menu-city" aria-autocomplete="list" aria-expanded="false" aria-required="true" aria-invalid="false" autocomplete="off">`;
+  }
+});
+customElements.define("x-option", class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = `<div role="option" class="item"><slot></slot></div>`; }
+});
+customElements.define("x-autocomplete", class extends HTMLElement {
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `<x-field></x-field><div id="menu-city" role="listbox" hidden></div>`;
+    const menu = root.getElementById("menu-city");
+    const input = () => root.querySelector("x-field").shadowRoot.getElementById("city");
+    const close = () => { menu.hidden = true; input().setAttribute("aria-expanded", "false"); };
+    const show = (q) => {
+      const word = q.split(",")[0].trim().toLowerCase();
+      const hits = word.length >= 3 ? CITIES.filter((c) => c.toLowerCase().startsWith(word)) : [];
+      menu.innerHTML = hits.map((c) => `<x-option>${c}</x-option>`).join("");
+      menu.hidden = !hits.length;
+      input().setAttribute("aria-expanded", String(!!hits.length));
+    };
+    // Typing searches (after a short wait, like the real one) and un-picks any earlier answer.
+    root.addEventListener("input", (e) => {
+      const el = e.composedPath()[0];
+      this.dataset.picked = "";
+      el.setAttribute("aria-invalid", "true");
+      setTimeout(() => show(el.value), 150);
+    });
+    root.addEventListener("keydown", (e) => e.key === "Escape" && close());
+    menu.addEventListener("click", (e) => {
+      const opt = e.composedPath().find((n) => n.tagName === "X-OPTION");
+      if (!opt) return;
+      const el = input();
+      el.value = opt.textContent;
+      el.setAttribute("aria-invalid", "false");
+      this.dataset.picked = opt.textContent;
+      close();
+    });
+  }
+});
+document.getElementById("easy-drop").shadowRoot.querySelector("input").addEventListener("change", () => setTimeout(() => {
+  document.getElementById("first").value = "Parsed";
+  const old = document.getElementById("resume-drop");
+  const fresh = document.createElement("x-dropzone");
+  fresh.id = "resume-drop";
+  fresh.dataset.test = "resume-upload";
+  old.replaceWith(fresh);
+  document.body.dataset.parsed = "1";
+}, 1000));
+document.getElementById("submit").addEventListener("click", (e) => {
+  e.preventDefault();
+  document.getElementById("app").outerHTML = "<p>Thank you for applying. Your application was submitted.</p>";
+});
+</script>
+</body></html>

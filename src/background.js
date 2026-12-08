@@ -25,7 +25,7 @@ import {
   getAllJobArtifacts,
   updateSettings,
 } from "./lib/storage.js";
-import { relevance, matchesPrefs, fetchWorkdayPosting } from "./lib/jobs.js";
+import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
 import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
@@ -52,6 +52,7 @@ const CONTENT_FILES = [
   "src/content/adapters/lever.js",
   "src/content/adapters/ashby.js",
   "src/content/adapters/workday.js",
+  "src/content/adapters/smartrecruiters.js",
   "src/content/adapters/generic.js",
   "src/content/submitted.js",
   "src/content/content.js",
@@ -290,7 +291,7 @@ const handlers = {
     for (const [k, v] of Object.entries(job || {})) {
       if (v && (!merged[k] || (k === "description" && v.length > (merged[k] || "").length))) merged[k] = v;
     }
-    Object.assign(merged, await workdayPosting(url, merged));
+    Object.assign(merged, await atsPosting(url, merged));
     await saveJobArtifacts(url, { job: merged });
     return merged;
   },
@@ -1267,15 +1268,17 @@ async function nextMatch(currentUrl, tracker) {
 // Workday's own job endpoint is the source of truth for its postings: the application steps have no
 // description, their h1 is the careers site's banner, and the host is only a tenant id ("tmobile").
 // Its fields replace what the page gave, which also repairs records saved with the banner as title.
+// SmartRecruiters' application form is the same: no description, and no company name on the page.
 // Fetched once per job (fromApi), and at most once per worker run when it fails.
-const workdayTried = new Set();
-async function workdayPosting(url, saved = {}) {
-  if (saved.fromApi || !/\.myworkday(jobs|site)\.com\//.test(url)) return {};
+const apiTried = new Set();
+async function atsPosting(url, saved = {}) {
+  const fetcher = /\.myworkday(jobs|site)\.com\//.test(url) ? fetchWorkdayPosting : /^https:\/\/jobs\.smartrecruiters\.com\//.test(url) ? fetchSmartRecruitersPosting : null;
+  if (saved.fromApi || !fetcher) return {};
   const key = jobKey(url);
-  if (workdayTried.has(key)) return {};
-  workdayTried.add(key);
+  if (apiTried.has(key)) return {};
+  apiTried.add(key);
   try {
-    const p = await fetchWorkdayPosting(url);
+    const p = await fetcher(url);
     if (!p?.title) return {};
     const out = { fromApi: true, title: p.title };
     if (p.company) out.company = p.company;
@@ -1373,7 +1376,7 @@ async function mergeJob(url, job) {
   for (const [k, v] of Object.entries(job || {})) {
     if (v && (!merged[k] || (k === "description" && v.length > (merged[k] || "").length))) merged[k] = v;
   }
-  Object.assign(merged, await workdayPosting(url, merged));
+  Object.assign(merged, await atsPosting(url, merged));
   if (Object.keys(merged).length) await saveJobArtifacts(url, { job: merged });
   return merged;
 }

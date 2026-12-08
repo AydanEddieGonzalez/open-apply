@@ -6,6 +6,8 @@
   const adapter = OA.pickAdapter();
   // Unknown sites get the extra label fallbacks in core.js; the written adapters behave as before.
   OA.generic = adapter.name === "generic";
+  // City search boxes that list every town of that name: search with the state too.
+  OA.cityWithState = OA.generic || !!adapter.cityWithState;
   const isTop = window.top === window;
   const supported = adapter.name !== "generic";
   let running = false;
@@ -116,6 +118,12 @@
         progress("Waiting for the site to read your resume…");
         await OA.sleep(adapter.afterResumeUploadDelay);
         fields = collect();
+        // A site that read the resume may have redrawn its other upload box (SmartRecruiters' Resume
+        // box, after its Easy Apply box read the file): put the resume back where it's still missing.
+        for (const f of fields.filter((x) => x.kind === "file" && OA.isResumeField(x) && !OA.hasValue(x))) {
+          const file = await OA.send("getResumeFile", { url });
+          if (file && (await OA.uploadFile(f.el, file))) markAs(f, "filled");
+        }
       }
 
       // 3. Repeatable sections: one work experience / education entry per profile item.

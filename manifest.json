@@ -52,7 +52,8 @@
     "https://jobs.eu.lever.co/*",
     "https://jobs.ashbyhq.com/*",
     "https://*.myworkdayjobs.com/*",
-    "https://*.myworkdaysite.com/*"
+    "https://*.myworkdaysite.com/*",
+    "https://jobs.smartrecruiters.com/*"
   ],
   "optional_host_permissions": [
     "<all_urls>",
@@ -69,7 +70,8 @@
         "https://jobs.eu.lever.co/*",
         "https://jobs.ashbyhq.com/*",
         "https://*.myworkdayjobs.com/*",
-        "https://*.myworkdaysite.com/*"
+        "https://*.myworkdaysite.com/*",
+        "https://jobs.smartrecruiters.com/*"
       ],
       "js": [
         "src/content/core.js",
@@ -78,6 +80,7 @@
         "src/content/adapters/lever.js",
         "src/content/adapters/ashby.js",
         "src/content/adapters/workday.js",
+        "src/content/adapters/smartrecruiters.js",
         "src/content/adapters/generic.js",
         "src/content/submitted.js",
         "src/content/content.js"

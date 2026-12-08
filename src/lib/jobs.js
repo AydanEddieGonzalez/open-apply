@@ -321,6 +321,37 @@ export async function fetchWorkdayPosting(url, fetchJSON = getJSON) {
   };
 }
 
+// A SmartRecruiters posting from its public API, for the posting page
+// (jobs.smartrecruiters.com/<Company>/<id>-<slug>) and the application form
+// (/oneclick-ui/company/<Company>/publication/<uuid>), which shows no description and whose page has
+// no company name. null when the URL isn't one of those.
+export async function fetchSmartRecruitersPosting(url, fetchJSON = getJSON) {
+  let company = "";
+  let id = "";
+  try {
+    const u = new URL(url);
+    if (u.host !== "jobs.smartrecruiters.com") return null;
+    const form = u.pathname.match(/^\/oneclick-ui\/company\/([^/]+)\/publication\/([0-9a-f-]{36})/i);
+    const posting = u.pathname.match(/^\/([^/]+)\/(\d{6,})(?:-|\/|$)/);
+    [company, id] = form ? [form[1], form[2]] : posting ? [posting[1], posting[2]] : ["", ""];
+  } catch {
+    return null;
+  }
+  if (!company || !id) return null;
+  const d = await fetchJSON(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(company)}/postings/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5000) });
+  const sections = d?.jobAd?.sections || {};
+  const description = ["jobDescription", "qualifications", "additionalInformation", "companyDescription"]
+    .map((k) => htmlToText(sections[k]?.text || ""))
+    .filter(Boolean)
+    .join("\n\n");
+  return {
+    title: String(d?.name || "").trim(),
+    company: workdayCompany(d?.company?.name, d?.company?.identifier || company) || String(d?.company?.name || "").trim(),
+    location: String(d?.location?.fullLocation || "").trim(),
+    description: description.slice(0, 20000),
+  };
+}
+
 function money(n, cur = "USD") {
   if (n == null || isNaN(n)) return "";
   try {

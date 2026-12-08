@@ -159,3 +159,26 @@ test("Workday's legal entity name is cleaned up, and only used when it's the sit
   assert.equal(jobs.workdayCompany("IL00 Mellanox Technologies, Ltd.", "nvidia"), "", "a subsidiary: the page's name stays");
   assert.equal(jobs.workdayCompany("", "acme"), "");
 });
+
+test("SmartRecruiters posting from its public API, for the form and the posting page", async () => {
+  const asked = [];
+  const fake = async (url) => {
+    asked.push(url);
+    return {
+      name: "Manufacturing Software Engineer Intern",
+      company: { name: "Veolia Environnement SA", identifier: "VeoliaEnvironnementSA" },
+      location: { fullLocation: "Boulder, CO, United States" },
+      jobAd: { sections: { jobDescription: { text: "<p>Build <b>MES</b> tools.</p>" }, qualifications: { text: "<ul><li>Python</li></ul>" } } },
+    };
+  };
+  const form = await jobs.fetchSmartRecruitersPosting("https://jobs.smartrecruiters.com/oneclick-ui/company/VeoliaEnvironnementSA/publication/3474fa2e-8338-4d77-bcbf-393744b2625d?dcr_ci=VeoliaEnvironnementSA", fake);
+  assert.equal(asked[0], "https://api.smartrecruiters.com/v1/companies/VeoliaEnvironnementSA/postings/3474fa2e-8338-4d77-bcbf-393744b2625d");
+  assert.equal(form.title, "Manufacturing Software Engineer Intern");
+  assert.equal(form.company, "Veolia Environnement", "the legal suffix goes");
+  assert.equal(form.location, "Boulder, CO, United States");
+  assert.match(form.description, /Build MES tools\.[\s\S]*Python/);
+  await jobs.fetchSmartRecruitersPosting("https://jobs.smartrecruiters.com/VeoliaEnvironnementSA/744000165849499-manufacturing-software-engineer-intern", fake);
+  assert.equal(asked[1], "https://api.smartrecruiters.com/v1/companies/VeoliaEnvironnementSA/postings/744000165849499");
+  assert.equal(await jobs.fetchSmartRecruitersPosting("https://jobs.smartrecruiters.com/VeoliaEnvironnementSA", fake), null, "a company page isn't a posting");
+  assert.equal(await jobs.fetchSmartRecruitersPosting("https://jobs.lever.co/acme/1", fake), null);
+});

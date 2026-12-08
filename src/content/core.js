@@ -1267,9 +1267,9 @@
     { re: /current (company|employer)|most recent (company|employer)/i, get: (p) => p.currentCompany },
     { re: /current (job )?title|current role|most recent title/i, get: (p) => p.currentTitle },
     { re: /zip|postal/i, get: (p) => p.zip },
-    // A city search box on an unknown site lists every town of that name ("Berkeley, MO, US" first):
-    // search with the state too, so the right one is picked.
-    { re: /\bcity\b/i, get: (p, _label, f) => (OA.generic && f?.kind === "combobox" && p.city && p.state ? `${p.city}, ${p.state}` : p.city) },
+    // A city search box that lists every town of that name ("Berkeley, MO, US" first; unknown sites and
+    // SmartRecruiters): search with the state too, so the right one is picked.
+    { re: /\bcity\b/i, get: (p, _label, f) => (OA.cityWithState && f?.kind === "combobox" && p.city && p.state ? `${p.city}, ${p.state}` : p.city) },
     { re: /\bstate\b|province|region/i, get: (p) => p.state },
     { re: /country/i, get: (p) => p.country },
     { re: /street|address line|^address/i, get: (p) => p.address },

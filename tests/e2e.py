@@ -648,7 +648,14 @@ GLOBEX_JOB = {"id": 7, "title": "Machine Learning Intern",
                          "&lt;li&gt;Familiarity with SQL and Docker&lt;/li&gt;&lt;li&gt;Pursuing a Bachelor degree&lt;/li&gt;&lt;/ul&gt;"
                          "&lt;script&gt;alert(1)&lt;/script&gt;",
               "pay_input_ranges": [{"min_cents": 4000, "max_cents": 5000, "currency_type": "USD"}]}
+SR_UUID = "0b9c1a52-6f0e-4d2a-9a1b-2c3d4e5f6a7b"
+SR_FORM_PATH = f"/oneclick-ui/company/BluefinRobotics/publication/{SR_UUID}"
 JSON_PAGES = {
+    # SmartRecruiters' public posting API (made-up company): the form page has no company name or description.
+    f"/v1/companies/BluefinRobotics/postings/{SR_UUID}": {
+        "name": "Robotics Software Intern", "company": {"name": "Bluefin Robotics Inc.", "identifier": "BluefinRobotics"},
+        "location": {"fullLocation": "Boulder, CO, United States"},
+        "jobAd": {"sections": {"jobDescription": {"text": "<p>Write Python for our robot arms.</p>"}}}},
     "/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json": LISTINGS,
     "/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json": [],
     "/v1/boards/globex/jobs/7": GLOBEX_JOB,
@@ -723,6 +730,7 @@ def _fixture(name):
     with open(os.path.join(ROOT, "tests", "fixtures", name), encoding="utf-8") as f:
         return f.read()
 GMAIL_FEED = _fixture("gmail-feed.xml")
+PAGES[SR_FORM_PATH] = _fixture("smartrecruiters-form.html")
 GMAIL_PRINT = _fixture("gmail-print.html")
 MAIL_REQUESTS = []  # full request paths (with query) under /mail/
 
@@ -751,6 +759,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in JSON_PAGES:
             self.send_response(200)
             self.send_header("content-type", "application/json")
+            self.send_header("access-control-allow-origin", "*")  # like SmartRecruiters' public API
             self.end_headers()
             self.wfile.write(json.dumps(JSON_PAGES[path]).encode())
             return
@@ -794,7 +803,8 @@ def main():
             f"--host-resolver-rules=MAP job-boards.greenhouse.io 127.0.0.1:{port}, MAP jobs.lever.co 127.0.0.1:{port}, "
             f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
             f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
-            f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}",
+            f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}, "
+            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}",
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -1780,6 +1790,37 @@ def main():
         check(gh_frame.eval_on_selector("#first_name", "e => e.value") == "Aydan", "#17 iframe form filled")
         check(sum("Tailor" in c for c in llm_calls) - tailors_before <= 1, "#17 one fill, not two")
         co.close()
+
+        # SmartRecruiters: every field in shadow roots. The resume goes into Easy Apply first (the site reads
+        # it and fills the form), the Resume box gets it back after the site redraws it, the City search box
+        # gets the user's Berkeley (not the first one listed), and the company comes from the public API.
+        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            Object.assign(profile, { city: 'Berkeley', state: 'CA' }); await chrome.storage.local.set({ profile }); }""")
+        sr_url = "https://jobs.smartrecruiters.com" + SR_FORM_PATH
+        sr = ctx.new_page()
+        sr.goto(sr_url)
+        sr.wait_for_timeout(1500)
+        det = sw.evaluate("""async () => { const [tab] = await chrome.tabs.query({url: "https://jobs.smartrecruiters.com/*"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:detect"}); }""")
+        check(det and det.get("adapter") == "smartrecruiters" and det.get("isApplicationPage"), f"smartrecruiters: adapter detected ({det and det.get('adapter')})")
+        sw.evaluate("""async () => { const [tab] = await chrome.tabs.query({url: "https://jobs.smartrecruiters.com/*"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:fill"}); }""")
+        sr.wait_for_timeout(1000)
+        got = sr.evaluate("""() => {
+            const drop = (id) => document.getElementById(id).shadowRoot.querySelector("input[type=file]").files.length;
+            const box = document.getElementById("city-box");
+            return { easy: drop("easy-drop"), resume: drop("resume-drop"), avatar: document.getElementById("avatar").files.length,
+                     parsed: !!document.body.dataset.parsed, first: document.getElementById("first").value,
+                     email: document.getElementById("email").value, city: box.dataset.picked || "" };
+        }""")
+        check(got["easy"] == 1 and got["parsed"], "smartrecruiters: the resume went into Easy Apply first, for the site to read")
+        check(got["resume"] == 1, "smartrecruiters: the Resume box has the resume after the site redrew it")
+        check(got["avatar"] == 0, "smartrecruiters: the profile photo box is left alone")
+        check(got["first"] == "Parsed" and got["email"] == "aydan@example.com", "smartrecruiters: what the site read is kept, the rest filled from the profile")
+        check(got["city"] == "Berkeley, CA, US", f"smartrecruiters: City picked the user's Berkeley ({got['city']!r})")
+        saved = sw.evaluate("""async () => Object.values(await chrome.storage.local.get(null)).map((v) => v && v.job).find((j) => j && j.title === "Robotics Software Intern") || null""")
+        check(saved and saved.get("company") == "Bluefin Robotics" and "robot arms" in (saved.get("description") or ""), f"smartrecruiters: company and description from the public API ({saved and saved.get('company')})")
+        sr.close()
 
         # Workday My Information: filled values must reach Workday's form state, so Save and Continue works.
         sw.evaluate("""async () => {
