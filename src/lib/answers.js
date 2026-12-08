@@ -13,6 +13,9 @@ export const COMMON_QUESTIONS = [
   { q: "Can you pass a drug screening?", kind: "yesno" },
   { q: "Do you have a valid driver's license?", kind: "yesno" },
   { q: "Do you have an active security clearance?", kind: "yesno" },
+  // Worded with a list of visa codes that changes per employer ("H-1B, H-2B, H-4, L-1..."), so it's
+  // matched by its pattern, not by shared words. A sponsorship question is the profile's, not this.
+  { q: "Do you currently hold a nonimmigrant visa (H, L, E, J, or F)?", kind: "yesno", match: (q) => /non-?immigrant visa|\b(H-1B|F-1|J-1|L-1|E-[123])\b.{0,60}\bvisa/i.test(q) && /\b(hold|have|on|currently)\b/i.test(q) && !/sponsor/i.test(q) },
   { q: "Are you currently enrolled in a degree program?", kind: "yesno" },
   { q: "Are you able to work overtime or weekends if needed?", kind: "yesno" },
   { q: "How many years of professional experience do you have?", kind: "text" },
@@ -119,7 +122,7 @@ export function findAnswer(question, answers = []) {
   if (isSensitiveQuestion(question) || isEmployerQuestion(question)) return undefined;
   for (const it of answers) {
     if (it.ignored || !String(it.a ?? "").trim() || isSensitiveQuestion(it.q)) continue;
-    const s = similarity(question, it.q);
+    const s = COMMON_QUESTIONS.find((c) => c.q === it.q)?.match?.(question) ? 1 : similarity(question, it.q);
     if (s > bestScore) {
       bestScore = s;
       best = it;
@@ -150,7 +153,7 @@ export function mergeAnswers(existing = [], learned = [], now = Date.now()) {
 // question they don't have yet (unanswered). Deleted ones stay hidden.
 export function withCommonQuestions(answers = []) {
   const shown = withoutSensitive(answers).filter((x) => !x.ignored);
-  const extra = COMMON_QUESTIONS.filter((c) => !shown.some((x) => x.q === c.q || similarity(c.q, x.q) >= 0.8)).map((c) => ({ ...c, a: "" }));
+  const extra = COMMON_QUESTIONS.filter((c) => !shown.some((x) => x.q === c.q || similarity(c.q, x.q) >= 0.8)).map(({ q, kind }) => ({ q, kind, a: "" }));
   return [...shown, ...extra];
 }
 

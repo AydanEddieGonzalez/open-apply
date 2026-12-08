@@ -1260,13 +1260,15 @@
 
   // ---------------- Rule-based mapping from profile ----------------
 
+  const AUTH_RE = /authori[sz]ed|authori[sz]ation to work|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i;
+
   const RULES = [
     { re: /preferred.{0,10}name|nick ?name/i, get: (p) => p.preferredName || p.firstName },
     // A short "Skills" field (Workday's "Type to Add Skills"): every skill on the profile.
     { re: /^\s*(type to )?add skills?\b|^\s*skills?\s*\*?\s*$/i, get: (p) => profileSkills(p) },
     { re: /\bpronoun/i, get: (p) => p.pronouns },
     { re: /sponsor/i, get: (p, label) => sponsorshipAnswer(p, label) },
-    { re: /authori[sz]ed|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i, get: (p, label) => authorizationAnswer(p, label) },
+    { re: AUTH_RE, get: (p, label) => authorizationAnswer(p, label) },
     // "Are you at least 18?": Personal info. Not set: a saved Common answer, else left for the user
     // (the AI never guesses eligibility, see ELIGIBILITY_RE in prompts.js).
     { re: /\b18\b.{0,25}(years|older|age)|(at least|over) (18|eighteen)|eighteen years|legal (working )?age|age of majority/i, get: (p) => p.over18 || undefined },
@@ -1320,18 +1322,24 @@
   const OTHER_COUNTRY_RE = /\b(canada|united kingdom|\bu\.?k\.?\b|britain|england|ireland|germany|france|netherlands|spain|italy|switzerland|sweden|denmark|norway|poland|portugal|europe|european union|\beu\b|india|singapore|australia|new zealand|japan|china|hong kong|korea|taiwan|israel|mexico|brazil|philippines|uae|dubai)\b/i;
   const foreignCountry = (label) => OTHER_COUNTRY_RE.test(label) && !US_RE.test(label);
   const flip = (yn) => (yn === "Yes" ? "No" : yn === "No" ? "Yes" : undefined);
+  // The question itself, without a note after it: "Will you need TI to sponsor you? Answer 'no' if you
+  // can renew employment authorization without TI sponsorship" asks the plain sponsorship question.
+  const question = (label) => (label.includes("?") ? label.slice(0, label.indexOf("?") + 1) : label);
 
   function sponsorshipAnswer(p, label) {
     if (foreignCountry(label)) return undefined;
+    // "Do you have authorization to work in the US? (e.g. US Citizen, Employer Sponsored Visa Holder)":
+    // "sponsor" is only in the examples, so it's the authorization question.
+    if (!/sponsor/i.test(question(label)) && AUTH_RE.test(question(label))) return authorizationAnswer(p, label);
     // "Can you work without sponsorship?" asks the opposite of "Do you need sponsorship?"
-    if (/without|not (need|require)/i.test(label)) return flip(p.needsSponsorship);
+    if (/without|not (need|require)/i.test(question(label))) return flip(p.needsSponsorship);
     return p.needsSponsorship;
   }
 
   function authorizationAnswer(p, label) {
     if (foreignCountry(label)) return undefined;
     // "Will you require work authorization?" is a sponsorship question.
-    if (/\b(require|need)\w*\b.{0,40}authori/i.test(label)) return p.needsSponsorship;
+    if (/\b(require|need)\w*\b.{0,40}authori/i.test(question(label))) return p.needsSponsorship;
     return p.workAuthorized;
   }
 

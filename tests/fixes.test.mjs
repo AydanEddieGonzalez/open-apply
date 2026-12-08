@@ -31,6 +31,13 @@ test("#2 sponsorship / authorization respect wording and country", () => {
   assert.equal(rule("Will you now or in the future require sponsorship for employment visa status?"), "No");
   assert.equal(rule("Can you work without visa sponsorship?"), "Yes");
   assert.equal(rule("Are you able to work in the US without sponsorship?", { ...P, needsSponsorship: "Yes" }), "No");
+  // A note after the question that says "without sponsorship" doesn't reverse it (Texas Instruments).
+  const ti = "U.S. Immigration Form: Will you at any time need TI to sponsor you for a visa to work legally in the U.S.? Answer ‘no’ below if you can renew employment authorization without TI sponsorship (examples: DACA, Temporary Protected Status, Violence Against Women Act, candidates for adjustment of status or asylum, etc.)";
+  assert.equal(rule(ti), "No");
+  assert.equal(rule(ti, { ...P, needsSponsorship: "Yes" }), "Yes");
+  // "Sponsored" only in the examples: the authorization question.
+  assert.equal(rule("Do you currently have legal authorization to work for any employer in the United States? (For example but not limited to: US Citizen, Green Card Holder, Employer Sponsored Visa Holder, EAD Card Holder)"), "Yes");
+  assert.equal(rule("Do you have authorization to work in the US?"), "Yes");
   assert.equal(rule("Are you legally authorized to work in the United States?"), "Yes");
   assert.equal(rule("Are you authorized to work in Canada?"), undefined);
   assert.equal(rule("Will you require sponsorship to work in the UK?"), undefined);

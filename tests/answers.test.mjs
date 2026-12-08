@@ -128,3 +128,13 @@ test("questions about this employer (worked for us, applied here before, relativ
   assert.equal(findAnswer("Are you willing to work here on-site?", [{ q: "Are you willing to work on-site?", a: "Yes" }]), "Yes");
   assert.equal(mergeAnswers([], [{ q: "Are you willing to travel?", a: "Yes" }]).length, 1);
 });
+
+test("the nonimmigrant visa question matches an employer's long wording, not a sponsorship question", () => {
+  const saved = [{ q: "Do you currently hold a nonimmigrant visa (H, L, E, J, or F)?", a: "No" }];
+  const ti = "U.S. Immigration Form: Do you currently hold an H, L, E, J, or F nonimmigrant visa (examples: H-1B, H-2B, H-4, L-1, L-2, E-1, E-2, J-1, J-2, F-1, etc.)?";
+  assert.equal(findAnswer(ti, saved), "No");
+  assert.equal(findAnswer("Are you currently on an F-1 student visa?", saved), "No");
+  assert.equal(findAnswer("Will you require sponsorship for an H-1B visa?", saved), undefined);
+  assert.equal(findAnswer("Do you have a valid driver's license?", saved), undefined);
+  assert.ok(withCommonQuestions([]).every((x) => !("match" in x)), "the matcher isn't saved with the rows");
+});
