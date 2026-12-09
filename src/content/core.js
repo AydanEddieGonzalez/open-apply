@@ -1437,6 +1437,29 @@
     return opts.some((o) => AGREE_OPTION_RE.test(o)) || opts.every((o) => /^(yes|no)\b/i.test(o.trim()));
   };
 
+  // What "agree" is for a consent field, used only when the user turned on auto-consent: a checkbox is
+  // ticked (in a group, only the options that agree), a choice takes its agreeing option (else Yes), a
+  // signature box takes the user's name (initials when it asks for them). undefined: nothing to put in
+  // (a date, a free-text box that isn't a signature), left for the user. Never sent to the AI, which
+  // doesn't agree to anything on the user's behalf.
+  const DISAGREE_RE = /\b(not|don'?t|do not|disagree|decline|refuse|no)\b/i;
+  const agrees = (o) => AGREE_OPTION_RE.test(o) && !DISAGREE_RE.test(o);
+  OA.consentAnswer = (f, profile = {}) => {
+    const name = [profile.firstName, profile.lastName].filter(Boolean).join(" ");
+    if (f.kind === "checkbox") {
+      if (f.single) return "Yes";
+      const opts = (f.options || []).filter(agrees);
+      return opts.length ? opts : undefined;
+    }
+    if (f.kind === "text" || f.kind === "textarea") {
+      if (f.inputType === "date" || /\bdate\b/i.test(f.label || "")) return undefined;
+      if (/initials/i.test(f.label || "")) return [profile.firstName, profile.lastName].filter(Boolean).map((w) => w[0].toUpperCase()).join("") || undefined;
+      return /signature|e-?sign|sign (here|below)|full (legal )?name|legal name|type your (full )?name/i.test(f.label || "") ? name || undefined : undefined;
+    }
+    const opts = f.options || [];
+    return opts.find(agrees) || opts.find((o) => /^yes\b/i.test(o.trim())) || undefined;
+  };
+
   OA.HONEYPOT_RE = /honey.?pot/i;
   // A sign-up for marketing (emails, newsletters, job alerts, a talent community): never ticked, even
   // with auto-consent on, which is for the agreements an application requires.

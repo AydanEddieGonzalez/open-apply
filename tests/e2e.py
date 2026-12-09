@@ -2494,6 +2494,17 @@ def main():
         check("2 applied" in ext.inner_text("#tracker-count"), "side panel tracker shows 2 applied")
         ext.set_viewport_size({"width": 380, "height": 700})
         ext.screenshot(path="/tmp/oa-sidepanel.png")
+
+        # Auto-consent on: the required "I certify" box is ticked by the fill (it used to go to the AI,
+        # which never agrees for the user, so it stayed "needs you").
+        sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, autoConsent: true } }); }")
+        ac = ctx.new_page()
+        ac.goto("https://job-boards.greenhouse.io/acme/jobs/1"); ac.wait_for_timeout(1500)
+        sw.evaluate("""async () => { const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/acme/jobs/1"});
+            return chrome.tabs.sendMessage(tab.id, {type: "oa:fill"}); }""")
+        check(ac.eval_on_selector("#consent", "e => e.checked && !e.closest('.oa-missing')"), "auto-consent on: the 'I certify' box is ticked, not left as missing")
+        sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, autoConsent: false } }); }")
+        ac.close()
         check(not errors, "no page errors on dashboard: " + "; ".join(errors))
         ctx.close()
 

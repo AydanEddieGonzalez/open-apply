@@ -95,6 +95,25 @@ function boardView(list, ctx) {
   };
   board.addEventListener("scroll", hint, { passive: true });
   new ResizeObserver(hint).observe(board);
+  // The board fills the window below where it starts, and each column scrolls its own cards, so a
+  // long stage doesn't stretch the page (the line below it, "Show archived", stays in view).
+  const fit = () => {
+    if (!board.isConnected) return removeEventListener("resize", fit);
+    const top = board.getBoundingClientRect().top + scrollY;
+    board.style.setProperty("--board-h", `${Math.max(380, innerHeight - top - 64)}px`);
+  };
+  requestAnimationFrame(fit);
+  addEventListener("resize", fit);
+  // A column with more cards below (or above) fades at that edge, so it reads as scrollable.
+  for (const cards of board.querySelectorAll(".board-cards")) {
+    const edge = () => {
+      const below = cards.scrollHeight - cards.clientHeight - cards.scrollTop > 1;
+      cards.classList.toggle("more-below", below);
+      cards.classList.toggle("more-above", cards.scrollTop > 1);
+    };
+    cards.addEventListener("scroll", edge, { passive: true });
+    new ResizeObserver(edge).observe(cards);
+  }
   return h("div", {},
     board,
     archived || state.showArchived

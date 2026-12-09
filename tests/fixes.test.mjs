@@ -755,3 +755,16 @@ test("Workday: a dropdown never picks from the last dropdown's menu while that o
   delete globalThis.getComputedStyle;
   globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
 });
+
+test("auto-consent on: what agreeing means for each kind of consent field", () => {
+  const p = { firstName: "Aydan", lastName: "Gonzalez" };
+  assert.equal(OA.consentAnswer({ kind: "checkbox", single: true, label: "I certify that the information provided is true" }, p), "Yes");
+  assert.deepEqual(OA.consentAnswer({ kind: "checkbox", label: "Terms", options: ["I agree to the terms", "I do not agree"] }, p), ["I agree to the terms"]);
+  assert.equal(OA.consentAnswer({ kind: "radio", label: "Do you consent to a background check?", options: ["I do not consent", "I consent"] }, p), "I consent");
+  assert.equal(OA.consentAnswer({ kind: "select", label: "I acknowledge the privacy notice", options: ["Select...", "Yes", "No"] }, p), "Yes");
+  assert.equal(OA.consentAnswer({ kind: "text", label: "Electronic signature *" }, p), "Aydan Gonzalez");
+  assert.equal(OA.consentAnswer({ kind: "text", label: "By signing, enter your initials" }, p), "AG");
+  assert.equal(OA.consentAnswer({ kind: "text", label: "Signature date" }, p), undefined, "dates are left for the user");
+  assert.equal(OA.consentAnswer({ kind: "textarea", label: "I understand that... please explain any exceptions" }, p), undefined);
+  assert.equal(OA.consentAnswer({ kind: "radio", label: "I agree", options: ["Disagree", "Decline"] }, p), undefined, "nothing agrees: left alone");
+});

@@ -146,8 +146,21 @@
         if (f.el.closest("[data-oa-section]")) continue;
         // Marketing sign-ups are never ticked; consent / legal attestations only when the user opts in.
         if (OA.isOptInField(f)) continue;
-        if (!settings.autoConsent && OA.isConsentField(f)) {
-          continue; // left for the user
+        if (OA.isConsentField(f)) {
+          if (!settings.autoConsent) continue; // left for the user
+          // Turned on: agreed here (ticked, the agreeing option, or the name in a signature box). Never
+          // passed on to the AI, which doesn't agree to anything for the user.
+          if (!f.options && f.readOptions) f.options = await f.readOptions();
+          else if (f.kind === "combobox" && !f.options) f.options = await OA.readComboOptions(f.el);
+          // Read again with its options: a dropdown whose note only mentions consent is a normal question.
+          if (OA.isConsentField(f)) {
+            const agreed = OA.consentAnswer(f, profile);
+            if (agreed !== undefined && (await OA.applyValue(f, agreed))) {
+              markAs(f, "filled");
+              summary.filled++;
+            }
+            continue;
+          }
         }
         // Cover letter textareas
         if (f.kind === "textarea" && OA.isCoverLetterField(f)) {
