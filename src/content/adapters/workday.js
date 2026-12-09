@@ -114,19 +114,28 @@ OA.registerAdapter({
       btn.click();
       await OA.sleep(150);
     }
+    delete btn._oaMenu;
   },
 
-  // The menu a dropdown button opened: the list its aria-controls names, else the newest open list
-  // that isn't a pill list. Workday's picked answers are pills in a role=listbox (selectedItemList)
-  // too, so a page-wide lookup read a skill's or the phone code's pill as the dropdown's options.
+  // Open menus on the page, newest last. Workday's picked answers are pills in a role=listbox
+  // (selectedItemList) too, so those aren't menus.
+  openLists(btn) {
+    return [...document.querySelectorAll("[role='listbox']")].filter(
+      (l) => OA.isVisible(l) && !l.matches("[data-automation-id='selectedItemList']") && !l.closest("[data-automation-id='selectedItemList'], [data-automation-id='selectedItem']") && !l.contains(btn)
+    );
+  },
+  // The menu this dropdown button opened, never another one: the list its aria-controls names, else
+  // the list that showed up when openMenu clicked it, else (only while the button says it's open) the
+  // newest open list. The last dropdown's menu stays on the page for a moment after its pick; taking
+  // "the newest open list" then picked the next question's answer in the last question's menu (a
+  // sponsorship "No" became "No, I'm not authorized to work in the US").
   menuFor(btn) {
     const id = btn.getAttribute("aria-controls");
     const own = id && document.getElementById(id);
-    if (own && OA.isVisible(own)) return own;
-    const lists = [...document.querySelectorAll("[role='listbox']")].filter(
-      (l) => OA.isVisible(l) && !l.matches("[data-automation-id='selectedItemList']") && !l.closest("[data-automation-id='selectedItemList'], [data-automation-id='selectedItem']") && !l.contains(btn)
-    );
-    return lists.pop() || null; // menus are added at the end of the page: the last one is the newest
+    if (own) return OA.isVisible(own) ? own : null;
+    if (btn._oaMenu && OA.isVisible(btn._oaMenu)) return btn._oaMenu;
+    if (btn.getAttribute("aria-expanded") !== "true") return null;
+    return this.openLists(btn).pop() || null; // menus are added at the end of the page: the last one is the newest
   },
   menuOptions(btn) {
     const list = this.menuFor(btn);
@@ -134,12 +143,19 @@ OA.registerAdapter({
   },
   async openMenu(btn) {
     if (this.menuOptions(btn).length) return true;
+    // Another dropdown's menu still closing: let it go first, so the one that shows up next is this one's.
+    await OA.waitFor(() => !this.openLists(btn).length, { timeout: 1000 });
+    const before = new Set(this.openLists(btn));
+    const opened = () => {
+      if (!this.menuFor(btn)) btn._oaMenu = this.openLists(btn).filter((l) => !before.has(l)).pop();
+      return this.menuOptions(btn).length;
+    };
     btn.scrollIntoView({ block: "center" });
     btn.click();
-    if (await OA.waitFor(() => this.menuOptions(btn).length, { timeout: 1200 })) return true;
+    if (await OA.waitFor(opened, { timeout: 1200 })) return true;
     // A bare click didn't open it: Workday's own handler, then a full press.
     if (!OA.mainCall("click", btn)?.ok) OA.press(btn);
-    return !!(await OA.waitFor(() => this.menuOptions(btn).length, { timeout: 1500 }));
+    return !!(await OA.waitFor(opened, { timeout: 1500 }));
   },
   // Opens a dropdown button and picks the option matching value. The pick goes through Workday's own
   // onClick handler first (a script's click on an option often doesn't register: the rows act on
@@ -166,6 +182,7 @@ OA.registerAdapter({
     }
     if (!took() && this.menuOptions(btn).length) await this.closeListbox(btn);
     await OA.sleep(150);
+    delete btn._oaMenu; // Workday may reuse the same menu element for the next dropdown
     return took();
   },
 

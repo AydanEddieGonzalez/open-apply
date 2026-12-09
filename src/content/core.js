@@ -692,6 +692,13 @@
   // Opens a dropdown's menu and returns its options (empty if none showed up in time).
   async function openMenu(input, timeout = 1500) {
     input.scrollIntoView({ block: "center" });
+    // A box whose menu can only be found page-wide (it names none that's on the page now): the last
+    // dropdown's menu may still be closing. Let it go, then note what's showing, so this box only
+    // takes options that appear once it opens (see visibleOptions).
+    if (!ownLists(input).length && !isMenuCombo(input)) {
+      await OA.waitFor(() => !pageOptions().length, { timeout: 800, interval: 100 });
+      shownBefore.set(input, new Set(pageOptions()));
+    }
     OA.enter(input);
     if (!visibleOptions(input).length) OA.press(input);
     if (!visibleOptions(input).length) input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true }));
@@ -704,6 +711,7 @@
   function closeMenu(input) {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
     OA.leave(input);
+    shownBefore.delete(input);
   }
 
   // Picks the option matching value. The open menu's own options are tried first, so an answer worded
@@ -788,20 +796,34 @@
     walk(list);
     return out;
   };
+  // The menus a box names (aria-controls / aria-owns, react-select's listbox id), or the menu in its
+  // react-select shell, that are on the page now.
+  function ownLists(input) {
+    const ids = [input.getAttribute("aria-controls"), input.getAttribute("aria-owns")].filter(Boolean).join(" ").split(/\s+/).filter(Boolean);
+    if (input.id) ids.push(`react-select-${input.id}-listbox`);
+    const lists = [...new Set(ids.map((id) => document.getElementById(id) || (OA.rootOf(input) !== document ? idOutward(input, id) : null)).filter(Boolean))];
+    // react-select without those ids: the menu sits next to the control, inside the same shell.
+    const shell = input.closest(".select__control")?.parentElement;
+    if (!lists.length && shell) lists.push(...shell.parentElement.querySelectorAll(".select__menu, [role='listbox']"));
+    return lists;
+  }
+  // Every option showing on the page. Not a picked answer's pill (Workday draws those as role=option too).
+  const pageOptions = () =>
+    [...document.querySelectorAll(OPTION_SEL)].filter((o) => onScreen(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']"));
+  // box -> the options already showing when openMenu opened it (another dropdown's, still closing).
+  const shownBefore = new WeakMap();
   function visibleOptions(input) {
     if (input) {
-      const ids = [input.getAttribute("aria-controls"), input.getAttribute("aria-owns")].filter(Boolean).join(" ").split(/\s+/).filter(Boolean);
-      if (input.id) ids.push(`react-select-${input.id}-listbox`);
-      const lists = [...new Set(ids.map((id) => document.getElementById(id) || (OA.rootOf(input) !== document ? idOutward(input, id) : null)).filter(Boolean))];
-      // react-select without those ids: the menu sits next to the control, inside the same shell.
-      const shell = input.closest(".select__control")?.parentElement;
-      if (!lists.length && shell) lists.push(...shell.parentElement.querySelectorAll(".select__menu, [role='listbox']"));
+      const lists = ownLists(input);
       if (lists.length) return lists.flatMap(deepOptions).filter(onScreen);
       // A react-select's options are only ever in its own menu: none open means none.
       if (isMenuCombo(input)) return [];
     }
-    // Not a picked answer's pill (Workday draws those as role=option too).
-    return [...document.querySelectorAll(OPTION_SEL)].filter((o) => onScreen(o) && !o.closest("[data-automation-id='selectedItem'], [data-automation-id='selectedItemList']"));
+    // Page-wide, but never the options of a menu that was showing before this box opened: the last
+    // dropdown's menu stays up for a moment after its pick, and taking an answer from it changed that
+    // dropdown (the sponsorship "No" picked "No, I'm not authorized to work in the US").
+    const before = input && shownBefore.get(input);
+    return pageOptions().filter((o) => !before?.has(o));
   }
 
   // ---------------- ARIA widgets (unknown sites) ----------------

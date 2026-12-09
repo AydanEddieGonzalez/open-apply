@@ -91,6 +91,7 @@ tests/e2e.py               Playwright: loads the extension in Chromium against a
 tests/generic.test.mjs     the generic adapter's safety rules (no auto-submit, button words, labels, dates, thank-you text)
 tests/sites.test.mjs       the look-alike pages and answer keys stay well-formed, cover every case, and hold no real names
 tests/generic_bench.py     Playwright benchmark: generic autofill on each look-alike page, scored against its key
+tests/menu_race.py         Playwright, all 8 adapters: authorization then sponsorship dropdowns whose menus stay up 700ms after a pick; no answer may land in the other's menu
 tests/fixtures/sites/      look-alike pages of other ATSs (<page>.html + <page>.json key) and floors.json (the bench's minimums)
 ```
 
@@ -108,7 +109,7 @@ The one exception is `workday-main.js`, its own manifest entry with `"world": "M
 
 Content scripts ask through `OA.mainCall(op, el, args)` (core.js): DOM events `oa-wd-req` / `oa-wd-res`, answered synchronously, with the element named by a `data-oa-target` selector. It returns `null` without the helper, and every caller then falls back to the old keys and clicks. Only one text value crosses over, never the profile.
 
-Workday menus are looked up per button (`menuFor`: `aria-controls`, never a pill `selectedItemList`). "No Items." rows are never results (`OA.isNoItems`). A result Workday adds by itself is checked, and a wrong skill is taken off (`removePick`). e2e's Workday mocks ignore script-made keys and clicks, so they only pass through the helper.
+Workday menus are looked up per button (`menuFor`: its `aria-controls` list, else the list that appeared when `openMenu` clicked it, else the newest open list only while the button is `aria-expanded`; never a pill `selectedItemList`). The last dropdown's menu stays visible for a moment after a pick, so "the newest open list" alone put the sponsorship "No" into the authorization menu. "No Items." rows are never results (`OA.isNoItems`). A result Workday adds by itself is checked, and a wrong skill is taken off (`removePick`). e2e's Workday mocks ignore script-made keys and clicks, so they only pass through the helper.
 
 ### Adapter interface
 Each adapter in `src/content/adapters/` implements:
@@ -259,6 +260,7 @@ npm test                                   # unit tests (node --test tests/*.tes
 python3 tests/e2e.py                       # e2e; needs `pip install playwright` + chromium
 python3 tests/generic_bench.py             # unknown-site benchmark; --only PAGE for one page, --update-floors to raise floors.json
                                            # (floors only go up, maxWrong only down). On Windows run `python`, not `python3`
+python3 tests/menu_race.py                # every adapter: two dropdowns in a row whose menus close slowly; each answer lands in its own dropdown
 python3 tests/render_icons.py              # regenerate src/icons/icon{16,48,128}.png and store/assets/icon-store-128.png from src/icons/logo.svg
 npm run package                            # dist/open-apply-<version>.zip for the Chrome Web Store (refuses while docs/privacy.html says CONTACT_EMAIL)
 python3 store/make_assets.py               # store screenshots + promo tile (made-up profile, reuses the e2e mock server)
@@ -351,4 +353,4 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
 - Plain modern JS, no TypeScript, no framework. 2-space indent, double quotes, semicolons.
 - Keep UI copy short and conversational. Avoid em dashes in user-facing text and docs (owner preference).
 - Every new AI feature: put the prompt in `prompts.js` with `TRUTH_RULE`, route it through `complete`/`completeJSON`, and store results in per-job artifacts.
-- Run `npm test` and `python3 tests/e2e.py` before committing, plus `python3 tests/generic_bench.py` when you touch core.js or generic.js. Extend e2e when you touch fill logic.
+- Run `npm test` and `python3 tests/e2e.py` before committing, plus `python3 tests/generic_bench.py` when you touch core.js or generic.js, and `python3 tests/menu_race.py` when you touch any dropdown code (core.js comboboxes and ARIA widgets, workday.js menus). Extend e2e when you touch fill logic.

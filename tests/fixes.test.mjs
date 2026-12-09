@@ -713,3 +713,45 @@ test("honeypots are never fields; marketing sign-ups are never ticked", () => {
   assert.equal(OA.isOptInField({ kind: "checkbox", label: "I agree with the terms and conditions *" }), false);
   assert.equal(OA.isOptInField({ kind: "text", label: "How did you hear about our newsletter?" }), false);
 });
+
+test("Workday: a dropdown never picks from the last dropdown's menu while that one is still closing", async () => {
+  const wd = adapterNamed("workday");
+  globalThis.KeyboardEvent ||= class { constructor(type, init) { Object.assign(this, { type }, init); } };
+  globalThis.getComputedStyle = (el) => ({ display: el.hidden ? "none" : "block", visibility: "visible" });
+  const box = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) };
+  const lists = [];
+  // A Workday menu: shows on its button's click, and takes a moment to close after a pick.
+  const menu = (btn, labels) => {
+    const list = { ...box, hidden: true, isConnected: true, matches: () => false, closest: () => null, contains: () => false };
+    list.options = labels.map((t) => ({
+      ...box,
+      innerText: t,
+      isConnected: true,
+      get hidden() { return list.hidden; },
+      click: () => ((btn.innerText = t), setTimeout(() => (list.hidden = true), 300)),
+    }));
+    list.querySelectorAll = () => list.options;
+    lists.push(list);
+    btn.click = () => (list.hidden = false);
+    return list;
+  };
+  const button = (attrs = {}) => ({ ...box, innerText: "Select One", dataset: {}, getAttribute: (k) => attrs[k] ?? null, scrollIntoView() {}, dispatchEvent() {} });
+  const auth = button();
+  const sponsor = button();
+  menu(auth, ["Yes, I'm authorized to work in the US", "No, I'm not authorized to work in the US"]);
+  menu(sponsor, ["Yes", "No"]);
+  globalThis.document = { body: { dispatchEvent() {} }, activeElement: null, getElementById: () => null, querySelectorAll: (s) => (s === "[role='listbox']" ? lists : []) };
+  assert.equal(await wd.pickListbox(auth, "Yes"), true);
+  assert.equal(await wd.pickListbox(sponsor, "No"), true);
+  assert.equal(auth.innerText, "Yes, I'm authorized to work in the US", "the authorization answer stays the profile's");
+  assert.equal(sponsor.innerText, "No");
+
+  // A button that names its menu (aria-controls) never gets another one, even while that one is open.
+  const named = button({ "aria-controls": "named-list" });
+  const own = { ...box, hidden: true, isConnected: true };
+  globalThis.document.getElementById = (id) => (id === "named-list" ? own : null);
+  lists[0].hidden = false;
+  assert.equal(wd.menuFor(named), null);
+  delete globalThis.getComputedStyle;
+  globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
+});
