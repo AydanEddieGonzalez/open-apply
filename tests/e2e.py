@@ -1013,6 +1013,18 @@ def main():
             qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
             check(qstate["items"][0]["status"] == "review", "queue item waiting for review (no auto-submit)")
             check("/apply" in lever.url, "lever not auto-submitted")
+            # Pause, fix something by hand, Resume: the same page carries on, with the fix kept.
+            url_before = lever.url
+            ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStop'})")
+            lever.fill("input[name=phone]", "555-0199")
+            lever.fill("input[name=org]", "")  # emptied: Resume's fill puts it back
+            res = ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueResume'})")
+            lever.wait_for_timeout(2500)
+            qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+            check(res and res.get("ok") and not lever.is_closed() and lever.url == url_before and lv("input[name=phone]") == "555-0199"
+                  and lv("input[name=org]") == "IPick.AI"
+                  and qstate["items"][0]["status"] in ("running", "review") and not qstate.get("paused"),
+                  f"autopilot: Resume keeps the page and what you typed ({res}, {lv('input[name=phone]')!r}, {qstate['items'][0]['status']})")
             lever.screenshot(path="/tmp/oa-lever.png", full_page=True)
             lever.click("#btn-submit")
             lever.wait_for_selector("#oa-submitted .card", timeout=8000)

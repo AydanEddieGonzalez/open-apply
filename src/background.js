@@ -1003,7 +1003,8 @@ const handlers = {
     });
     await setPaused(false);
     try {
-      await chrome.tabs.sendMessage(paused.tabId, { type: "oa:resume" });
+      // A page without OpenApply on it answers nothing (or never hears it): not the job's form.
+      if (!(await chrome.tabs.sendMessage(paused.tabId, { type: "oa:resume" }))?.ok) throw new Error("no answer");
     } catch {
       await setPaused(true);
       broadcast({ type: "queueChanged" });
