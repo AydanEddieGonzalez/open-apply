@@ -107,12 +107,14 @@ test("#11 removing a queue item keeps the current job pointer right", async () =
   assert.equal(q.items[q.currentIndex].status, "running");
 });
 
-test("#12 pause and restart picks the interrupted job back up; errors get retried", async () => {
+test("#12 pause and resume picks the interrupted job back up; errors get retried", async () => {
   store.queue = { items: items("https://a.co/1", "https://a.co/2"), running: false, currentIndex: -1, tabId: null };
   await send({ type: "queueStart" });
   let q = await send({ type: "queueStop" });
-  assert.equal(q.items[0].status, "pending");
-  q = await send({ type: "queueStart" });
+  assert.equal(q.items[0].status, "running", "a paused job keeps its place");
+  assert.equal(q.paused, true);
+  chrome.tabs.sendMessage = async () => ({ ok: true });
+  q = await send({ type: "queueResume" });
   assert.equal(q.items[q.currentIndex].url, "https://a.co/1");
   assert.equal(q.items[0].status, "running");
 
@@ -1003,4 +1005,104 @@ test("saving a job's info that hasn't changed doesn't rewrite its record", async
   await send({ type: "saveJob", url, job: { ...job, location: "Remote" } });
   assert.equal(store[key].job.location, "Remote");
   assert.notEqual(store[key].updatedAt, 1);
+});
+
+// ---------- Pause and Resume ----------
+test("Pause keeps the job in its tab; Resume continues there without reloading", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1", "https://jobs.lever.co/a/2"), running: false, currentIndex: -1, tabId: null };
+  const started = await send({ type: "queueStart" });
+  const tabId = started.tabId;
+  const sent = [];
+  chrome.tabs.sendMessage = async (id, m) => (sent.push([id, m.type]), { ok: true });
+  let q = await send({ type: "queueStop" });
+  assert.equal(q.paused, true);
+  assert.equal(q.items[0].status, "running", "the job keeps its place");
+  assert.equal(q.tabId, tabId);
+  assert.equal((await send({ type: "queueStart" })).paused, true, "Start doesn't restart a paused run");
+  const urlBefore = tabs.get(tabId).url;
+  q = await send({ type: "queueResume" });
+  assert.equal(q.running, true);
+  assert.equal(q.paused, false);
+  assert.deepEqual(sent, [[tabId, "oa:resume"]]);
+  assert.equal(tabs.get(tabId).url, urlBefore, "nothing reloaded");
+});
+
+test("Resume after the tab was closed opens the job again; a tab off the form keeps the pause", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
+  let q = await send({ type: "queueStart" });
+  await send({ type: "queueStop" });
+  chrome.tabs.sendMessage = async () => { throw new Error("Could not establish connection. Receiving end does not exist."); };
+  await assert.rejects(send({ type: "queueResume" }), /isn't on the job's form/);
+  assert.equal((await send({ type: "getQueue" })).paused, true);
+  tabs.delete(q.tabId);
+  q = await send({ type: "queueResume" });
+  assert.equal(q.items[0].status, "running");
+  assert.notEqual(q.tabId, null);
+  assert.ok(!q.paused);
+});
+
+test("Clear and closing the queue tab end a pause", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  await send({ type: "queueStop" });
+  for (const f of removedListeners) await f(tabId);
+  const q = await send({ type: "getQueue" });
+  assert.ok(!q.paused);
+  assert.equal(q.items[0].status, "pending");
+  await send({ type: "queueStart" });
+  await send({ type: "queueStop" });
+  assert.ok(!(await send({ type: "queueClear" })).paused);
+});
+
+test("queueScores returns the saved AI fit score per queued job", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1", "https://jobs.lever.co/a/2"), running: false, currentIndex: -1, tabId: null };
+  store["job:jobs.lever.co/a/1"] = { match: { score: 72 } };
+  assert.deepEqual(await send({ type: "queueScores" }), { "https://jobs.lever.co/a/1": 72 });
+});
+
+test("Skip while paused moves on to the next job and the run goes on", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1", "https://jobs.lever.co/a/2"), running: false, currentIndex: -1, tabId: null };
+  await send({ type: "queueStart" });
+  await send({ type: "queueStop" });
+  const q = await send({ type: "queueNext", skip: true });
+  assert.equal(q.items[0].status, "skipped");
+  assert.equal(q.items[1].status, "running");
+  assert.equal(q.running, true);
+  assert.ok(!q.paused);
+});
+
+// ---------- Final review fixes ----------
+test("Resume refuses when the paused tab now shows another job", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  tabs.get(tabId).url = "https://jobs.lever.co/a/1/apply";
+  await send({ type: "queueStop" });
+  const sent = [];
+  chrome.tabs.sendMessage = async (id, m) => (sent.push(m.type), { ok: true });
+  tabs.get(tabId).url = "https://boards.greenhouse.io/other/jobs/9";
+  await assert.rejects(send({ type: "queueResume" }), /another page/);
+  assert.equal((await send({ type: "getQueue" })).paused, true);
+  assert.deepEqual(sent, [], "nothing filled on the other job");
+  tabs.get(tabId).url = "https://jobs.lever.co/a/1/apply";
+  assert.equal((await send({ type: "queueResume" })).running, true, "back on the job: Resume works");
+});
+
+test("a submit the user makes while paused counts, and the run goes on", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1", "https://jobs.lever.co/a/2"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  await send({ type: "queueStop" });
+  await send({ type: "submitted", url: "https://jobs.lever.co/a/1", job: { title: "Eng" } }, { tab: { id: tabId, url: "https://jobs.lever.co/a/1/apply" } });
+  const q = await send({ type: "getQueue" });
+  assert.equal(q.items[0].status, "applied");
+  assert.ok(!q.paused);
+  assert.equal(q.running, true);
+  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), false, "the applied job isn't run again");
+});
+
+test("queueRun is false while paused, so a fill under way never steps or submits", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), true);
+  await send({ type: "queueStop" });
+  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), false);
 });

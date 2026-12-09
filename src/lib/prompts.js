@@ -168,7 +168,7 @@ ${jobBlock(job, trimPosting(job.description, 7000))}`,
   };
 }
 
-export function answerQuestionsPrompt({ profile, job, questions, resumeText }) {
+export function answerQuestionsPrompt({ profile, job, questions, resumeText, today = new Date() }) {
   return {
     system:
       "You fill out job application forms on behalf of a candidate. Answer each question truthfully from the candidate's materials. " +
@@ -187,7 +187,7 @@ ${savedAnswersText(profile.answers) || "(none)"}
 
 CANDIDATE RESUME
 ${truncate(resumeText || profile.resumeText, 8000) || "(none)"}`,
-    prompt: `Answer these application questions for the candidate above.
+    prompt: `Answer these application questions for the candidate above. Today's date is ${today.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.
 
 Return JSON: {"answers": [{"id": "<question id>", "value": "<answer>"}]}
 - For "select" / "radio" / "combobox" questions with options: value must be exactly one of the options.

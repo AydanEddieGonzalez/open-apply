@@ -117,3 +117,9 @@ test("the AI's made-up eligibility answers are dropped; a saved answer it mapped
   for (const q of ["Do you require visa sponsorship?", "Are you a U.S. citizen?", "Can you pass a background check?", "Do you hold an active security clearance?"]) assert.ok(ELIGIBILITY_RE.test(q), q);
   assert.ok(!ELIGIBILITY_RE.test("Are you willing to travel?"));
 });
+
+test("the question prompt tells the AI today's date, outside the cached candidate block", () => {
+  const out = answerQuestionsPrompt({ profile: { firstName: "A" }, job: { title: "T", company: "C", description: "d" }, questions: [{ id: "q1", label: "Today's date?" }], today: new Date(2026, 11, 9) });
+  assert.match(out.prompt, /Today's date is December 9, 2026\./);
+  assert.doesNotMatch(out.stable, /Today's date/);
+});

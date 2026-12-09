@@ -1,5 +1,5 @@
 import { quickFit } from "../lib/fit.js";
-import { typeFromTitle } from "../lib/jobs.js";
+import { typeFromTitle, looksLikeJob } from "../lib/jobs.js";
 import { attachLogo } from "../lib/logos.js";
 import { trackerCsv } from "../lib/csv.js";
 import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
@@ -7,6 +7,7 @@ import { panelTip } from "../lib/guide.js";
 import { getGuide, updateGuide, getProfile, getSettings } from "../lib/storage.js";
 import { openLetterDialog } from "../app/letter-form.js";
 import { startAutopilot } from "../app/autopilot-start.js";
+import { statusLabel } from "../lib/queue-labels.js";
 import { openFeedbackDialog } from "../app/feedback-form.js";
 
 const $ = (id) => document.getElementById(id);
@@ -317,9 +318,23 @@ async function refresh() {
     } catch {}
     if (stale()) return;
   }
+  // A site no adapter knows: once OpenApply may run there ("Allow on all sites"), a page that looks
+  // like a job is tried by itself, the way "Try it anyway" does. Other pages keep the button, so
+  // ordinary pages (news, email) never get job records.
+  const allowedHere = () => chrome.permissions.contains({ origins: [new URL(tab.url).origin + "/*"] }).catch(() => false);
+  if (!info && looksLikeJob(tab.url) && (await allowedHere())) {
+    try {
+      await send("injectInto", { tabId: tab.id });
+      await new Promise((r) => setTimeout(r, 300));
+      info = await chrome.tabs.sendMessage(tab.id, { type: "oa:detect" });
+    } catch {}
+    if (stale()) return;
+  }
   if (!info) {
     $("site").textContent = new URL(tab.url).host;
     $("unsupported").hidden = false;
+    // Before the permission: one click allows every site, and job pages are tried by themselves after.
+    $("enable-here").textContent = (await allowedHere()) ? "Try it on this page anyway" : "Allow on all sites";
     return;
   }
   current.info = info;
@@ -525,10 +540,15 @@ async function submitFlow() {
     confirmTimer = setTimeout(() => {
       confirmUntil = 0;
       if (current.mode === "review") setMode("review");
+      renderQueue(); // the Now card's "Click again" goes back to Submit
     }, 8000);
-    return setStatus(`Everything required is filled. Click again to send it${res.company ? ` to ${res.company}` : ""}.`, "ok");
+    const ask = `Everything required is filled. Click again to send it${res.company ? ` to ${res.company}` : ""}.`;
+    setStatus(ask, "ok");
+    return ask;
   }
-  setStatus("Submitted. Waiting for the site to confirm it…", "ok");
+  const sent = "Submitted. Waiting for the site to confirm it…";
+  setStatus(sent, "ok");
+  return sent;
 }
 
 $("btn-fill").onclick = () => {
@@ -627,74 +647,163 @@ function download(base64, name) {
 const slug = (s) => (s || "job").replace(/[^A-Za-z0-9]+/g, "_");
 
 // ---------- Queue ----------
+const el = (tag, cls = "", text = "") => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text ? { textContent: text } : {});
+const queueError = (m, kind = "err") => Object.assign($("queue-msg"), { textContent: m, hidden: !m, className: "status " + kind });
+
 async function renderQueue() {
-  const q = await send("getQueue");
+  const [q, scores] = await Promise.all([send("getQueue"), send("queueScores").catch(() => ({}))]);
   followRun(q);
-  const pending = q.items.filter((i) => i.status === "pending").length;
-  $("queue-badge").textContent = pending || "";
-  $("queue-start").hidden = q.running;
-  $("queue-stop").hidden = !q.running;
-  $("queue-skip").hidden = !q.running;
+  const counts = q.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
+  const done = (counts.applied || 0) + (counts.skipped || 0);
+  const startable = (counts.pending || 0) + (counts.error || 0) + (counts.running || 0);
+  $("queue-badge").textContent = counts.pending || "";
+  $("queue-start").hidden = q.running || q.paused || !startable;
+  $("queue-clear").hidden = !q.items.length;
+  $("queue-progress").textContent = q.items.length ? `${done} of ${q.items.length} done` : "";
+  $("queue-bar").hidden = !q.items.length;
+  $("queue-bar").firstElementChild.style.width = q.items.length ? `${(done / q.items.length) * 100}%` : "0";
+  renderNow(q, scores);
+
   const ul = $("queue-list");
   ul.innerHTML = "";
-  if (!q.items.length) ul.innerHTML = `<li class="empty">No jobs queued. Paste links above to line some up.</li>`;
+  if (!q.items.length) ul.innerHTML = `<li class="empty">No jobs queued. Paste links below to line some up.</li>`;
   q.items.forEach((item, idx) => {
-    const li = document.createElement("li");
-    const isCurrent = idx === q.currentIndex && q.running;
-    if (isCurrent) li.className = "current";
-    const body = document.createElement("div");
-    body.className = "body";
-    const top = document.createElement("div");
-    top.className = "top";
-    const a = document.createElement("a");
-    a.href = item.url;
-    a.target = "_blank";
-    a.textContent = item.title || item.url;
-    const right = document.createElement("span");
-    right.className = "row";
-    right.style.margin = "0";
-    const pill = document.createElement("span");
-    pill.className = "pill " + item.status;
-    pill.textContent = isCurrent && item.status === "review" ? "waiting for you" : item.status;
-    const x = document.createElement("button");
-    x.className = "x close";
+    const li = el("li", (q.running || q.paused) && idx === q.currentIndex ? "current" : "");
+    const body = el("div", "body");
+    const top = el("div", "top");
+    const a = Object.assign(el("a", "", item.title || item.url), { href: item.url, target: "_blank" });
+    const right = el("span", "row tight");
+    if (scores[item.url] != null) right.append(scoreChip(scores[item.url]));
+    right.append(el("span", "pill " + item.status, statusLabel(item, q)));
+    if (item.parked && item.status !== "applied") {
+      const open = el("button", "btn small", "Open tab");
+      open.onclick = () => send("queueFocus", { url: item.url }).catch((e) => queueError(e.message));
+      right.append(open);
+    }
+    const x = el("button", "x close", "×");
     x.title = "Remove from queue";
     x.setAttribute("aria-label", "Remove from queue");
-    x.textContent = "×";
     x.onclick = async () => {
       await send("queueRemove", { url: item.url });
       renderQueue();
     };
-    right.append(pill, x);
+    right.append(x);
     top.append(a, right);
-    body.appendChild(top);
-    if (item.company) {
-      const m = document.createElement("div");
-      m.className = "meta";
-      m.textContent = item.company;
-      body.appendChild(m);
-    }
-    if (item.error) {
-      const m = document.createElement("div");
-      m.className = "meta err";
-      m.textContent = item.error;
-      body.appendChild(m);
-    }
-    if (item.note && item.status === "running") {
-      const m = document.createElement("div");
-      m.className = "meta need";
-      m.textContent = item.note;
-      body.appendChild(m);
-    }
-    if (item.summary?.missing?.length) {
-      const m = document.createElement("div");
-      m.className = "meta need";
-      m.textContent = `Needs you: ${item.summary.missing.slice(0, 3).join("; ")}`;
-      body.appendChild(m);
-    }
+    body.append(top);
+    if (item.company) body.append(el("div", "meta", item.company));
+    if (item.error) body.append(el("div", "meta err", item.error));
     li.append(avatar(item.company || item.title || "?", item.company ? item.url : ""), body);
-    ul.appendChild(li);
+    ul.append(li);
   });
+}
+
+const scoreChip = (score) => el("span", "score-chip" + (score >= 75 ? " good" : score >= 50 ? " mid" : " low"), String(score));
+
+// The job Autopilot is on, while running or paused: its fit score, what it needs from the user (each
+// one brings its field into view), and the one next step.
+function renderNow(q, scores) {
+  const card = $("now");
+  const item = (q.running || q.paused) && q.items[q.currentIndex];
+  card.hidden = !item;
+  if (!item) return;
+  const here = q.tabId != null && q.tabId === ownTabId;
+  const done = q.items.filter((i) => i.status === "applied" || i.status === "skipped").length;
+  card.replaceChildren();
+  card.append(el("div", "now-step", `Now · ${Math.min(done + 1, q.items.length)} of ${q.items.length}`));
+  const head = el("div", "job-head");
+  const ring = el("div", "ring small pending");
+  ring.append(el("span"));
+  const text = el("div", "job-text");
+  text.append(el("div", "job-title", item.title || item.url), el("div", "job-company", [item.company, statusLabel(item, q)].filter(Boolean).join(" · ")));
+  head.append(ring, text);
+  card.append(head);
+  fillRing(ring, item, scores[item.url]);
+
+  const missing = (item.summary?.fields || []).filter((f) => f.status === "missing");
+  const notes = missing.length ? [] : item.summary?.missing || [];
+  if (missing.length || notes.length) {
+    const need = el("div", "now-need");
+    need.append(el("span", "now-need-label", "Needs you:"));
+    for (const f of missing.slice(0, 4)) {
+      const b = el("button", "need-item", f.label);
+      b.onclick = () => here && chrome.tabs.sendMessage(q.tabId, { type: "oa:reveal", id: f.id }).catch(() => {});
+      need.append(b);
+    }
+    if (missing.length > 4) need.append(el("span", "muted", `+${missing.length - 4} more`));
+    if (notes.length) need.append(el("span", "", notes.slice(0, 3).join("; ")));
+    card.append(need);
+  }
+  if (item.note && item.status === "running") card.append(el("div", "now-note", item.note));
+  if (item.status === "error" && item.error) card.append(el("div", "now-note err", item.error));
+
+  const actions = el("div", "now-actions");
+  const main = el("button", "btn primary");
+  main.id = "now-main";
+  const link = (id, label, fn) => {
+    const b = el("button", "link", label);
+    b.id = id;
+    b.onclick = () => fn().catch((e) => queueError(e.message));
+    return b;
+  };
+  const run = (label, fn) => async () => {
+    queueError("");
+    main.disabled = true;
+    main.textContent = label;
+    try {
+      const said = await fn();
+      if (typeof said === "string") queueError(said, "ok"); // Submit's "Click again to send it", where it shows
+    } catch (e) {
+      queueError(e.message);
+    } finally {
+      renderQueue();
+    }
+  };
+  if (!here && q.tabId != null) {
+    main.textContent = "Open tab";
+    main.onclick = () => chrome.tabs.update(q.tabId, { active: true }).catch(() => {});
+  } else if (q.paused) {
+    main.textContent = "Resume";
+    main.onclick = run("Resuming…", () => send("queueResume"));
+  } else if (item.status === "error") {
+    // The site didn't take a step (a validation error, a missing form): fill this page again, in place.
+    main.textContent = "Try again";
+    main.onclick = run("Trying again…", async () => {
+      if (!(await chrome.tabs.sendMessage(q.tabId, { type: "oa:resume" }).catch(() => null))?.ok) throw new Error("That tab isn't on the job's form. Go back to it, then try again.");
+    });
+  } else if (item.status === "review") {
+    // At the last step with nothing left to fill (and auto-submit off): the two-press Submit.
+    const atSubmit = current.info?.isApplicationPage && (!current.info.multiStep || current.info.reviewStep) && !missing.length && !notes.length;
+    const confirming = atSubmit && Date.now() < confirmUntil && confirmTab === q.tabId;
+    main.textContent = confirming ? "Click again to submit" : atSubmit ? "Submit application" : "Continue";
+    main.onclick = atSubmit ? run("Checking the form…", submitFlow) : run("Working…", () => runFill("oa:continue"));
+  } else {
+    main.textContent = "Filling…";
+    main.disabled = true;
+  }
+  actions.append(main, link("now-skip", "Skip", () => send("queueNext", { skip: true })));
+  if (q.running) actions.append(link("now-pause", "Pause", () => send("queueStop")));
+  card.append(actions);
+}
+
+// The fit score ring: the saved AI score, else one AI score request (cached per job) when the
+// setting and a key allow it. "?" when there's none.
+async function fillRing(ring, item, saved) {
+  const draw = (score) => {
+    if (!ring.isConnected) return;
+    const known = score != null && Number.isFinite(Number(score));
+    ring.className = "ring small" + (!known ? "" : score < 50 ? " low" : score < 75 ? " mid" : "");
+    ring.style.setProperty("--p", known ? Math.max(0, Math.min(100, score)) : 0);
+    ring.querySelector("span").textContent = known ? score : "?";
+    ring.title = known ? "Your fit score" : "No fit score yet";
+  };
+  if (saved != null) return draw(saved);
+  try {
+    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+    if (!(settings.autoFitScore && settings.keys[settings.provider] && profile.resumeText)) return draw(null);
+    draw((await send("matchScore", { url: item.url, job: { title: item.title, company: item.company } })).score);
+  } catch {
+    draw(null);
+  }
 }
 
 $("queue-add").onclick = async () => {
@@ -708,18 +817,11 @@ $("queue-add").onclick = async () => {
   renderQueue();
 };
 $("queue-start").onclick = () => {
-  $("queue-msg").hidden = true;
-  startAutopilot(send, { onError: (m) => Object.assign($("queue-msg"), { textContent: "Couldn't start Autopilot: " + m, hidden: false }) });
-};
-$("queue-stop").onclick = async () => {
-  await send("queueStop");
-  renderQueue();
-};
-$("queue-skip").onclick = async () => {
-  await send("queueNext", { skip: true });
-  renderQueue();
+  queueError("");
+  startAutopilot(send, { onError: (m) => queueError("Couldn't start Autopilot: " + m) });
 };
 $("queue-clear").onclick = async () => {
+  if (!confirm("Clear the whole queue?")) return;
   await send("queueClear");
   renderQueue();
 };

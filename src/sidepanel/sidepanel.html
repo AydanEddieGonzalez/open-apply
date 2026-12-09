@@ -52,7 +52,7 @@
 
     <div id="unsupported" class="panel" hidden>
       <p><strong>OpenApply isn't available on this site yet.</strong></p>
-      <p class="muted">It works on Greenhouse, Lever, Ashby, and Workday job pages.</p>
+      <p class="muted">It works on Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Oracle, and Amazon, Google, and Microsoft careers.</p>
       <button id="enable-here" class="link">Try it on this page anyway</button>
     </div>
 
@@ -118,17 +118,23 @@
   </section>
 
   <section id="tab-queue" class="tab">
-    <p class="lead">Paste job links, one per line, or add jobs from the dashboard's Jobs page. OpenApply opens each one, tailors your resume, fills the form, and stops for you to review and submit.</p>
-    <textarea id="queue-input" rows="5" placeholder="https://jobs.lever.co/company/abc123&#10;https://job-boards.greenhouse.io/company/jobs/456"></textarea>
-    <div class="row">
-      <button id="queue-add" class="btn">Add to queue</button>
-      <button id="queue-start" class="btn primary">Start Autopilot</button>
-      <button id="queue-stop" class="btn" hidden>Pause</button>
-      <button id="queue-skip" class="btn" hidden>Skip</button>
-      <button id="queue-clear" class="btn quiet push">Clear</button>
-    </div>
+    <!-- The job Autopilot is on (running or paused): its fit score, what it needs, and the next step. -->
+    <div id="now" class="job now" aria-live="polite" hidden></div>
     <p id="queue-msg" class="status err" role="alert" hidden></p>
+    <div id="queue-head" class="row between queue-head">
+      <span id="queue-progress" class="count"></span>
+      <span class="row tight">
+        <button id="queue-start" class="btn primary small">Start Autopilot</button>
+        <button id="queue-clear" class="btn quiet small">Clear</button>
+      </span>
+    </div>
+    <div id="queue-bar" class="queue-bar" hidden><i></i></div>
     <ul id="queue-list" class="list"></ul>
+
+    <h3 class="add-head">Add jobs</h3>
+    <p class="lead">Paste job links, one per line, or add jobs from the dashboard's Jobs page. OpenApply opens each one, tailors your resume, fills the form, and stops for you to review and submit.</p>
+    <textarea id="queue-input" rows="4" placeholder="https://jobs.lever.co/company/abc123&#10;https://job-boards.greenhouse.io/company/jobs/456"></textarea>
+    <div class="row"><button id="queue-add" class="btn">Add to queue</button></div>
   </section>
 
   <section id="tab-tracker" class="tab">

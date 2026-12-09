@@ -8,11 +8,11 @@ import { fetchJobDetails } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
 import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
 import { startAutopilot } from "../autopilot-start.js";
+import { statusLabel } from "../../lib/queue-labels.js";
 
 // What's typed in the job-links box, kept across re-renders (a queue update redraws the page).
 let draft = "";
 
-const LABELS = { pending: "Queued", running: "Filling", review: "Waiting for you", applied: "Applied", skipped: "Skipped", error: "Needs attention" };
 
 export async function render(ctx) {
   // Jobs applied to since they were queued drop out (the queue's change redraws this page).
@@ -56,6 +56,11 @@ export async function render(ctx) {
             h("button", { class: "btn", onclick: () => send("queueNext", { skip: true }) }, "Skip current"),
             h("button", { class: "btn", onclick: () => send("queueStop") }, "Pause")
           )
+        : q.paused
+          ? h("div", { class: "row" },
+              h("button", { class: "btn", onclick: () => send("queueNext", { skip: true }) }, "Skip current"),
+              h("button", { class: "btn primary lg", onclick: () => send("queueResume").catch((e) => toast(e.message, "err")) }, icon("autopilot", "sm"), "Resume")
+            )
         : startable
           ? h("button", { class: "btn primary lg", onclick: () => startAutopilot(send, { onError: (m) => toast(m, "err") }) }, icon("autopilot", "sm"), `Start Autopilot (${startable})`)
           : h("button", { class: "btn lg", disabled: true, title: "Add jobs to the queue first" }, icon("autopilot", "sm"), "Add jobs to start")
@@ -71,7 +76,7 @@ export async function render(ctx) {
         q.items.length ? h("div", { class: "progress wide" }, h("i", { style: { width: `${(done / q.items.length) * 100}%` } })) : null,
         q.items.length
           ? h("ul", { class: "queue" }, q.items.map((it, idx) => {
-              const current = q.running && idx === q.currentIndex;
+              const current = (q.running || q.paused) && idx === q.currentIndex;
               const parked = it.parked && it.status !== "applied";
               return h("li", { class: current ? "current" : "" },
                 companyLogo(it.company || it.title || "?", "sm", { url: it.url, logo: !!it.company }),
@@ -83,7 +88,7 @@ export async function render(ctx) {
                   it.summary?.missing?.length ? h("div", { class: "small need" }, "Needs you: " + it.summary.missing.slice(0, 3).join("; ")) : null
                 ),
                 parked ? h("button", { class: "btn small", onclick: () => send("queueFocus", { url: it.url }).catch((e) => toast(e.message, "err")) }, "Open tab") : null,
-                h("span", { class: "status-pill q-" + it.status }, current && it.status === "review" ? LABELS.review : parked ? "Left open for you" : LABELS[it.status] || it.status),
+                h("span", { class: "status-pill q-" + it.status }, statusLabel(it, q)),
                 h("button", { class: "icon-btn", "aria-label": "Remove from queue", title: "Remove", onclick: () => send("queueRemove", { url: it.url }) }, icon("x"))
               );
             }))

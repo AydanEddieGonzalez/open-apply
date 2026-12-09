@@ -293,13 +293,14 @@
       await OA.send("filled", { url, job, summary, continuing: !!next, fieldsMissing }).catch(() => {});
       watchForSubmit(job);
 
+      // Paused (or stopped) while this page filled: no stepping on, no submitting.
+      if (ready && !(await OA.send("queueRun").catch(() => false))) return summary;
       if (ready) {
         if (next) {
           if (++autoSteps > MAX_AUTO_STEPS) throw new Error(`Stopped after ${MAX_AUTO_STEPS} steps. Check the form and continue yourself.`);
           const before = stepSignature();
-          await OA.sleep(800);
           rememberAnswers();
-          next.click();
+          if (!(await OA.clickInRun(next, 800))) return summary; // paused meanwhile
           running = false;
           // Workday saves the step before showing the next one, which can take a while.
           const moved = await OA.waitFor(() => stepSignature() !== before, { timeout: 15000, interval: 300 });
@@ -313,10 +314,7 @@
         }
         if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings)) {
           const btn = adapter.submitButton();
-          if (btn) {
-            await OA.sleep(1500);
-            btn.click();
-          }
+          if (btn) await OA.clickInRun(btn, 1500); // not if the user paused meanwhile
         }
       }
       return summary;
@@ -971,6 +969,14 @@
         sendResponse({ ok: true, summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.() });
       })().catch((e) => sendResponse({ ok: false, error: e.message }));
       return true;
+    }
+    // Autopilot's Resume: the run carries on right here, on the page it was paused on. Only empty
+    // fields are filled (what the user fixed stays), then it steps on or stops for review as before.
+    if (msg.type === "oa:resume") {
+      if (!adapter.isApplicationPage() && !adapter.needsSignIn?.()) return sendResponse({ ok: false }), false;
+      sendResponse({ ok: true });
+      fillPage({ auto: true }).catch(() => {});
+      return false;
     }
     if (msg.type === "oa:attach") {
       attachDocument(msg.what)

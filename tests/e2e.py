@@ -731,6 +731,13 @@ def _fixture(name):
         return f.read()
 GMAIL_FEED = _fixture("gmail-feed.xml")
 PAGES[SR_FORM_PATH] = _fixture("smartrecruiters-form.html")
+# A site no adapter knows, which the e2e's extension copy is allowed on (like "Allow on all sites").
+AUTO_HOST = "saltmarsh.oa-auto.test"
+PAGES["/oa-auto/careers/apply"] = """<!doctype html><html><head><title>Apply: Data Intern | Saltmarsh</title></head><body>
+<h1>Apply: Data Intern</h1><form><label for="fn">First name *</label><input id="fn" required>
+<label for="em">Email *</label><input id="em" type="email" required><label for="ph">Phone</label><input id="ph">
+<button type="submit">Submit application</button></form></body></html>"""
+PAGES["/oa-auto/blog/post"] = "<!doctype html><html><head><title>Our spring update</title></head><body><h1>Spring update</h1><p>News.</p></body></html>"
 ORC_HOST = "bluefin.fa.us2.oraclecloud.com"
 ORC_JOB = "/hcmUI/CandidateExperience/en/sites/CX/job/1001"
 PAGES[ORC_JOB + "/apply/email"] = _fixture("oracle-apply.html")
@@ -877,7 +884,7 @@ def main():
         shutil.copytree(os.path.join(ROOT, "src"), os.path.join(ext_copy, "src"))
         with open(os.path.join(ROOT, "manifest.json"), encoding="utf-8") as f:
             manifest = json.load(f)
-        manifest["host_permissions"].append("https://mail.google.com/*")
+        manifest["host_permissions"] += ["https://mail.google.com/*", f"https://{AUTO_HOST}/*"]
         with open(os.path.join(ext_copy, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
         ctx = p.chromium.launch_persistent_context(udd, headless=True, channel="chromium", ignore_https_errors=True, args=[
@@ -886,7 +893,7 @@ def main():
             f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
             f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
             f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}, "
-            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}, " + ", ".join(f"MAP {h} 127.0.0.1:{port}" for h in BIG_TECH_HOSTS),
+            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}, MAP {AUTO_HOST} 127.0.0.1:{port}, " + ", ".join(f"MAP {h} 127.0.0.1:{port}" for h in BIG_TECH_HOSTS),
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -1013,6 +1020,64 @@ def main():
             qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
             check(qstate["items"][0]["status"] == "review", "queue item waiting for review (no auto-submit)")
             check("/apply" in lever.url, "lever not auto-submitted")
+            # Pause, fix something by hand, Resume: the same page carries on, with the fix kept.
+            url_before = lever.url
+            ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStop'})")
+            lever.fill("input[name=phone]", "555-0199")
+            lever.fill("input[name=org]", "")  # emptied: Resume's fill puts it back
+            res = ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueResume'})")
+            lever.wait_for_timeout(2500)
+            qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+            check(res and res.get("ok") and not lever.is_closed() and lever.url == url_before and lv("input[name=phone]") == "555-0199"
+                  and lv("input[name=org]") == "IPick.AI"
+                  and qstate["items"][0]["status"] in ("running", "review") and not qstate.get("paused"),
+                  f"autopilot: Resume keeps the page and what you typed ({res}, {lv('input[name=phone]')!r}, {qstate['items'][0]['status']})")
+            # The side panel's Autopilot tab on the run's own tab: the Now card, then the queue rows.
+            lever_tab = sw.evaluate("async () => (await chrome.tabs.query({url: 'https://jobs.lever.co/*'}))[0].id")
+            sw.evaluate("""async () => { const k = 'job:jobs.lever.co/acme/abc-123'; const r = (await chrome.storage.local.get(k))[k] || {};
+                await chrome.storage.local.set({ [k]: { ...r, match: { score: 77, verdict: 'apply', strengths: [], gaps: [], source: 'ai' } } });
+                const { queue } = await chrome.storage.local.get('queue');
+                queue.items[0].summary = { ...(queue.items[0].summary || {}), fields: [{ id: 'f3', label: 'Email', required: true, status: 'missing' }] };
+                await chrome.storage.local.set({ queue }); }""")
+            panel = ctx.new_page()
+            panel.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={lever_tab}")
+            panel.wait_for_timeout(1200)
+            panel.click("nav button[data-tab=queue]")
+            panel.wait_for_timeout(800)
+            now_text = panel.inner_text("#now") if panel.locator("#now").is_visible() else ""
+            check("Data Science Intern" in now_text and "77" in now_text and "Email" in now_text, f"panel: the Now card shows the job, its fit score, and what it needs ({now_text[:120]!r})")
+            row = panel.inner_text("#queue-list li") if panel.locator("#queue-list li").count() else ""
+            check("Waiting for you" in row and "77" in row, f"panel: queue rows use the dashboard's words and show scores ({row[:120]!r})")
+            if now_text:
+                panel.click("#now .need-item")
+                lever.wait_for_timeout(300)
+                check(lever.eval_on_selector("[data-oa-id=f3]", "e => e.classList.contains('oa-flash') || !!e.closest('.oa-flash')"), "panel: a needs-you item brings its field into view")
+                panel.click("#now-pause")
+                panel.wait_for_timeout(600)
+                check(panel.inner_text("#now-main").strip() == "Resume", f"panel: Pause turns the main button into Resume ({panel.inner_text('#now-main')!r})")
+                panel.click("#now-main")
+                lever.wait_for_timeout(2000)
+                # Nothing left to fill on the last step: the card's Submit asks for a second press, where it shows.
+                try:
+                    panel.wait_for_function("() => document.getElementById('now-main')?.textContent === 'Submit application'", timeout=6000)
+                    panel.click("#now-main")
+                    panel.wait_for_timeout(800)
+                    msg_text = panel.inner_text("#queue-msg") if panel.locator("#queue-msg").is_visible() else ""
+                    check(panel.inner_text("#now-main").strip() == "Click again to submit" and "Click again" in msg_text,
+                          f"panel: the Now card's first Submit press asks for a second one, in view ({panel.inner_text('#now-main')!r}, {msg_text!r})")
+                except Exception as e:
+                    item = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue.items[0]")
+                    check(False, f"panel: the Now card offers Submit at the last step ({panel.inner_text('#now-main')!r}: status={item.get('status')} missing={(item.get('summary') or {}).get('missing')} needs={[f['label'] for f in (item.get('summary') or {}).get('fields', []) if f.get('status') == 'missing']})")
+                # A job that hit an error offers Try again, with the error, instead of a stuck "Filling…".
+                sw.evaluate("""async () => { const { queue } = await chrome.storage.local.get('queue');
+                    Object.assign(queue.items[0], { status: 'error', error: 'The site didn\\'t move to the next step.' }); await chrome.storage.local.set({ queue }); }""")
+                panel.reload(); panel.wait_for_timeout(1200)
+                panel.click("nav button[data-tab=queue]"); panel.wait_for_timeout(800)
+                check(panel.inner_text("#now-main").strip() == "Try again" and "move to the next step" in panel.inner_text("#now"),
+                      f"panel: a job with an error offers Try again ({panel.inner_text('#now-main')!r})")
+                sw.evaluate("""async () => { const { queue } = await chrome.storage.local.get('queue');
+                    queue.items[0].status = 'review'; delete queue.items[0].error; await chrome.storage.local.set({ queue }); }""")
+            panel.close()
             lever.screenshot(path="/tmp/oa-lever.png", full_page=True)
             lever.click("#btn-submit")
             lever.wait_for_selector("#oa-submitted .card", timeout=8000)
@@ -1153,6 +1218,7 @@ def main():
         check(app.locator(".step").count() == 6, "get-started checklist has 6 steps")
         shot("home")
 
+        fit_calls_before = sum(1 for p, _ in llm_models if p.startswith("Score how well"))  # Autopilot's Now card scores its jobs too
         app.goto(base + "#jobs"); app.wait_for_selector(".job-row", timeout=15000)
         titles = app.locator(".jr-title").all_inner_texts()
         check("Machine Learning Intern" in titles and "Closed Intern" not in titles, "jobs list loads community feed, skips inactive")
@@ -1182,7 +1248,7 @@ def main():
         seen = app.evaluate("window.__fitSeen")
         check(not any("Quick estimate" in t for t in seen) and any("Loading your fit score" in t for t in seen),
               f"fit shows Loading until the AI score, never a quick score first ({seen})")
-        fit_models = [m for p, m in llm_models if p.startswith("Score how well")]
+        fit_models = [m for p, m in llm_models if p.startswith("Score how well")][fit_calls_before:]
         check(len(fit_models) == 1 and "haiku" in (fit_models[0] or ""), f"fit score used the quick model once ({fit_models})")
         shot("jobs")
 
@@ -2505,6 +2571,18 @@ def main():
         check(ac.eval_on_selector("#consent", "e => e.checked && !e.closest('.oa-missing')"), "auto-consent on: the 'I certify' box is ticked, not left as missing")
         sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, autoConsent: false } }); }")
         ac.close()
+        # A site no adapter knows: once OpenApply may run there, a job-looking page is tried by itself.
+        for path, want in (("/oa-auto/careers/apply", True), ("/oa-auto/blog/post", False)):
+            site_pg = ctx.new_page()
+            site_pg.goto(f"https://{AUTO_HOST}{path}"); site_pg.wait_for_timeout(800)
+            tid = sw.evaluate("async (u) => (await chrome.tabs.query({ url: u }))[0].id", f"https://{AUTO_HOST}{path}")
+            pnl = ctx.new_page()
+            pnl.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={tid}")
+            pnl.wait_for_timeout(2500)
+            site = pnl.inner_text("#site")
+            tried = "Generic site" in site and not pnl.locator("#unsupported").is_visible()
+            check(tried == want, f"panel: {'a job-looking unknown page is tried by itself' if want else 'a plain page is not tried'} ({site!r})")
+            pnl.close(); site_pg.close()
         check(not errors, "no page errors on dashboard: " + "; ".join(errors))
         ctx.close()
 

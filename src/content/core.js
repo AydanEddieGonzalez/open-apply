@@ -1319,6 +1319,9 @@
     { re: /relocat/i, get: (p) => p.willingToRelocate },
     { re: /salary|compensation|pay (expectation|requirement)|desired pay/i, get: (p) => p.salaryExpectation },
     // Not a date inside an education or work entry ("Education · Start date").
+    // Today's date ("Today's date", "Date signed"). A bare "Date" only in a signature block: elsewhere
+    // it may be any date (a start date, a date in an education entry).
+    { re: /today'?s date|current date|date of application/i, get: (p, label, f) => OA.todayFor(f) },
     { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p, label) => (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) ? undefined : p.startDate) },
     { re: /\bgpa\b|grade point/i, get: (p) => p.gpa },
     { re: /graduation (year)|grad(uation)? year|class of/i, get: (p) => p.gradYear },
@@ -1364,6 +1367,40 @@
     if (/\b(require|need)\w*\b.{0,40}authori/i.test(question(label))) return p.needsSponsorship;
     return p.workAuthorized;
   }
+
+  // Today's date, in the format the box shows (its placeholder, helper text, or label): a native date
+  // box takes ISO; text boxes DD/MM/YYYY, YYYY-MM-DD, or else MM/DD/YYYY.
+  // A signature block's own section ("Attestation", "Acknowledgement"), never "Certifications".
+  const SIGN_SECTION_RE = /signature|e-?sign|attest\w*|acknowledg\w*|consent/i;
+  // The date a signature is given: "Date signed", "Signature date", or a bare "Date" in a signature
+  // block. It's part of the signature, so it follows auto-consent (left for the user when off).
+  OA.isSignatureDate = (f) => {
+    const label = f.label || "";
+    if (!(f.inputType === "date" || /\bdate\b/i.test(label)) || /\b(birth|start|end|graduat|available|expir|issue)/i.test(label)) return false;
+    if (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) || /certif|licen[cs]e/i.test(sectionOf(label))) return false;
+    if (/signature date|date signed|date of (signature|signing)/i.test(label) || SIGN_SECTION_RE.test(sectionOf(label))) return true;
+    return /^\s*date\s*\*?\s*$/i.test(label) && nextToSignature(f.el);
+  };
+  // A bare "Date" box whose row (up to two levels up) is a signature line.
+  const nextToSignature = (el) => {
+    for (let n = el?.parentElement, i = 0; n && i < 2; n = n.parentElement, i++) if (/signature|e-?sign/i.test(OA.text(n))) return true;
+    return false;
+  };
+  OA.todayFor = (field, now = new Date()) => {
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    if (field?.inputType === "date") return `${y}-${m}-${d}`;
+    const el = field?.el;
+    let helper = "";
+    try {
+      helper = (el?.getAttribute?.("aria-describedby") || "").split(/\s+/).filter(Boolean).map((id) => OA.text(document.getElementById(id))).join(" ");
+    } catch {}
+    const hint = `${el?.placeholder || ""} ${helper} ${field?.label || ""}`;
+    if (/\by{2,4}\s*[-/.]\s*mm\b/i.test(hint)) return `${y}-${m}-${d}`;
+    if (/\bdd\s*[-/.]\s*mm\b/i.test(hint)) return `${d}/${m}/${y}`;
+    return `${m}/${d}/${y}`;
+  };
 
   // A rule's "leave this field empty on purpose" answer: not filled, and not sent to the AI either.
   OA.SKIP = Symbol("skip");
@@ -1430,6 +1467,7 @@
   // box, or a choice whose options agree / say Yes. An EEO dropdown whose disclaimer happens to
   // mention "consent" is still a normal question.
   OA.isConsentField = (f) => {
+    if (OA.isSignatureDate(f)) return true; // signed along with the signature: same rule
     if (!OA.CONSENT_RE.test(f.label || "")) return false;
     if (f.kind === "checkbox" || f.kind === "text" || f.kind === "textarea") return true;
     const opts = f.options || [];
@@ -1452,7 +1490,7 @@
       return opts.length ? opts : undefined;
     }
     if (f.kind === "text" || f.kind === "textarea") {
-      if (f.inputType === "date" || /\bdate\b/i.test(f.label || "")) return undefined;
+      if (f.inputType === "date" || /\bdate\b/i.test(f.label || "")) return OA.todayFor(f); // the date it's signed: today
       if (/initials/i.test(f.label || "")) return [profile.firstName, profile.lastName].filter(Boolean).map((w) => w[0].toUpperCase()).join("") || undefined;
       return /signature|e-?sign|sign (here|below)|full (legal )?name|legal name|type your (full )?name/i.test(f.label || "") ? name || undefined : undefined;
     }
@@ -1508,6 +1546,14 @@
   OA.registerAdapter = (a) => OA.adapters.push(a);
   // The review gate for unknown sites: Autopilot may press Submit only where an adapter was written for the site.
   // Never on unknown sites, nor on sites whose forms are still handled the generic way (generic: true).
+  // Autopilot's own click on Next or Submit: after the wait, only if the run is still going (the user
+  // may have pressed Pause meanwhile). Returns whether it clicked.
+  OA.clickInRun = async (btn, wait = 0) => {
+    await OA.sleep(wait);
+    if (!(await OA.send("queueRun").catch(() => false))) return false;
+    btn.click();
+    return true;
+  };
   OA.mayAutoSubmit = (adapterName, settings) => !!settings?.autoSubmit && adapterName !== "generic" && !OA.adapters.find((a) => a.name === adapterName)?.generic;
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");
 })();
