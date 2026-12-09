@@ -731,6 +731,13 @@ def _fixture(name):
         return f.read()
 GMAIL_FEED = _fixture("gmail-feed.xml")
 PAGES[SR_FORM_PATH] = _fixture("smartrecruiters-form.html")
+# A site no adapter knows, which the e2e's extension copy is allowed on (like "Allow on all sites").
+AUTO_HOST = "saltmarsh.oa-auto.test"
+PAGES["/oa-auto/careers/apply"] = """<!doctype html><html><head><title>Apply: Data Intern | Saltmarsh</title></head><body>
+<h1>Apply: Data Intern</h1><form><label for="fn">First name *</label><input id="fn" required>
+<label for="em">Email *</label><input id="em" type="email" required><label for="ph">Phone</label><input id="ph">
+<button type="submit">Submit application</button></form></body></html>"""
+PAGES["/oa-auto/blog/post"] = "<!doctype html><html><head><title>Our spring update</title></head><body><h1>Spring update</h1><p>News.</p></body></html>"
 ORC_HOST = "bluefin.fa.us2.oraclecloud.com"
 ORC_JOB = "/hcmUI/CandidateExperience/en/sites/CX/job/1001"
 PAGES[ORC_JOB + "/apply/email"] = _fixture("oracle-apply.html")
@@ -877,7 +884,7 @@ def main():
         shutil.copytree(os.path.join(ROOT, "src"), os.path.join(ext_copy, "src"))
         with open(os.path.join(ROOT, "manifest.json"), encoding="utf-8") as f:
             manifest = json.load(f)
-        manifest["host_permissions"].append("https://mail.google.com/*")
+        manifest["host_permissions"] += ["https://mail.google.com/*", f"https://{AUTO_HOST}/*"]
         with open(os.path.join(ext_copy, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
         ctx = p.chromium.launch_persistent_context(udd, headless=True, channel="chromium", ignore_https_errors=True, args=[
@@ -886,7 +893,7 @@ def main():
             f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
             f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
             f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}, "
-            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}, " + ", ".join(f"MAP {h} 127.0.0.1:{port}" for h in BIG_TECH_HOSTS),
+            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}, MAP {AUTO_HOST} 127.0.0.1:{port}, " + ", ".join(f"MAP {h} 127.0.0.1:{port}" for h in BIG_TECH_HOSTS),
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -2544,6 +2551,18 @@ def main():
         check(ac.eval_on_selector("#consent", "e => e.checked && !e.closest('.oa-missing')"), "auto-consent on: the 'I certify' box is ticked, not left as missing")
         sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, autoConsent: false } }); }")
         ac.close()
+        # A site no adapter knows: once OpenApply may run there, a job-looking page is tried by itself.
+        for path, want in (("/oa-auto/careers/apply", True), ("/oa-auto/blog/post", False)):
+            site_pg = ctx.new_page()
+            site_pg.goto(f"https://{AUTO_HOST}{path}"); site_pg.wait_for_timeout(800)
+            tid = sw.evaluate("async (u) => (await chrome.tabs.query({ url: u }))[0].id", f"https://{AUTO_HOST}{path}")
+            pnl = ctx.new_page()
+            pnl.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={tid}")
+            pnl.wait_for_timeout(2500)
+            site = pnl.inner_text("#site")
+            tried = "Generic site" in site and not pnl.locator("#unsupported").is_visible()
+            check(tried == want, f"panel: {'a job-looking unknown page is tried by itself' if want else 'a plain page is not tried'} ({site!r})")
+            pnl.close(); site_pg.close()
         check(not errors, "no page errors on dashboard: " + "; ".join(errors))
         ctx.close()
 

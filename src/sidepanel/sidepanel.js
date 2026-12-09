@@ -1,5 +1,5 @@
 import { quickFit } from "../lib/fit.js";
-import { typeFromTitle } from "../lib/jobs.js";
+import { typeFromTitle, looksLikeJob } from "../lib/jobs.js";
 import { attachLogo } from "../lib/logos.js";
 import { trackerCsv } from "../lib/csv.js";
 import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
@@ -318,9 +318,23 @@ async function refresh() {
     } catch {}
     if (stale()) return;
   }
+  // A site no adapter knows: once OpenApply may run there ("Allow on all sites"), a page that looks
+  // like a job is tried by itself, the way "Try it anyway" does. Other pages keep the button, so
+  // ordinary pages (news, email) never get job records.
+  const allowedHere = () => chrome.permissions.contains({ origins: [new URL(tab.url).origin + "/*"] }).catch(() => false);
+  if (!info && looksLikeJob(tab.url, tab.title || "") && (await allowedHere())) {
+    try {
+      await send("injectInto", { tabId: tab.id });
+      await new Promise((r) => setTimeout(r, 300));
+      info = await chrome.tabs.sendMessage(tab.id, { type: "oa:detect" });
+    } catch {}
+    if (stale()) return;
+  }
   if (!info) {
     $("site").textContent = new URL(tab.url).host;
     $("unsupported").hidden = false;
+    // Before the permission: one click allows every site, and job pages are tried by themselves after.
+    $("enable-here").textContent = (await allowedHere()) ? "Try it on this page anyway" : "Allow on all sites";
     return;
   }
   current.info = info;

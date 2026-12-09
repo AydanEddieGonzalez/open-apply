@@ -226,3 +226,14 @@ test("queue status words: the dashboard's, Paused for the paused job, Left open 
   assert.equal(statusLabel({ status: "review", parked: { tabId: 3 } }, q), "Left open for you");
   assert.equal(statusLabel({ status: "applied", parked: { tabId: 3 } }, q), "Applied");
 });
+
+test("a page looks like a job by its address or title, never its search query", () => {
+  assert.equal(jobs.looksLikeJob("https://careers.acme.com/opening/42", ""), true);
+  assert.equal(jobs.looksLikeJob("https://acme.com/x", "Apply: Data Intern"), true);
+  assert.equal(jobs.looksLikeJob("https://acme.wd1.example.com/en/requisition/77", "Acme"), true);
+  assert.equal(jobs.looksLikeJob("https://news.example.com/story/123", "Markets rally"), false);
+  assert.equal(jobs.looksLikeJob("https://www.google.com/search?q=jobs", "Google"), false);
+  assert.equal(jobs.looksLikeJob("https://shop.example.com/cart#apply", "Your cart"), false);
+  assert.equal(jobs.looksLikeJob("not a url", ""), false);
+  assert.equal(jobs.looksLikeJob("https://acme.com/careers/%E0", ""), true, "a malformed path still reads");
+});

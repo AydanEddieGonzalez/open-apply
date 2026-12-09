@@ -135,6 +135,24 @@ export function atsFromUrl(url) {
   return null;
 }
 
+// A page on a site no adapter knows that's worth trying by itself (once the user allowed OpenApply on
+// all sites): its host, path, or tab title talks about a job. Never the query or hash: a search for
+// "jobs" isn't a job page.
+const JOB_PAGE_RE = /\b(jobs?|careers?|apply|application|positions?|openings?|vacanc\w*|requisition|hiring|recruit\w*|talent)\b/i;
+export function looksLikeJob(url, title = "") {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  let path = u.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {}
+  return JOB_PAGE_RE.test(`${u.hostname.replace(/[.-]/g, " ")} ${path.replace(/[/_.-]/g, " ")} ${title}`);
+}
+
 // A followed company from a careers link like https://jobs.ashbyhq.com/ramp.
 export function companyFromLink(link) {
   const ats = atsFromUrl(/^https?:/.test(link) ? link : "https://" + link);
