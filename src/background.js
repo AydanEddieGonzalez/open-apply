@@ -928,6 +928,7 @@ const handlers = {
       queue.items.splice(idx, 1);
       // Keep currentIndex pointing at the same job. Removing the job being worked on moves to the next one.
       removedCurrent = queue.running && idx === queue.currentIndex;
+      if (queue.paused && idx === queue.currentIndex) queue.paused = false; // nothing left to resume
       if (idx <= queue.currentIndex) queue.currentIndex--;
     });
     if (removedCurrent) await advanceQueue();
@@ -939,7 +940,7 @@ const handlers = {
     let started = false;
     const applied = appliedMatcher(await getTracker(), jobKey);
     const queue = await updateQueue((q) => {
-      if (q.running) return;
+      if (q.running || q.paused) return; // a paused run is resumed, never started over
       started = true;
       dropApplied(q, applied);
       // Jobs left mid-run (paused, or the worker restarted) and jobs that hit an error get another try.
@@ -956,26 +957,80 @@ const handlers = {
       // A new run gets its own tab: the last run's tab may be one the user is now using for something else.
       q.tabId = Number.isInteger(tabId) ? tabId : null;
     });
-    if (!started) return { ...queue, alreadyRunning: true };
+    if (!started) return queue.paused ? queue : { ...queue, alreadyRunning: true };
     await advanceQueue();
     return getQueue();
   },
+  // Pause: the job stays where it is, in its tab, with what's filled and anything the user fixed.
+  // Resume carries on there (queueResume); Start never starts a paused run over.
   async queueStop() {
     const queue = await updateQueue((q) => {
+      if (!q.running) return;
       q.running = false;
+      q.paused = true;
       const item = q.items[q.currentIndex];
-      if (item?.status === "running") item.status = "pending"; // picked up again on the next Start
       if (item) delete item.note;
     });
     clearQueueBadge(queue.tabId);
     broadcast({ type: "queueChanged" });
     return queue;
   },
+  // Resume a paused run on the page it stopped on: the tab fills on in place (oa:resume), with no
+  // reload. A closed tab opens the job again (nothing to continue); a tab that's left the form keeps
+  // the pause and says so.
+  async queueResume() {
+    const paused = await getQueue();
+    if (!paused.paused) return paused;
+    const tabAlive = paused.tabId != null && !!(await chrome.tabs.get(paused.tabId).catch(() => null));
+    if (!tabAlive) {
+      await updateQueue((q) => {
+        q.paused = false;
+        q.running = true;
+        q.tabId = null;
+        const item = q.items[q.currentIndex];
+        if (item && (item.status === "running" || item.status === "review")) {
+          item.status = "pending";
+          q.currentIndex--; // advanceQueue takes it again
+        }
+      });
+      await advanceQueue();
+      broadcast({ type: "queueChanged" });
+      return getQueue();
+    }
+    const setPaused = (on) => updateQueue((q) => {
+      q.paused = on;
+      q.running = !on;
+    });
+    await setPaused(false);
+    try {
+      await chrome.tabs.sendMessage(paused.tabId, { type: "oa:resume" });
+    } catch {
+      await setPaused(true);
+      broadcast({ type: "queueChanged" });
+      throw new Error("That tab isn't on the job's form anymore. Go back to it, then Resume.");
+    }
+    broadcast({ type: "queueChanged" });
+    return getQueue();
+  },
+  // The AI fit score of each queued job that has one, by url (the Autopilot tab's rows).
+  async queueScores() {
+    const out = {};
+    for (const item of (await getQueue()).items) {
+      const score = (await getJobArtifacts(item.url)).match?.score;
+      if (score != null) out[item.url] = score;
+    }
+    return out;
+  },
   async queueNext({ skip }) {
     const queue = await updateQueue((q) => {
       const item = q.items[q.currentIndex];
       if (item && skip && item.status !== "applied") item.status = "skipped";
       if (item) delete item.note;
+      // Skip on a paused run moves on: the next job is the run's again.
+      if (q.paused) {
+        q.paused = false;
+        q.running = true;
+      }
     });
     clearQueueBadge(queue.tabId);
     await advanceQueue();
@@ -1128,15 +1183,18 @@ export function isSupportedHost(url) {
   return contentMatchers.some((re) => re.test(url));
 }
 
-// If the queue tab is closed, pause the queue.
+// If the queue tab is closed, stop the run. A paused job loses its page with the tab, so it goes back
+// in line and the pause ends (Start opens it again).
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   let paused = false;
   await updateQueue((queue) => {
-    if (!queue.running || queue.tabId !== tabId) return;
+    if (!(queue.running || queue.paused) || queue.tabId !== tabId) return;
     paused = true;
+    const wasPaused = queue.paused;
     queue.running = false;
+    queue.paused = false;
     const item = queue.items[queue.currentIndex];
-    if (item && item.status === "running") item.status = "pending";
+    if (item && (item.status === "running" || (wasPaused && item.status === "review"))) item.status = "pending";
     if (item) delete item.note;
   });
   if (paused) broadcast({ type: "queueChanged" });
