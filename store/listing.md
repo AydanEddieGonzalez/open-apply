@@ -24,13 +24,13 @@ What it does:
 • Inbox check (optional, off by default): reads replies from companies you applied to in Gmail and moves those jobs forward in your tracker. Every move can be undone.
 • Matches: jobs picked for you from public internship and new-grad lists and from companies you follow.
 
-You stay in charge: OpenApply stops at the submit button so you can check everything first. It never ticks "I agree" or "I certify" boxes for you unless you turn that on.
+You stay in charge: OpenApply stops at the submit button so you can check everything first, unless you turn on auto-submit for Autopilot. It never ticks "I agree" or "I certify" boxes for you unless you turn that on.
 
 Found a problem? Send feedback from the side panel or Settings: it opens an email you send yourself.
 
 Private by design: no server and no account. Your profile, resumes, and tracker stay in your browser, and AI requests go straight from your browser to the provider you pick.
 
-Works on Greenhouse, Lever, Ashby, and Workday (beta) job pages, and on other sites when you choose "Try it anyway".
+Works on Greenhouse, Lever, Ashby, Workday, SmartRecruiters, and Oracle job pages, plus Amazon, Google, and Microsoft careers (beta), and on other sites when you choose "Try it anyway".
 
 Open source (MIT): https://github.com/AydanEddieGonzalez/open-apply
 
