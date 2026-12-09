@@ -1070,3 +1070,39 @@ test("Skip while paused moves on to the next job and the run goes on", async () 
   assert.equal(q.running, true);
   assert.ok(!q.paused);
 });
+
+// ---------- Final review fixes ----------
+test("Resume refuses when the paused tab now shows another job", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  tabs.get(tabId).url = "https://jobs.lever.co/a/1/apply";
+  await send({ type: "queueStop" });
+  const sent = [];
+  chrome.tabs.sendMessage = async (id, m) => (sent.push(m.type), { ok: true });
+  tabs.get(tabId).url = "https://boards.greenhouse.io/other/jobs/9";
+  await assert.rejects(send({ type: "queueResume" }), /another page/);
+  assert.equal((await send({ type: "getQueue" })).paused, true);
+  assert.deepEqual(sent, [], "nothing filled on the other job");
+  tabs.get(tabId).url = "https://jobs.lever.co/a/1/apply";
+  assert.equal((await send({ type: "queueResume" })).running, true, "back on the job: Resume works");
+});
+
+test("a submit the user makes while paused counts, and the run goes on", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1", "https://jobs.lever.co/a/2"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  await send({ type: "queueStop" });
+  await send({ type: "submitted", url: "https://jobs.lever.co/a/1", job: { title: "Eng" } }, { tab: { id: tabId, url: "https://jobs.lever.co/a/1/apply" } });
+  const q = await send({ type: "getQueue" });
+  assert.equal(q.items[0].status, "applied");
+  assert.ok(!q.paused);
+  assert.equal(q.running, true);
+  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), false, "the applied job isn't run again");
+});
+
+test("queueRun is false while paused, so a fill under way never steps or submits", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), true);
+  await send({ type: "queueStop" });
+  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), false);
+});

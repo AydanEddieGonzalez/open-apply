@@ -299,9 +299,8 @@
         if (next) {
           if (++autoSteps > MAX_AUTO_STEPS) throw new Error(`Stopped after ${MAX_AUTO_STEPS} steps. Check the form and continue yourself.`);
           const before = stepSignature();
-          await OA.sleep(800);
           rememberAnswers();
-          next.click();
+          if (!(await OA.clickInRun(next, 800))) return summary; // paused meanwhile
           running = false;
           // Workday saves the step before showing the next one, which can take a while.
           const moved = await OA.waitFor(() => stepSignature() !== before, { timeout: 15000, interval: 300 });
@@ -315,10 +314,7 @@
         }
         if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings)) {
           const btn = adapter.submitButton();
-          if (btn) {
-            await OA.sleep(1500);
-            btn.click();
-          }
+          if (btn) await OA.clickInRun(btn, 1500); // not if the user paused meanwhile
         }
       }
       return summary;

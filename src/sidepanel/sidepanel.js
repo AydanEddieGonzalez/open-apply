@@ -322,7 +322,7 @@ async function refresh() {
   // like a job is tried by itself, the way "Try it anyway" does. Other pages keep the button, so
   // ordinary pages (news, email) never get job records.
   const allowedHere = () => chrome.permissions.contains({ origins: [new URL(tab.url).origin + "/*"] }).catch(() => false);
-  if (!info && looksLikeJob(tab.url, tab.title || "") && (await allowedHere())) {
+  if (!info && looksLikeJob(tab.url) && (await allowedHere())) {
     try {
       await send("injectInto", { tabId: tab.id });
       await new Promise((r) => setTimeout(r, 300));
@@ -540,10 +540,15 @@ async function submitFlow() {
     confirmTimer = setTimeout(() => {
       confirmUntil = 0;
       if (current.mode === "review") setMode("review");
+      renderQueue(); // the Now card's "Click again" goes back to Submit
     }, 8000);
-    return setStatus(`Everything required is filled. Click again to send it${res.company ? ` to ${res.company}` : ""}.`, "ok");
+    const ask = `Everything required is filled. Click again to send it${res.company ? ` to ${res.company}` : ""}.`;
+    setStatus(ask, "ok");
+    return ask;
   }
-  setStatus("Submitted. Waiting for the site to confirm it…", "ok");
+  const sent = "Submitted. Waiting for the site to confirm it…";
+  setStatus(sent, "ok");
+  return sent;
 }
 
 $("btn-fill").onclick = () => {
@@ -643,7 +648,7 @@ const slug = (s) => (s || "job").replace(/[^A-Za-z0-9]+/g, "_");
 
 // ---------- Queue ----------
 const el = (tag, cls = "", text = "") => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text ? { textContent: text } : {});
-const queueError = (m) => Object.assign($("queue-msg"), { textContent: m, hidden: !m });
+const queueError = (m, kind = "err") => Object.assign($("queue-msg"), { textContent: m, hidden: !m, className: "status " + kind });
 
 async function renderQueue() {
   const [q, scores] = await Promise.all([send("getQueue"), send("queueScores").catch(() => ({}))]);
@@ -729,6 +734,7 @@ function renderNow(q, scores) {
     card.append(need);
   }
   if (item.note && item.status === "running") card.append(el("div", "now-note", item.note));
+  if (item.status === "error" && item.error) card.append(el("div", "now-note err", item.error));
 
   const actions = el("div", "now-actions");
   const main = el("button", "btn primary");
@@ -744,7 +750,8 @@ function renderNow(q, scores) {
     main.disabled = true;
     main.textContent = label;
     try {
-      await fn();
+      const said = await fn();
+      if (typeof said === "string") queueError(said, "ok"); // Submit's "Click again to send it", where it shows
     } catch (e) {
       queueError(e.message);
     } finally {
@@ -757,10 +764,17 @@ function renderNow(q, scores) {
   } else if (q.paused) {
     main.textContent = "Resume";
     main.onclick = run("Resuming…", () => send("queueResume"));
+  } else if (item.status === "error") {
+    // The site didn't take a step (a validation error, a missing form): fill this page again, in place.
+    main.textContent = "Try again";
+    main.onclick = run("Trying again…", async () => {
+      if (!(await chrome.tabs.sendMessage(q.tabId, { type: "oa:resume" }).catch(() => null))?.ok) throw new Error("That tab isn't on the job's form. Go back to it, then try again.");
+    });
   } else if (item.status === "review") {
     // At the last step with nothing left to fill (and auto-submit off): the two-press Submit.
     const atSubmit = current.info?.isApplicationPage && (!current.info.multiStep || current.info.reviewStep) && !missing.length && !notes.length;
-    main.textContent = atSubmit ? "Submit application" : "Continue";
+    const confirming = atSubmit && Date.now() < confirmUntil && confirmTab === q.tabId;
+    main.textContent = confirming ? "Click again to submit" : atSubmit ? "Submit application" : "Continue";
     main.onclick = atSubmit ? run("Checking the form…", submitFlow) : run("Working…", () => runFill("oa:continue"));
   } else {
     main.textContent = "Filling…";

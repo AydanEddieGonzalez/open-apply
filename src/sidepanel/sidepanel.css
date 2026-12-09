@@ -416,3 +416,4 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
 .add-head { margin: 22px 0 4px; font-size: 0.875rem; }
 .now-actions .link { font: inherit; font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); background: none; border: 0; padding: 6px 2px; cursor: pointer; }
 .now-actions .link:hover { color: var(--ink); text-decoration: underline; }
+.now-note.err { color: var(--danger); }

@@ -1321,8 +1321,7 @@
     // Not a date inside an education or work entry ("Education · Start date").
     // Today's date ("Today's date", "Date signed"). A bare "Date" only in a signature block: elsewhere
     // it may be any date (a start date, a date in an education entry).
-    { re: /today'?s date|current date|date of (application|signature|signing)|signature date|date signed|(^|·)\s*date\s*\*?\s*$/i, get: (p, label, f) =>
-      TODAY_RE.test(label) || SIGN_SECTION_RE.test(sectionOf(label)) || nextToSignature(f?.el) ? OA.todayFor(f) : undefined },
+    { re: /today'?s date|current date|date of application/i, get: (p, label, f) => OA.todayFor(f) },
     { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p, label) => (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) ? undefined : p.startDate) },
     { re: /\bgpa\b|grade point/i, get: (p) => p.gpa },
     { re: /graduation (year)|grad(uation)? year|class of/i, get: (p) => p.gradYear },
@@ -1371,8 +1370,17 @@
 
   // Today's date, in the format the box shows (its placeholder, helper text, or label): a native date
   // box takes ISO; text boxes DD/MM/YYYY, YYYY-MM-DD, or else MM/DD/YYYY.
-  const TODAY_RE = /today'?s date|current date|date of (application|signature|signing)|signature date|date signed/i;
-  const SIGN_SECTION_RE = /signature|e-?sign|attest|certif|acknowledg/i;
+  // A signature block's own section ("Attestation", "Acknowledgement"), never "Certifications".
+  const SIGN_SECTION_RE = /signature|e-?sign|attest\w*|acknowledg\w*|consent/i;
+  // The date a signature is given: "Date signed", "Signature date", or a bare "Date" in a signature
+  // block. It's part of the signature, so it follows auto-consent (left for the user when off).
+  OA.isSignatureDate = (f) => {
+    const label = f.label || "";
+    if (!(f.inputType === "date" || /\bdate\b/i.test(label)) || /\b(birth|start|end|graduat|available|expir|issue)/i.test(label)) return false;
+    if (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) || /certif|licen[cs]e/i.test(sectionOf(label))) return false;
+    if (/signature date|date signed|date of (signature|signing)/i.test(label) || SIGN_SECTION_RE.test(sectionOf(label))) return true;
+    return /^\s*date\s*\*?\s*$/i.test(label) && nextToSignature(f.el);
+  };
   // A bare "Date" box whose row (up to two levels up) is a signature line.
   const nextToSignature = (el) => {
     for (let n = el?.parentElement, i = 0; n && i < 2; n = n.parentElement, i++) if (/signature|e-?sign/i.test(OA.text(n))) return true;
@@ -1459,6 +1467,7 @@
   // box, or a choice whose options agree / say Yes. An EEO dropdown whose disclaimer happens to
   // mention "consent" is still a normal question.
   OA.isConsentField = (f) => {
+    if (OA.isSignatureDate(f)) return true; // signed along with the signature: same rule
     if (!OA.CONSENT_RE.test(f.label || "")) return false;
     if (f.kind === "checkbox" || f.kind === "text" || f.kind === "textarea") return true;
     const opts = f.options || [];
@@ -1537,6 +1546,14 @@
   OA.registerAdapter = (a) => OA.adapters.push(a);
   // The review gate for unknown sites: Autopilot may press Submit only where an adapter was written for the site.
   // Never on unknown sites, nor on sites whose forms are still handled the generic way (generic: true).
+  // Autopilot's own click on Next or Submit: after the wait, only if the run is still going (the user
+  // may have pressed Pause meanwhile). Returns whether it clicked.
+  OA.clickInRun = async (btn, wait = 0) => {
+    await OA.sleep(wait);
+    if (!(await OA.send("queueRun").catch(() => false))) return false;
+    btn.click();
+    return true;
+  };
   OA.mayAutoSubmit = (adapterName, settings) => !!settings?.autoSubmit && adapterName !== "generic" && !OA.adapters.find((a) => a.name === adapterName)?.generic;
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");
 })();

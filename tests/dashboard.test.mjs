@@ -229,7 +229,10 @@ test("queue status words: the dashboard's, Paused for the paused job, Left open 
 
 test("a page looks like a job by its address or title, never its search query", () => {
   assert.equal(jobs.looksLikeJob("https://careers.acme.com/opening/42", ""), true);
-  assert.equal(jobs.looksLikeJob("https://acme.com/x", "Apply: Data Intern"), true);
+  // Never by the title: a job email's subject or a search for jobs isn't a job page.
+  assert.equal(jobs.looksLikeJob("https://mail.google.com/mail/u/0/#inbox/FMfcg", "Your application to Acme - me@gmail.com - Gmail"), false);
+  assert.equal(jobs.looksLikeJob("https://www.google.com/search?q=data+jobs", "data jobs - Google Search"), false);
+  assert.equal(jobs.looksLikeJob("https://news.example.com/business/hiring-freeze", "Hiring freeze spreads"), false);
   assert.equal(jobs.looksLikeJob("https://acme.wd1.example.com/en/requisition/77", "Acme"), true);
   assert.equal(jobs.looksLikeJob("https://news.example.com/story/123", "Markets rally"), false);
   assert.equal(jobs.looksLikeJob("https://www.google.com/search?q=jobs", "Google"), false);

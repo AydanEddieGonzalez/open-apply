@@ -777,7 +777,39 @@ test("today's date: the format the box wants, and only where the form asks for t
   assert.equal(OA.todayFor({ kind: "text", inputType: "date", label: "Date signed", el: {} }, now), "2026-12-09");
   assert.equal(OA.todayFor(undefined, now), "12/09/2026", "no field known: the default format");
   const today = OA.todayFor({ kind: "text", el: {} }); // the rule uses the real clock
-  for (const l of ["Today's date", "Date of application", "Signature date", "Date signed", "Current date", "Signature · Date"]) assert.equal(rule(l, P), today, l);
+  for (const l of ["Today's date", "Date of application", "Current date"]) assert.equal(rule(l, P), today, l); // signature dates: consent (below)
   for (const l of ["Date of birth", "Start date", "Graduation date", "Education · Date", "Available start date", "Date"]) assert.notEqual(rule(l, P), today, l);
   assert.equal(OA.consentAnswer({ kind: "text", label: "Signature date", el: {} }, { firstName: "A" }), today, "a signature date gets today's date with auto-consent on");
+});
+
+test("Autopilot's Next / Submit click checks the run right before clicking: a pause during the wait stops it", async () => {
+  let running = true;
+  const sendWas = OA.send;
+  OA.send = async (type) => (type === "queueRun" ? running : null);
+  let clicks = 0;
+  const btn = { click: () => clicks++ };
+  const paused = OA.clickInRun(btn, 30);
+  setTimeout(() => (running = false), 10); // Pause pressed during the wait
+  assert.equal(await paused, false);
+  assert.equal(clicks, 0, "nothing clicked after the pause");
+  running = true;
+  assert.equal(await OA.clickInRun(btn, 0), true);
+  assert.equal(clicks, 1);
+  OA.send = sendWas;
+});
+
+test("a date in a signature block is part of the signature (consent); a plain 'Today's date' isn't", () => {
+  const today = OA.todayFor({ kind: "text" });
+  for (const l of ["Signature date", "Date signed", "Signature · Date", "Attestation · Date", "Acknowledgement · Date"]) {
+    assert.equal(OA.isConsentField({ kind: "text", label: l }), true, l);
+    assert.equal(OA.consentAnswer({ kind: "text", label: l }, P), today, l + " with auto-consent on");
+  }
+  for (const l of ["Today's date", "Date of application", "Current date"]) {
+    assert.equal(OA.isConsentField({ kind: "text", label: l }), false, l);
+    assert.equal(rule(l, P), today, l);
+  }
+  for (const l of ["Certifications · Date", "Licenses · Date", "Education · Date", "Experience · Date"]) {
+    assert.equal(OA.isConsentField({ kind: "text", label: l }), false, l);
+    assert.notEqual(rule(l, P), today, l);
+  }
 });

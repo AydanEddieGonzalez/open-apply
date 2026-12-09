@@ -1057,6 +1057,26 @@ def main():
                 check(panel.inner_text("#now-main").strip() == "Resume", f"panel: Pause turns the main button into Resume ({panel.inner_text('#now-main')!r})")
                 panel.click("#now-main")
                 lever.wait_for_timeout(2000)
+                # Nothing left to fill on the last step: the card's Submit asks for a second press, where it shows.
+                try:
+                    panel.wait_for_function("() => document.getElementById('now-main')?.textContent === 'Submit application'", timeout=6000)
+                    panel.click("#now-main")
+                    panel.wait_for_timeout(800)
+                    msg_text = panel.inner_text("#queue-msg") if panel.locator("#queue-msg").is_visible() else ""
+                    check(panel.inner_text("#now-main").strip() == "Click again to submit" and "Click again" in msg_text,
+                          f"panel: the Now card's first Submit press asks for a second one, in view ({panel.inner_text('#now-main')!r}, {msg_text!r})")
+                except Exception as e:
+                    item = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue.items[0]")
+                    check(False, f"panel: the Now card offers Submit at the last step ({panel.inner_text('#now-main')!r}: status={item.get('status')} missing={(item.get('summary') or {}).get('missing')} needs={[f['label'] for f in (item.get('summary') or {}).get('fields', []) if f.get('status') == 'missing']})")
+                # A job that hit an error offers Try again, with the error, instead of a stuck "Filling…".
+                sw.evaluate("""async () => { const { queue } = await chrome.storage.local.get('queue');
+                    Object.assign(queue.items[0], { status: 'error', error: 'The site didn\\'t move to the next step.' }); await chrome.storage.local.set({ queue }); }""")
+                panel.reload(); panel.wait_for_timeout(1200)
+                panel.click("nav button[data-tab=queue]"); panel.wait_for_timeout(800)
+                check(panel.inner_text("#now-main").strip() == "Try again" and "move to the next step" in panel.inner_text("#now"),
+                      f"panel: a job with an error offers Try again ({panel.inner_text('#now-main')!r})")
+                sw.evaluate("""async () => { const { queue } = await chrome.storage.local.get('queue');
+                    queue.items[0].status = 'review'; delete queue.items[0].error; await chrome.storage.local.set({ queue }); }""")
             panel.close()
             lever.screenshot(path="/tmp/oa-lever.png", full_page=True)
             lever.click("#btn-submit")
