@@ -1025,6 +1025,32 @@ def main():
                   and lv("input[name=org]") == "IPick.AI"
                   and qstate["items"][0]["status"] in ("running", "review") and not qstate.get("paused"),
                   f"autopilot: Resume keeps the page and what you typed ({res}, {lv('input[name=phone]')!r}, {qstate['items'][0]['status']})")
+            # The side panel's Autopilot tab on the run's own tab: the Now card, then the queue rows.
+            lever_tab = sw.evaluate("async () => (await chrome.tabs.query({url: 'https://jobs.lever.co/*'}))[0].id")
+            sw.evaluate("""async () => { const k = 'job:jobs.lever.co/acme/abc-123'; const r = (await chrome.storage.local.get(k))[k] || {};
+                await chrome.storage.local.set({ [k]: { ...r, match: { score: 77, verdict: 'apply', strengths: [], gaps: [], source: 'ai' } } });
+                const { queue } = await chrome.storage.local.get('queue');
+                queue.items[0].summary = { ...(queue.items[0].summary || {}), fields: [{ id: 'f3', label: 'Email', required: true, status: 'missing' }] };
+                await chrome.storage.local.set({ queue }); }""")
+            panel = ctx.new_page()
+            panel.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={lever_tab}")
+            panel.wait_for_timeout(1200)
+            panel.click("nav button[data-tab=queue]")
+            panel.wait_for_timeout(800)
+            now_text = panel.inner_text("#now") if panel.locator("#now").is_visible() else ""
+            check("Data Science Intern" in now_text and "77" in now_text and "Email" in now_text, f"panel: the Now card shows the job, its fit score, and what it needs ({now_text[:120]!r})")
+            row = panel.inner_text("#queue-list li") if panel.locator("#queue-list li").count() else ""
+            check("Waiting for you" in row and "77" in row, f"panel: queue rows use the dashboard's words and show scores ({row[:120]!r})")
+            if now_text:
+                panel.click("#now .need-item")
+                lever.wait_for_timeout(300)
+                check(lever.eval_on_selector("[data-oa-id=f3]", "e => e.classList.contains('oa-flash') || !!e.closest('.oa-flash')"), "panel: a needs-you item brings its field into view")
+                panel.click("#now-pause")
+                panel.wait_for_timeout(600)
+                check(panel.inner_text("#now-main").strip() == "Resume", f"panel: Pause turns the main button into Resume ({panel.inner_text('#now-main')!r})")
+                panel.click("#now-main")
+                lever.wait_for_timeout(2000)
+            panel.close()
             lever.screenshot(path="/tmp/oa-lever.png", full_page=True)
             lever.click("#btn-submit")
             lever.wait_for_selector("#oa-submitted .card", timeout=8000)
@@ -1165,6 +1191,7 @@ def main():
         check(app.locator(".step").count() == 6, "get-started checklist has 6 steps")
         shot("home")
 
+        fit_calls_before = sum(1 for p, _ in llm_models if p.startswith("Score how well"))  # Autopilot's Now card scores its jobs too
         app.goto(base + "#jobs"); app.wait_for_selector(".job-row", timeout=15000)
         titles = app.locator(".jr-title").all_inner_texts()
         check("Machine Learning Intern" in titles and "Closed Intern" not in titles, "jobs list loads community feed, skips inactive")
@@ -1194,7 +1221,7 @@ def main():
         seen = app.evaluate("window.__fitSeen")
         check(not any("Quick estimate" in t for t in seen) and any("Loading your fit score" in t for t in seen),
               f"fit shows Loading until the AI score, never a quick score first ({seen})")
-        fit_models = [m for p, m in llm_models if p.startswith("Score how well")]
+        fit_models = [m for p, m in llm_models if p.startswith("Score how well")][fit_calls_before:]
         check(len(fit_models) == 1 and "haiku" in (fit_models[0] or ""), f"fit score used the quick model once ({fit_models})")
         shot("jobs")
 

@@ -213,3 +213,16 @@ test("openings group by company, title, and location, whatever the case and spac
   const two = jobs.groupOpenings([opening("A", 1, { locations: ["SF", "NYC"] }), opening("B", 2, { locations: ["NYC", "SF"] })]);
   assert.equal(two.length, 1);
 });
+
+// ---------- Autopilot status words (shared by the dashboard and the side panel) ----------
+test("queue status words: the dashboard's, Paused for the paused job, Left open for parked ones", async () => {
+  const { statusLabel } = await import("../src/lib/queue-labels.js");
+  const q = { items: [], currentIndex: 0, paused: false };
+  const words = { pending: "Queued", running: "Filling", review: "Waiting for you", applied: "Applied", skipped: "Skipped", error: "Needs attention" };
+  for (const [status, word] of Object.entries(words)) assert.equal(statusLabel({ status }, q), word, status);
+  const paused = { items: [{ status: "review" }, { status: "pending" }], currentIndex: 0, paused: true };
+  assert.equal(statusLabel(paused.items[0], paused), "Paused");
+  assert.equal(statusLabel(paused.items[1], paused), "Queued", "only the current job is paused");
+  assert.equal(statusLabel({ status: "review", parked: { tabId: 3 } }, q), "Left open for you");
+  assert.equal(statusLabel({ status: "applied", parked: { tabId: 3 } }, q), "Applied");
+});

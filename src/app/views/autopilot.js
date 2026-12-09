@@ -8,11 +8,11 @@ import { fetchJobDetails } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
 import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
 import { startAutopilot } from "../autopilot-start.js";
+import { statusLabel } from "../../lib/queue-labels.js";
 
 // What's typed in the job-links box, kept across re-renders (a queue update redraws the page).
 let draft = "";
 
-const LABELS = { pending: "Queued", running: "Filling", review: "Waiting for you", applied: "Applied", skipped: "Skipped", error: "Needs attention" };
 
 export async function render(ctx) {
   // Jobs applied to since they were queued drop out (the queue's change redraws this page).
@@ -88,7 +88,7 @@ export async function render(ctx) {
                   it.summary?.missing?.length ? h("div", { class: "small need" }, "Needs you: " + it.summary.missing.slice(0, 3).join("; ")) : null
                 ),
                 parked ? h("button", { class: "btn small", onclick: () => send("queueFocus", { url: it.url }).catch((e) => toast(e.message, "err")) }, "Open tab") : null,
-                h("span", { class: "status-pill q-" + it.status }, current && q.paused ? "Paused" : current && it.status === "review" ? LABELS.review : parked ? "Left open for you" : LABELS[it.status] || it.status),
+                h("span", { class: "status-pill q-" + it.status }, statusLabel(it, q)),
                 h("button", { class: "icon-btn", "aria-label": "Remove from queue", title: "Remove", onclick: () => send("queueRemove", { url: it.url }) }, icon("x"))
               );
             }))
