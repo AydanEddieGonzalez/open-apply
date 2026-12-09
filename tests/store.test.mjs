@@ -159,6 +159,14 @@ test("listing: short description fits and matches the manifest", () => {
   assert.equal(manifest().description, short);
 });
 
+// The store takes the name from the manifest (75 characters at most). The toolbar and Chrome's menus use short_name.
+test("listing: name matches the manifest and fits", () => {
+  const name = listing().split("## Name")[1].split("\n## ")[0].trim();
+  assert.equal(manifest().name, name);
+  assert.ok(name.length <= 75, `${name.length} chars`);
+  assert.equal(manifest().short_name, "OpenApply");
+});
+
 test("listing: every permission has a justification", () => {
   const md = listing();
   const m = manifest();

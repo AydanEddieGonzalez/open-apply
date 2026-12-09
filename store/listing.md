@@ -4,7 +4,7 @@ Text to paste into the Chrome Web Store developer dashboard. tests/store.test.mj
 
 ## Name
 
-OpenApply
+OpenApply - AI Job Application Autofill, Resume Tailor & Tracker
 
 ## Short description
 
