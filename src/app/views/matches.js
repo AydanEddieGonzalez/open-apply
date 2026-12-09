@@ -3,7 +3,7 @@
 import { h, icon, menu, setChildren, pageTitle } from "../ui.js";
 import { store, jobs, go } from "../app.js";
 import { jobKey, logMatchView, STREAK_VIEWS } from "../../lib/storage.js";
-import { relevance, matchesPrefs } from "../../lib/jobs.js";
+import { relevance, matchesPrefs, groupOpenings } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail } from "./job-detail.js";
 
@@ -25,8 +25,8 @@ function list() {
   const applied = appliedMatcher(store.tracker, jobKey);
   const all = store.jobsCache?.jobs || [];
   if (state.mode === "saved") return all.filter((j) => tracked.get(jobKey(j.url))?.status === "Saved" && !applied(j));
-  return all
-    .filter((j) => !hidden.has(j.id) && !tracked.has(jobKey(j.url)) && !applied(j) && matchesPrefs(j, prefs))
+  // A role posted several times is one match (job-detail switches between its openings).
+  return groupOpenings(all.filter((j) => !hidden.has(j.id) && !tracked.has(jobKey(j.url)) && !applied(j) && matchesPrefs(j, prefs)))
     .map((j) => ({ j, s: relevance(j, prefs) }))
     .sort((a, b) => b.s - a.s || b.j.posted - a.j.posted)
     .slice(0, 300)

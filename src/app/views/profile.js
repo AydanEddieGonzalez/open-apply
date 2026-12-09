@@ -4,7 +4,7 @@
 import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
 import { openFeedbackDialog } from "../feedback-form.js";
 import { store, go } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, saveSettings, updateSettings, getSettings, getTracker, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { saveProfile, updateProfile as saveProfilePatch, saveSettings, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
 import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
@@ -1040,8 +1040,9 @@ function dataCard(ctx) {
   const card = settingsCard("data", "shield", "Data", "Everything stays in this browser. Nothing is sent to OpenApply.",
     action("Back up your data", "Your profile, tracker, and documents as a file. API keys are never included.",
       h("button", { class: "btn", onclick: async () => {
-        const tracker = await getTracker();
-        const blob = new Blob([JSON.stringify({ version: 2, profile: store.profile, tracker, documents: store.documents }, null, 2)], { type: "application/json" });
+        // As stored now, not this page's copy: answers learned on an application since it opened are kept.
+        const [tracker, profile, documents] = await Promise.all([getTracker(), getProfile(), getDocuments()]);
+        const blob = new Blob([JSON.stringify({ version: 2, profile, tracker, documents }, null, 2)], { type: "application/json" });
         h("a", { href: tempObjectUrl(blob), download: "openapply-export.json" }).click();
       } }, "Export data"),
       h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),

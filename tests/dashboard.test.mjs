@@ -182,3 +182,34 @@ test("SmartRecruiters posting from its public API, for the form and the posting 
   assert.equal(await jobs.fetchSmartRecruitersPosting("https://jobs.smartrecruiters.com/VeoliaEnvironnementSA", fake), null, "a company page isn't a posting");
   assert.equal(await jobs.fetchSmartRecruitersPosting("https://jobs.lever.co/acme/1", fake), null);
 });
+
+// ---------- Same role posted several times ----------
+const opening = (id, posted, extra = {}) => ({ id, url: `https://oclc.wd1.myworkdayjobs.com/en-US/OCLC_Careers/job/Dublin-OH--Hybrid/Software-Engineer-Intern_${id}`, title: "Software Engineer Intern", company: "OCLC", locations: ["Dublin, OH"], posted, ...extra });
+
+test("one role posted several times is one row, the newest, with every opening on it", () => {
+  const list = [
+    opening("R1", 100),
+    { id: "x", url: "https://jobs.lever.co/a/1", title: "Data Intern", company: "Acme", locations: ["NYC"], posted: 150 },
+    opening("R3", 300),
+    opening("R2", 200),
+  ];
+  const out = jobs.groupOpenings(list);
+  assert.deepEqual(out.map((j) => j.id), ["R3", "x"], "the group keeps its first place in the list");
+  assert.deepEqual(out[0].openings.map((j) => j.id), ["R3", "R2", "R1"], "newest first");
+  assert.equal(out[1].openings, undefined, "a lone posting has no list");
+  assert.equal(list[0].openings, undefined, "the cached jobs aren't changed");
+});
+
+test("openings group by company, title, and location, whatever the case and spacing", () => {
+  const out = jobs.groupOpenings([
+    opening("R1", 1),
+    opening("R2", 2, { title: "software engineer  intern ", company: "oclc" }),
+    opening("R3", 3, { locations: ["Columbus, OH"] }),
+    opening("R4", 4, { company: "Other" }),
+    opening("R5", 5, { title: "Test Engineer Intern" }),
+  ]);
+  assert.deepEqual(out.map((j) => j.openings?.length || 1), [2, 1, 1, 1]);
+  // Locations in another order are the same place.
+  const two = jobs.groupOpenings([opening("A", 1, { locations: ["SF", "NYC"] }), opening("B", 2, { locations: ["NYC", "SF"] })]);
+  assert.equal(two.length, 1);
+});

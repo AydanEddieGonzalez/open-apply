@@ -45,7 +45,9 @@ src/content/submitted.js   the one on-page pop-up: "Application sent" after a co
                            with today's count, streak, Next job / Open tracker, and a 4s close-tab countdown
 src/content/content.css    field outlines (green filled / purple AI / yellow missing) + the reveal pulse
 src/lib/jobs.js            job sources: community listings.json feeds + followed companies (public Greenhouse/Lever/Ashby
-                           APIs), description fetchers (incl. Workday CXS JSON), local relevance ranking
+                           APIs), description fetchers (incl. Workday CXS JSON), local relevance ranking,
+                           groupOpenings() (one role posted several times: one row in Jobs, Matches, and Add best
+                           matches, after filtering; job-detail's picker switches between its openings)
 src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y keywords found on your resume"
 src/lib/logos.js           company logo tiles: domain from the posting link or a name guess, DuckDuckGo icons, initials fallback
 src/lib/fit.js             quickFit(): instant local fit score (no AI); the AI score (matchScore, fast model, cached per job) replaces it
@@ -246,6 +248,8 @@ State lives in `chrome.storage.local.guide` (`getGuide`/`updateGuide`, own lock)
 - No competitor names in the listing, the pages, or the manifest.
 
 ### Storage writes
+Settings and the profile are saved by OpenApply's own pages through `storage.js`, never by message (there's no `saveSettings` / `saveProfile` handler). `getSettings` gives a web page's content script the settings without `keys`.
+
 Read-modify-write goes through `withLock` in `storage.js` (the Web Locks API, shared by the service worker and every extension page). Use `updateProfile(fn)` and `updateQueue(fn)` instead of reading, changing, and saving the whole object: a page's copy can be older than an answer the background just learned. `advanceQueue()` takes the queue lock itself, so call it after a handler's `updateQueue` finishes, never inside one.
 
 ## Commands

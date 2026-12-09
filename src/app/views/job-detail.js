@@ -109,6 +109,19 @@ function outreachMini(job) {
   );
 }
 
+// A role the company posted several times (groupOpenings in jobs.js): pick which posting to see,
+// save, or apply to. Each one is labeled by its requisition id when the link has one.
+function openingsPicker(job, show) {
+  const list = job.openings;
+  if (!list?.length || list.length < 2) return null;
+  const reqId = (url) => (String(url).split(/[?#]/)[0].match(/[_/]((?:R|REQ|JR)[-_]?\d[\w-]*)\/?$/i) || [])[1] || "";
+  const select = h("select", { class: "openings-select", "aria-label": "Which opening" },
+    list.map((j, i) => h("option", { value: String(i), selected: j.id === job.id }, [reqId(j.url) || `Opening ${i + 1}`, j.posted ? `posted ${timeAgo(j.posted)}` : ""].filter(Boolean).join(" · ")))
+  );
+  select.onchange = () => show({ ...list[Number(select.value)], openings: list });
+  return h("div", { class: "openings-row" }, h("span", { class: "muted" }, `${list.length} openings for this role, each its own application:`), select);
+}
+
 export function renderJobDetail(job, { onHide } = {}) {
   const entry = entryFor(job.url);
   const applied = entry && APPLIED_STAGES.has(entry.status) && entry.status !== "Rejected";
@@ -141,9 +154,11 @@ export function renderJobDetail(job, { onHide } = {}) {
         label: "Not interested",
         danger: true,
         onClick: async () => {
-          store.hidden = [...new Set([...store.hidden, job.id])];
+          // A role posted several times is hidden whole: every opening, not just the one showing.
+          const ids = (job.openings || [job]).map((j) => j.id);
+          store.hidden = [...new Set([...store.hidden, ...ids])];
           await setHiddenJobs(store.hidden);
-          toast("Hidden. You won't see this job again.");
+          toast(ids.length > 1 ? `Hidden, with its ${ids.length} openings. You won't see this job again.` : "Hidden. You won't see this job again.");
           onHide?.();
         },
       },
@@ -182,6 +197,7 @@ export function renderJobDetail(job, { onHide } = {}) {
     ),
     h("h1", { class: "jd-title" }, job.title),
     h("div", { class: "jd-meta" }, metaBits.join(" · ")),
+    openingsPicker(job, (other) => el.replaceWith(renderJobDetail(other, { onHide }))),
     chips,
     h("hr"),
     h("div", { class: "jd-cols" },

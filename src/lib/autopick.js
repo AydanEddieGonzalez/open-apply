@@ -1,18 +1,18 @@
 // Autopilot's "Add best matches": which jobs to score, and which to pick once scored. Pure, so the
 // dashboard does the fetching (postings, saved AI scores) and this decides.
 
-import { relevance, matchesPrefs } from "./jobs.js";
+import { relevance, matchesPrefs, groupOpenings } from "./jobs.js";
 import { jobKey } from "./storage.js";
 import { appliedMatcher } from "./tracker.js";
 
 // The jobs worth scoring: your matches (fit your preferences, not hidden, not already tracked or
-// queued, not applied to under another link), best by relevance first, at most `limit`.
+// queued, not applied to under another link), best by relevance first, at most `limit`. A role
+// posted several times counts once (its newest posting).
 export function candidates({ jobs = [], tracker = [], hidden = [], queue = [], prefs = {}, limit = 30 }) {
   const skip = new Set([...tracker.map((a) => jobKey(a.url)), ...queue.map((i) => jobKey(i.url))]);
   const hide = new Set(hidden);
   const applied = appliedMatcher(tracker, jobKey);
-  return jobs
-    .filter((j) => j?.url && !hide.has(j.id) && !skip.has(jobKey(j.url)) && !applied(j) && matchesPrefs(j, prefs))
+  return groupOpenings(jobs.filter((j) => j?.url && !hide.has(j.id) && !skip.has(jobKey(j.url)) && !applied(j) && matchesPrefs(j, prefs)))
     .map((j) => ({ j, r: relevance(j, prefs) }))
     .sort((a, b) => b.r - a.r || (b.j.posted || 0) - (a.j.posted || 0))
     .slice(0, limit)

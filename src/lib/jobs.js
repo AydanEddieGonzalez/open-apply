@@ -226,6 +226,26 @@ export async function loadJobs({ settings, profile, force = false }) {
   return cache;
 }
 
+// One role a company posted several times (OCLC lists eight "Software Engineer Intern" jobs in
+// Dublin, OH, one per team): one row, the newest posting, with every posting in `openings`
+// (newest first) so the job page can switch between them. Lone postings come back as they are.
+// The group takes the place of its first member; the jobs passed in aren't changed.
+const squash = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+const openingKey = (j) => [squash(j.company), squash(j.title), (j.locations || []).map(squash).sort().join("|")].join("\u0001");
+export function groupOpenings(list) {
+  const groups = new Map();
+  for (const j of list) {
+    const k = openingKey(j);
+    if (groups.has(k)) groups.get(k).push(j);
+    else groups.set(k, [j]);
+  }
+  return [...groups.values()].map((g) => {
+    if (g.length === 1) return g[0];
+    const openings = [...g].sort((a, b) => (b.posted || 0) - (a.posted || 0));
+    return { ...openings[0], openings };
+  });
+}
+
 const detailCache = new Map();
 
 // { html, salary?, locations? } or null when the posting isn't on a supported ATS.

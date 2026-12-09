@@ -1,8 +1,6 @@
 import {
   getSettings,
-  saveSettings,
   getProfile,
-  saveProfile,
   updateProfile,
   getJobArtifacts,
   saveJobArtifacts,
@@ -257,19 +255,15 @@ async function removeSensitiveAnswers() {
 // ---------------- Message router ----------------
 
 const handlers = {
-  async getSettings() {
-    return getSettings();
-  },
-  async saveSettings({ settings }) {
-    await saveSettings(settings);
-    return { ok: true };
+  // A web page's content script gets the settings without the API keys: it never uses them, and the
+  // page's renderer is the least trusted place they could be. OpenApply's own pages get them all.
+  // (Settings and the profile are saved by the dashboard itself, through storage.js, never by message.)
+  async getSettings(_msg, sender) {
+    const settings = await getSettings();
+    return isExtensionPage(sender) ? settings : { ...settings, keys: {} };
   },
   async getProfile() {
     return getProfile();
-  },
-  async saveProfile({ profile }) {
-    await saveProfile(profile);
-    return { ok: true };
   },
   async testKey() {
     const settings = await getSettings();
@@ -288,14 +282,7 @@ const handlers = {
 
   // Job info is saved on the job page so the apply page (often a different URL) can reuse it.
   async saveJob({ url, job }) {
-    const current = await getJobArtifacts(url);
-    const merged = { ...(current.job || {}) };
-    for (const [k, v] of Object.entries(job || {})) {
-      if (v && (!merged[k] || (k === "description" && v.length > (merged[k] || "").length))) merged[k] = v;
-    }
-    Object.assign(merged, await atsPosting(url, merged));
-    await saveJobArtifacts(url, { job: merged });
-    return merged;
+    return mergeJob(url, job);
   },
   async getJob({ url }) {
     return (await getJobArtifacts(url)).job || null;
@@ -421,7 +408,7 @@ const handlers = {
       const hash = resumeHash(profile);
       if (!force && art.match?.score != null && art.match.resumeHash === hash) return art.match;
       job = await mergeJob(url, job);
-      const raw = await completeJSON({ settings, ...matchScorePrompt({ profile, job }), maxTokens: 800, fast: true });
+      const raw = (await completeJSON({ settings, ...matchScorePrompt({ profile, job }), maxTokens: 800, fast: true })) || {};
       // Models sometimes return a single string instead of a list; never slice a string into characters.
       const list = (x) => (Array.isArray(x) ? x : x ? [x] : []).map(String).filter((s) => s.trim()).slice(0, 3);
       const match = {
@@ -451,7 +438,7 @@ const handlers = {
     const art = await getJobArtifacts(url);
     const res = await completeJSON({ settings, ...answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText }), maxTokens: 4000, effort: "low" });
     // Eligibility answers the AI made up are dropped: those are left for the user (prompts.js).
-    return { answers: withoutGuessedEligibility(Array.isArray(res.answers) ? res.answers : [], questions) };
+    return { answers: withoutGuessedEligibility(Array.isArray(res?.answers) ? res.answers : [], questions) };
   },
 
   // Common questions: the user's saved answer for each form question, by field id.
@@ -554,7 +541,7 @@ const handlers = {
   async outreachFind({ url, job }) {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
     if (!(await trackedApp(url))) {
-      await upsertApplication({ url, title: job?.title, company: job?.company, status: "Saved" });
+      await upsertApplication({ url, ...jobNames(job), status: "Saved" });
       broadcast({ type: "trackerChanged" });
     }
     const app = await trackedApp(url);
@@ -669,7 +656,7 @@ const handlers = {
     // A tab opened with the dashboard's Apply fills too, but never submits ("apply" mode).
     const parkedHere = tabId != null && !!parkedItem(queue, sender);
     const autoRun = inQueue || (tabId != null && (parkedHere || (await isApplyTab(tabId))) ? "apply" : false);
-    return { autoRun, settings: await getSettings() };
+    return { autoRun };
   },
   // The dashboard's Apply: the tab was just created (at about:blank, so this mark lands before any
   // page asks "should I fill?"), then goes to the job.
@@ -704,7 +691,7 @@ const handlers = {
   },
   async submitted({ url, job }, sender) {
     if (sender.tab?.id != null) await updateSessionMap("pendingSubmits", (m) => delete m[sender.tab.id]);
-    await upsertApplication({ url, title: job?.title, company: job?.company, status: "Applied", appliedAt: Date.now() }, { userMove: true });
+    await upsertApplication({ url, ...jobNames(job), status: "Applied", appliedAt: Date.now() }, { userMove: true });
     const queue = await updateQueue((q) => {
       const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
       if (item) {
@@ -781,10 +768,10 @@ const handlers = {
   // fieldsMissing: required fields left empty. summary.missing also lists notes that aren't fields
   // (an AI or cover letter failure), which don't stop a run.
   async filled({ url, job, summary, continuing = false, fieldsMissing }, sender) {
-    const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(url));
-    // Filling never moves a job's stage; a new one starts as Saved (filledAt marks it as worked on).
-    const status = existing?.status || "Saved";
-    await upsertApplication({ url, title: job?.title, company: job?.company, status, filledAt: Date.now() }, { userMove: true });
+    // Filling never moves a job's stage, so no status is sent (read here, outside the tracker lock, it
+    // could undo a move the inbox check made meanwhile); a new one starts as Saved (filledAt marks it
+    // as worked on).
+    await upsertApplication({ url, ...jobNames(job), filledAt: Date.now() }, { userMove: true });
     // "Move on when a job needs me": a job left with required fields empty stays in its tab, and the
     // run goes on in a new one. Never one the run goes on with: it may still submit it.
     const blocked = fieldsMissing ?? summary?.missing?.length ?? 0;
@@ -1122,13 +1109,22 @@ async function ensureInjected(tabId, url) {
 }
 
 // True when the manifest's content scripts already run on this URL. Read from the manifest itself
-// so it can't drift from the "matches" list.
+// so it can't drift from the "matches" list. Matched like Chrome does: a "*." host is that domain or
+// any subdomain (never a "*" that runs on into the path), and "*" in the path is anything.
 let contentMatchers = null;
-function isSupportedHost(url) {
+const escapeRe = (s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+function matchPattern(pattern) {
+  const parts = pattern.match(/^([^:]+):\/\/([^/]*)(\/.*)$/);
+  if (!parts) return /^$/; // "<all_urls>" and the like: no job site is recognized by it
+  const [, scheme, host, path] = parts;
+  const hostRe = host === "*" ? "[^/]+" : host.startsWith("*.") ? "([^/]+\\.)?" + escapeRe(host.slice(2)) : escapeRe(host);
+  return new RegExp("^" + escapeRe(scheme) + ":\\/\\/" + hostRe + path.split("*").map(escapeRe).join(".*") + "$");
+}
+export function isSupportedHost(url) {
   contentMatchers ||= chrome.runtime
     .getManifest()
     .content_scripts.flatMap((c) => c.matches)
-    .map((m) => new RegExp("^" + m.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"));
+    .map(matchPattern);
   return contentMatchers.some((re) => re.test(url));
 }
 
@@ -1379,8 +1375,18 @@ async function mergeJob(url, job) {
     if (v && (!merged[k] || (k === "description" && v.length > (merged[k] || "").length))) merged[k] = v;
   }
   Object.assign(merged, await atsPosting(url, merged));
-  if (Object.keys(merged).length) await saveJobArtifacts(url, { job: merged });
+  // Every page load and side panel look asks: only new info is written (the record holds the PDFs).
+  if (JSON.stringify(merged) !== JSON.stringify(saved)) await saveJobArtifacts(url, { job: merged });
   return merged;
+}
+
+// A job's title and company for a tracker entry, only the ones known: an empty one would replace a
+// name the entry already has.
+function jobNames(job) {
+  const out = {};
+  if (job?.title) out.title = job.title;
+  if (job?.company) out.company = job.company;
+  return out;
 }
 
 // The font family of the user's uploaded resume, so the PDFs OpenApply makes match it.
@@ -1398,6 +1404,8 @@ export function contentUrl(sender = {}) {
   const url = sender.url || sender.tab?.url || "";
   return sender.tab && /^https:\/\//.test(url) ? url : "";
 }
+// The message comes from one of OpenApply's own pages (the dashboard, side panel), not a web page.
+const isExtensionPage = (sender = {}) => String(sender.url || "").startsWith(chrome.runtime.getURL("")) || (!sender.tab && !sender.url);
 // Throws unless the message comes from one of OpenApply's own pages (the dashboard, side panel).
 export function extensionPageOnly(sender = {}) {
   const origin = chrome.runtime.getURL("");

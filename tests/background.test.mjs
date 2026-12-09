@@ -921,3 +921,86 @@ test("the running queue's tab keeps its panel when a job leaves the job sites", 
   for (const f of bootUpdated) await f(10, { url: "https://acme.com/x" }, { id: 10, url: "https://acme.com/x" });
   assert.ok(panelCalls.some((c) => c.tabId === 10 && c.enabled === false));
 });
+
+// ---------- Code review fixes (Dec 2026) ----------
+test("a fill or submit without the job's title never wipes the tracker's title and company", async () => {
+  const url = "https://boards.greenhouse.io/acme/jobs/5";
+  store.tracker = [{ url, title: "Data Intern", company: "Acme", status: "Saved", history: [] }];
+  await send({ type: "filled", url, job: {}, summary: { missing: [] } }, { tab: { id: 3 } });
+  let row = (await send({ type: "getTracker" }))[0];
+  assert.equal(row.title, "Data Intern");
+  assert.equal(row.company, "Acme");
+  assert.equal(row.status, "Saved", "filling never moves the stage");
+  await send({ type: "submitted", url, job: { title: "", company: "" } }, { tab: { id: 3 } });
+  row = (await send({ type: "getTracker" }))[0];
+  assert.equal(row.title, "Data Intern");
+  assert.equal(row.company, "Acme");
+  assert.equal(row.status, "Applied");
+  // A job filled for the first time still starts as Saved.
+  await send({ type: "filled", url: "https://jobs.lever.co/acme/1", job: {}, summary: { missing: [] } }, { tab: { id: 3 } });
+  assert.equal((await send({ type: "getTracker" })).find((a) => a.url.includes("lever")).status, "Saved");
+});
+
+test("a fill doesn't undo a stage the inbox check moved the job to meanwhile", async () => {
+  const url = "https://boards.greenhouse.io/acme/jobs/6";
+  store.tracker = [{ url, title: "Eng", company: "Acme", status: "Interviewing", aiChecks: [{ at: 1 }], history: [] }];
+  await send({ type: "filled", url, job: { title: "Eng" }, summary: { missing: [] } }, { tab: { id: 3 } });
+  const row = (await send({ type: "getTracker" }))[0];
+  assert.equal(row.status, "Interviewing");
+  assert.equal(row.aiChecks.length, 1, "the AI's move stays undoable");
+});
+
+test("API keys never reach a web page's content script", async () => {
+  store.settings = { ...SETTINGS, autoConsent: true };
+  const page = { tab: { id: 4, url: "https://boards.greenhouse.io/acme/jobs/1" }, url: "https://boards.greenhouse.io/acme/jobs/1" };
+  const s = await send({ type: "getSettings" }, page);
+  assert.equal(s.autoConsent, true, "the behavior settings still come through");
+  assert.deepEqual(Object.values(s.keys).filter(Boolean), [], "no key");
+  assert.equal((await send({ type: "contentReady", url: page.url }, page)).settings, undefined);
+  // OpenApply's own pages (the side panel checks a key is set) still get them.
+  assert.equal((await send({ type: "getSettings" }, { url: "chrome-extension://x/src/sidepanel/sidepanel.html" })).keys.anthropic, "k");
+  assert.equal((await send({ type: "getSettings" }, { tab: { id: 5 }, url: "chrome-extension://x/src/app/app.html" })).keys.anthropic, "k");
+});
+
+test("a web page can't overwrite settings or the profile through the message router", async () => {
+  store.settings = SETTINGS;
+  const page = { tab: { id: 4, url: "https://evil.example/" }, url: "https://evil.example/" };
+  // No such messages: the dashboard saves through storage.js itself.
+  assert.equal(messageListener({ type: "saveSettings", settings: { ...SETTINGS, autoSubmit: true } }, page, () => {}), false);
+  assert.equal(messageListener({ type: "saveProfile", profile: { firstName: "X" } }, page, () => {}), false);
+  assert.equal(store.settings.autoSubmit, undefined);
+  assert.equal(store.profile, undefined);
+});
+
+test("supported hosts follow Chrome's match patterns: a job site's address inside another URL doesn't count", () => {
+  assert.equal(bg.isSupportedHost("https://nvidia.wd5.myworkdayjobs.com/en-US/External/job/1"), true);
+  assert.equal(bg.isSupportedHost("https://myworkdayjobs.com/x"), true, "*. also matches the bare domain");
+  assert.equal(bg.isSupportedHost("https://acme.oraclecloud.com/hcmUI/CandidateExperience/en/sites/1"), true);
+  assert.equal(bg.isSupportedHost("https://acme.com/careers?src=x.myworkdayjobs.com/"), false);
+  assert.equal(bg.isSupportedHost("https://acme.com/r/https://nvidia.wd5.myworkdayjobs.com/en-US/job/1"), false);
+  assert.equal(bg.isSupportedHost("https://acme.com/a.oraclecloud.com/hcmUI/CandidateExperience/x"), false);
+  assert.equal(bg.isSupportedHost("https://evilmyworkdayjobs.com/x"), false);
+});
+
+test("an AI answer of null gives a clear error, not a crash", async () => {
+  store.settings = SETTINGS;
+  store.profile = { resumeText: "Jane Doe\n## Experience\n- Built things" };
+  reply("null");
+  await assert.rejects(send({ type: "matchScore", url: "https://jobs.lever.co/a/2", job: { title: "Eng", description: "x" } }), /didn't return a score/);
+  const res = await send({ type: "answerQuestions", url: "https://jobs.lever.co/a/2", job: { title: "Eng" }, questions: [{ id: "q1", question: "Why us?" }] });
+  assert.deepEqual(res.answers, []);
+});
+
+test("saving a job's info that hasn't changed doesn't rewrite its record", async () => {
+  const url = "https://jobs.lever.co/acme/7";
+  const job = { title: "Eng", company: "Acme", description: "Build things" };
+  await send({ type: "saveJob", url, job });
+  const key = "job:jobs.lever.co/acme/7";
+  store[key].updatedAt = 1;
+  await send({ type: "saveJob", url, job });
+  await send({ type: "saveJob", url, job: { title: "Eng" } });
+  assert.equal(store[key].updatedAt, 1, "nothing new: no write");
+  await send({ type: "saveJob", url, job: { ...job, location: "Remote" } });
+  assert.equal(store[key].job.location, "Remote");
+  assert.notEqual(store[key].updatedAt, 1);
+});

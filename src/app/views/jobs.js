@@ -3,7 +3,7 @@
 import { h, icon, companyLogo, timeAgo, locationLabel, menu, toast, pageTitle } from "../ui.js";
 import { store, jobs } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
-import { relevance, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
+import { relevance, groupOpenings, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail, trackPayload } from "./job-detail.js";
 import { send } from "../ui.js";
@@ -54,6 +54,8 @@ function filtered() {
     }
     return true;
   });
+  // After the filters, so a hidden or applied posting leaves its group, not the whole role.
+  out = groupOpenings(out);
   if (state.sort === "relevant") {
     out = out.map((j) => ({ j, s: relevance(j, prefs) })).sort((a, b) => b.s - a.s || b.j.posted - a.j.posted).map((x) => x.j);
   }
@@ -179,7 +181,7 @@ export async function render() {
           h("div", { class: "jr-title" }, j.title),
           h("div", { class: "jr-company" }, j.company),
           h("div", { class: "jr-meta" }, [locationLabel(j.locations), j.type].filter(Boolean).join(" · ")),
-          h("div", { class: "jr-meta small" }, [entry && entry.status !== "Saved" ? entry.status : "", j.posted ? `Posted ${timeAgo(j.posted)}` : ""].filter(Boolean).join(" · "))
+          h("div", { class: "jr-meta small" }, [entry && entry.status !== "Saved" ? entry.status : "", j.posted ? `Posted ${timeAgo(j.posted)}` : "", j.openings ? `${j.openings.length} openings` : ""].filter(Boolean).join(" · "))
         ),
         bm
       );

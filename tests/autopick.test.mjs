@@ -38,3 +38,9 @@ test("the best n at or above the minimum fit, best first; unscored jobs are left
   assert.deepEqual(pickBest(scored, { n: 10, min: 70 }).map((p) => p.job.id), ["2", "4", "5"]);
   assert.deepEqual(pickBest(scored, { n: 10, min: 90 }), []);
 });
+
+test("a role posted several times takes one place in the pool, not one per posting", () => {
+  const same = (id, posted) => ({ id, url: `https://jobs.lever.co/acme/${id}`, title: "Software Engineer Intern", company: "Acme", locations: ["NYC"], type: "Internship", category: "Software", posted });
+  const pool = candidates({ jobs: [same("1", 1), same("2", 3), same("3", 2)], limit: 10 });
+  assert.deepEqual(pool.map((j) => j.id), ["2"], "the newest posting");
+});
