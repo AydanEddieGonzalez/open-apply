@@ -8,7 +8,7 @@ OpenApply is a Manifest V3 Chrome extension: an open-source, bring-your-own-API-
 
 It autofills job applications from a saved profile. It also tailors the resume per job with AI and uploads it as a PDF, answers custom questions with AI, writes cover letters, scores job fit, runs a queue of jobs (auto-apply), and tracks applications. AI providers: Anthropic, OpenAI, Gemini, called directly from the browser with the user's own key. There's no backend server.
 
-**Status:** v0.1.0. It's built and passes unit tests plus a Playwright e2e test against mock Greenhouse and Lever pages with a mocked Anthropic API. **It has not been tested yet against live job sites or with real API keys.** That's the top priority.
+**Status:** v0.2.0. It's built and passes unit tests plus a Playwright e2e test against mock Greenhouse and Lever pages with a mocked Anthropic API. **It has not been tested yet against live job sites or with real API keys.** That's the top priority.
 
 ## Non-negotiable product rules
 

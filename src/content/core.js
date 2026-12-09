@@ -2,7 +2,7 @@
 // so everything hangs off a single global namespace.
 (() => {
   if (window.OA) return;
-  const OA = (window.OA = { adapters: [], version: "0.1.0" });
+  const OA = (window.OA = { adapters: [], version: "0.2.0" });
 
   OA.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
