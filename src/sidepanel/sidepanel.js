@@ -338,6 +338,8 @@ async function refresh() {
     return;
   }
   current.info = info;
+  // The Now card's Continue / Submit depends on this page (last step or not): draw it again now.
+  renderQueue();
   current.url = info.url || tab.url;
   const labels = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday (beta)", generic: "Generic site" };
   const site = labels[info.adapter] || info.adapter;
@@ -668,22 +670,33 @@ async function renderQueue() {
   ul.innerHTML = "";
   if (!q.items.length) ul.innerHTML = `<li class="empty">No jobs queued. Paste links below to line some up.</li>`;
   q.items.forEach((item, idx) => {
-    const li = el("li", (q.running || q.paused) && idx === q.currentIndex ? "current" : "");
+    const isCurrent = (q.running || q.paused) && idx === q.currentIndex;
+    const li = el("li", isCurrent ? "current" : "");
     const body = el("div", "body");
     const top = el("div", "top");
-    const a = Object.assign(el("a", "", item.title || item.url), { href: item.url, target: "_blank" });
+    const a = el("span", "title", item.title || item.url);
+    // Any job not done yet (a skipped one, say) can be gone back to: a click makes it the current job.
+    if (!isCurrent && item.status !== "applied") {
+      li.classList.add("go");
+      li.tabIndex = 0;
+      li.setAttribute("role", "button");
+      li.title = item.parked ? "Go to its tab" : "Go to this job";
+      li.onclick = () => goToJob(q, item);
+      li.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), goToJob(q, item));
+    }
     const right = el("span", "row tight");
     if (scores[item.url] != null) right.append(scoreChip(scores[item.url]));
     right.append(el("span", "pill " + item.status, statusLabel(item, q)));
     if (item.parked && item.status !== "applied") {
       const open = el("button", "btn small", "Open tab");
-      open.onclick = () => send("queueFocus", { url: item.url }).catch((e) => queueError(e.message));
+      open.onclick = (e) => (e.stopPropagation(), send("queueFocus", { url: item.url }).catch((err) => queueError(err.message)));
       right.append(open);
     }
     const x = el("button", "x close", "×");
     x.title = "Remove from queue";
     x.setAttribute("aria-label", "Remove from queue");
-    x.onclick = async () => {
+    x.onclick = async (e) => {
+      e.stopPropagation(); // not a click on the row
       await send("queueRemove", { url: item.url });
       renderQueue();
     };
@@ -695,6 +708,19 @@ async function renderQueue() {
     li.append(avatar(item.company || item.title || "?", item.company ? item.url : ""), body);
     ul.append(li);
   });
+}
+
+// A row's click: Autopilot goes to that job now. A job left open in its own tab goes to that tab.
+// Leaving a page you were working on (paused, or waiting for you) asks first: what's filled there is lost.
+function goToJob(q, item) {
+  queueError("");
+  if (item.parked) return send("queueFocus", { url: item.url }).catch((e) => queueError(e.message));
+  const active = q.running || q.paused;
+  const current = active && q.items[q.currentIndex];
+  if (current && (q.paused || current.status === "review") && !confirm(`Leave "${current.title || "the current job"}" for this one? What's filled on that page won't be kept.`)) return;
+  if (active) return send("queueGoTo", { url: item.url }).then(renderQueue).catch((e) => queueError(e.message));
+  // No run going: start one at this job (the click makes the run's tab and opens its panel).
+  startAutopilot(send, { startAt: item.url, onError: (m) => queueError("Couldn't start Autopilot: " + m) });
 }
 
 const scoreChip = (score) => el("span", "score-chip" + (score >= 75 ? " good" : score >= 50 ? " mid" : " low"), String(score));

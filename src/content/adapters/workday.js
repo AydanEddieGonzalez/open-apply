@@ -196,6 +196,29 @@ OA.registerAdapter({
   // matching result and press Enter, but only once the site shows it highlighted (aria-selected /
   // aria-activedescendant); without that marker the arrows are blind and Enter could add a different
   // result, so the result is pressed instead. Each only while the last one didn't take.
+  // A list of values for one search-and-pick box (Workday's skills): each is searched and picked in
+  // turn, which takes a while, so the side panel shows how far along it is, and a Pause stops it
+  // between values. report says how it went: which values this site's catalog didn't have.
+  async addPromptValues(inp, wrap, values, name = "Skills") {
+    const list = values.slice(0, 25);
+    let added = 0;
+    const missed = [];
+    let paused = false;
+    for (const [n, v] of list.entries()) {
+      if (OA.stopRun) {
+        paused = true;
+        break;
+      }
+      if (list.length > 3) OA.progress?.(`Adding ${name.toLowerCase()}: ${n + 1} of ${list.length}…`);
+      if (await this.addPromptValue(inp, wrap, v, { strict: values.length > 1 })) added++;
+      else missed.push(v);
+    }
+    const report = `${name}: added ${added} of ${list.length}` +
+      (paused ? ". Paused before the rest" : "") +
+      (missed.length ? `. Not found here: ${missed.slice(0, 6).join(", ")}${missed.length > 6 ? "…" : ""}` : "");
+    return { added, report };
+  },
+
   async addPromptValue(inp, wrap, value, { strict = false } = {}) {
     // strict: the same skill, never a different one that starts the same ("React" is not
     // "React Native", "Java" is not "Java EE"). Adding those would claim a skill the user doesn't have.
@@ -456,20 +479,9 @@ OA.registerAdapter({
         // each is typed, searched with Enter, and its matching result picked.
         apply: async (value) => {
           const values = Array.isArray(value) ? value : [value];
-          let added = 0;
-          const missed = [];
-          const list = values.slice(0, 25);
           const name = label.replace(/^\s*type to add\s*/i, "").replace(/\s*\*\s*$/, "") || "Skills";
-          for (const [n, v] of list.entries()) {
-            // A long list takes a while (each one is searched): the side panel shows how far along it is.
-            if (list.length > 3) OA.progress?.(`Adding ${name.toLowerCase()}: ${n + 1} of ${list.length}…`);
-            if (await this.addPromptValue(inp, wrap, v, { strict: values.length > 1 })) added++;
-            else missed.push(v);
-          }
-          // A list says how it went in the side panel: which skills this site's catalog didn't have.
-          if (values.length > 1) {
-            field.report = `${name}: added ${added} of ${list.length}` + (missed.length ? `. Not found here: ${missed.slice(0, 6).join(", ")}${missed.length > 6 ? "…" : ""}` : "");
-          }
+          const { added, report } = await this.addPromptValues(inp, wrap, values, name);
+          if (values.length > 1) field.report = report;
           return added > 0;
         },
         hasValue: () => this.pickCount(wrap, inp) > 0,
@@ -490,7 +502,8 @@ OA.registerAdapter({
       key: "experience",
       label: "Work experience",
       heading: /^work experience$/i,
-      container: "[data-automation-id='workExperienceSection']",
+      // Live tenants: a role=group named by its h4 ("Work-Experience-section"); older ones: an automation id.
+      container: "[role='group'][aria-labelledby='Work-Experience-section'], [data-automation-id='workExperienceSection']",
       anchor: "input[data-automation-id='jobTitle'], input[id$='--jobTitle']",
       add: /^add( another)?$/i,
       settle: 600,
@@ -510,13 +523,15 @@ OA.registerAdapter({
       key: "education",
       label: "Education",
       heading: /^education$/i,
-      container: "[data-automation-id='educationSection']",
+      container: "[role='group'][aria-labelledby='Education-section'], [data-automation-id='educationSection']",
       anchor: "[data-automation-id='formField-schoolItem'], [data-automation-id='formField-school'], input[id$='--schoolName']",
       add: /^add( another)?$/i,
       settle: 600,
       fields: [
-        { value: "school", path: "[data-automation-id='formField-schoolItem'] input", method: "prompt" },
-        { value: "school", path: "[data-automation-id='formField-school'] input, input[id$='--schoolName']", label: /school|university/i },
+        // Live tenants: School is a search-and-pick box (formField-school holding a multiSelectContainer);
+        // typed text alone is never a value there. Only a plain School box takes the name as text.
+        { value: "school", path: "[data-automation-id='formField-schoolItem'] input, [data-automation-id='formField-school'] [data-automation-id='multiSelectContainer'] input", method: "prompt" },
+        { value: "school", path: "[data-automation-id='formField-school'] input:not([data-automation-id='multiSelectContainer'] input), input[id$='--schoolName']", label: /school|university/i },
         { value: "degree", path: "[data-automation-id='formField-degree'] button[aria-haspopup='listbox'], button[id$='--degree']", method: "listbox" },
         { value: "major", path: "[data-automation-id='formField-fieldOfStudy'] input", method: "prompt" },
         { value: "gpa", path: "[data-automation-id='formField-gradeAverage'] input, input[id$='--gradeAverage']", label: /gpa|grade average/i },
@@ -530,7 +545,7 @@ OA.registerAdapter({
       label: "Websites",
       items: (p) => OA.profileWebsites(p),
       heading: /^websites$/i,
-      container: "[data-automation-id='websiteSection'], [data-automation-id='websitesSection']",
+      container: "[role='group'][aria-labelledby='Websites-section'], [data-automation-id='websiteSection'], [data-automation-id='websitesSection']",
       anchor: "input[data-automation-id='website'], input[id$='--url'], input[type='url'], input[type='text']",
       add: /^add( another)?$/i,
       settle: 600,

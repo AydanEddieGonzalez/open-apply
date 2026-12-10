@@ -631,6 +631,100 @@ document.getElementById("add").onclick = () => setTimeout(() => {
 }, 150);
 </script></body></html>""")
 
+# Workday "My Experience" as live tenants draw it (structure seen on a live page, Dec 2026; made-up
+# data): each section is a role=group named by its h4 (aria-labelledby "Work-Experience-section"),
+# entries are role=group panels ("Work Experience 1") with ids like workExperience-12--jobTitle, and
+# each section's own button is data-automation-id="add-button" ("Add", then "Add Another"). School is
+# a search-and-pick box and Degree a listbox button; like Workday, only their React handlers count.
+WD_EXP_LIVE = """<!doctype html><html><head><title>Workday</title></head><body>
+<div data-automation-id="applyFlowPage">
+<div data-automation-id="progressBarActiveStep">My Experience</div>
+<div data-automation-id="applyFlowMyExpPage">
+  <div role="group" aria-labelledby="Work-Experience-section"><h4 id="Work-Experience-section">Work Experience</h4>
+    <div class="panels"></div>
+    <div><div><div><button type="button" data-automation-id="add-button">Add</button></div></div></div></div>
+  <div data-automation-id="smartDivider"></div>
+  <div role="group" aria-labelledby="Education-section"><h4 id="Education-section">Education</h4>
+    <div class="panels"></div>
+    <div><div><div><button type="button" data-automation-id="add-button">Add</button></div></div></div></div>
+</div>
+<div data-automation-id="pageFooter"><button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button></div>
+</div>
+<script>
+let uid = 11;
+const SCHOOLS = ["UC Berkeley", "UC Davis", "De Anza College", "Berkeley City College"];
+const DEGREES = ["High School Diploma", "Associate's Degree", "Bachelor's Degree", "Master's Degree"];
+const WORK = (id, n) => `<div role="group" aria-labelledby="Work-Experience-${n}-panel"><div><h5 id="Work-Experience-${n}-panel">Work Experience ${n}</h5></div>
+  <div data-fkit-id="workExperience-${id}--null">
+  <div data-automation-id="formField-jobTitle"><label for="workExperience-${id}--jobTitle"><span>Job Title<abbr aria-hidden="true">*</abbr></span></label><div><input type="text" id="workExperience-${id}--jobTitle" name="jobTitle" aria-required="true"></div></div>
+  <div data-automation-id="formField-companyName"><label for="workExperience-${id}--companyName"><span>Company<abbr aria-hidden="true">*</abbr></span></label><div><input type="text" id="workExperience-${id}--companyName" name="companyName" aria-required="true"></div></div>
+  <div data-automation-id="formField-roleDescription"><label for="workExperience-${id}--roleDescription">Role Description</label><div><textarea id="workExperience-${id}--roleDescription"></textarea></div></div>
+  </div></div>`;
+const EDU = (id, n) => `<div role="group" aria-labelledby="Education-${n}-panel"><div><h5 id="Education-${n}-panel">Education ${n}</h5></div>
+  <div data-fkit-id="education-${id}--null">
+  <div data-automation-id="formField-school"><label for="education-${id}--school"><span>School or University<abbr aria-hidden="true">*</abbr></span></label>
+    <div data-automation-id="multiSelectContainer"><div data-automation-id="multiselectInputContainer"><input id="education-${id}--school" placeholder="Search" aria-required="true" autocomplete="off"></div></div>
+    <div class="opts"></div><div class="sel"></div></div>
+  <div data-automation-id="formField-degree"><label for="education-${id}--degree"><span>Degree<abbr aria-hidden="true">*</abbr></span></label>
+    <div><button aria-haspopup="listbox" type="button" id="education-${id}--degree" aria-label="Degree Select One Required">Select One</button></div></div>
+  </div></div>`;
+const row = (text, onPick) => {
+  const o = document.createElement("div");
+  o.setAttribute("data-automation-id", "promptOption");
+  o.setAttribute("role", "option");
+  o.textContent = text;
+  o.__reactProps$mock = { onClick: onPick };
+  return o;
+};
+function wireSchool(panel) {
+  const input = panel.querySelector("[id$='--school']");
+  const opts = panel.querySelector(".opts"), sel = panel.querySelector(".sel");
+  let typed = "";
+  input.__reactProps$mock = {
+    onChange: (e) => { typed = e.target.value; },
+    onKeyDown: (e) => {
+      if (e.key !== "Enter") return;
+      const q = typed.trim().toLowerCase();
+      opts.innerHTML = "";
+      const hits = SCHOOLS.filter((s) => q && s.toLowerCase().includes(q));
+      for (const s of hits) opts.appendChild(row(s, () => { sel.innerHTML = '<div data-automation-id="selectedItem">' + s + "</div>"; opts.innerHTML = ""; input.value = ""; }));
+      if (!hits.length) opts.appendChild(row("No Items.", () => {}));
+    },
+  };
+}
+function wireDegree(panel) {
+  const btn = panel.querySelector("[id$='--degree']");
+  btn.onclick = () => {
+    if (document.querySelector("[role=listbox].menu")) return;
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "listbox");
+    menu.className = "menu";
+    for (const d of DEGREES) {
+      const o = document.createElement("div");
+      o.setAttribute("role", "option");
+      o.textContent = d;
+      const choose = () => { btn.textContent = d; menu.remove(); };
+      o.onclick = (e) => e.isTrusted && choose();
+      o.__reactProps$mock = { onClick: choose };
+      menu.appendChild(o);
+    }
+    document.body.appendChild(menu);
+  };
+}
+document.querySelectorAll("[data-automation-id=add-button]").forEach((btn) => {
+  const group = btn.closest("[role=group][aria-labelledby$='-section']");
+  const edu = group.getAttribute("aria-labelledby") === "Education-section";
+  btn.onclick = () => setTimeout(() => {
+    const panels = group.querySelector(".panels");
+    const n = panels.children.length + 1;
+    panels.insertAdjacentHTML("beforeend", (edu ? EDU : WORK)(uid++, n));
+    if (edu) { wireSchool(panels.lastElementChild); wireDegree(panels.lastElementChild); }
+    btn.textContent = "Add Another";
+  }, 150);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelector("[role=listbox].menu")?.remove(); });
+</script></body></html>"""
+
 NOW = int(time.time())
 LISTINGS = [
     {"id": "gx-7", "company_name": "Globex", "title": "Machine Learning Intern", "active": True, "is_visible": True,
@@ -691,6 +785,7 @@ PAGES = {
     "/External/job/Remote/Spa_R2": WD_SPA,
     "/External/job/Remote/Info_R3/apply": WD_INFO,
     "/External/job/Remote/Exp_R4/apply": WD_EXP,
+    "/External/job/Remote/ExpLive_R6/apply": WD_EXP_LIVE,
     "/External/job/Remote/Acct_R7/apply": WD_ACCOUNT_TERMS,
     "/External/job/Remote/Acct_R8/apply": WD_ACCOUNT_PLAIN,
     "/External/job/Remote/Acct_R9/apply": WD_ACCOUNT_PLAIN,
@@ -2152,6 +2247,17 @@ def main():
         check(any(n.startswith("Skills: added") for n in notes), f"skills report for the side panel ({notes})")
         exp.close()
 
+        # The same step as live tenants draw it: sections named by role=group + h4, one "add-button" per section.
+        live, res = fill("https://acme.wd5.myworkdayjobs.com/External/job/Remote/ExpLive_R6/apply")
+        live.wait_for_timeout(500)
+        jobs_live = live.eval_on_selector_all("[id$='--jobTitle']", "els => els.map(e => e.value)")
+        check(jobs_live == ["ML Intern", "Tutor"], f"workday live layout: a Work Experience entry added and filled per job ({jobs_live})")
+        schools = live.eval_on_selector_all("[data-automation-id=formField-school] [data-automation-id=selectedItem]", "els => els.map(e => e.textContent)")
+        degrees = live.eval_on_selector_all("[id$='--degree']", "els => els.map(e => e.textContent)")
+        check(schools == ["UC Berkeley", "De Anza College"] and degrees == ["Bachelor's Degree", "Associate's Degree"],
+              f"workday live layout: an Education entry per school, the school searched and picked ({schools}, {degrees})")
+        live.close()
+
         # Submit application on Workday's Review step: the submit is logged (tracker, "Application sent"
         # pop-up) whether Workday confirms in a dialog over the page or on a page that draws late.
         def wd_submit(url):
@@ -2571,6 +2677,28 @@ def main():
         check(ac.eval_on_selector("#consent", "e => e.checked && !e.closest('.oa-missing')"), "auto-consent on: the 'I certify' box is ticked, not left as missing")
         sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, autoConsent: false } }); }")
         ac.close()
+        # Autopilot: a skipped job is gone back to by clicking it in the panel's queue list.
+        run_pg = ctx.new_page()
+        run_pg.goto("https://jobs.lever.co/acme/goto-2/apply"); run_pg.wait_for_timeout(800)
+        run_tab = sw.evaluate("async () => (await chrome.tabs.query({ url: 'https://jobs.lever.co/acme/goto-2/*' }))[0].id")
+        sw.evaluate("""async (tabId) => chrome.storage.local.set({ queue: { items: [
+            { url: 'https://jobs.lever.co/acme/goto-1', title: 'Skipped Job', company: 'Acme', status: 'skipped' },
+            { url: 'https://jobs.lever.co/acme/goto-2', title: 'Current Job', company: 'Acme', status: 'review' }],
+            running: false, paused: true, currentIndex: 1, tabId } })""", run_tab)
+        pnl = ctx.new_page()
+        pnl.on("dialog", lambda d: d.accept())  # "Leave Current Job for this one?"
+        pnl.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={run_tab}")
+        pnl.wait_for_timeout(1200)
+        pnl.click("nav button[data-tab=queue]"); pnl.wait_for_timeout(600)
+        pnl.click("#queue-list li.go:has-text('Skipped Job')")
+        run_pg.wait_for_timeout(2500)
+        q_after = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+        check(len(q_after["items"]) == 2 and q_after["currentIndex"] == 0 and q_after["items"][0]["status"] in ("running", "review") and q_after["items"][1]["status"] == "pending"
+              and "/acme/goto-1" in run_pg.url,
+              f"panel: clicking a skipped job goes back to it in the run's tab ({[i['status'] for i in q_after['items']]}, {run_pg.url})")
+        sw.evaluate("async () => chrome.storage.local.set({ queue: { items: [], running: false, currentIndex: -1, tabId: null } })")
+        pnl.close(); run_pg.close()
+
         # A site no adapter knows: once OpenApply may run there, a job-looking page is tried by itself.
         for path, want in (("/oa-auto/careers/apply", True), ("/oa-auto/blog/post", False)):
             site_pg = ctx.new_page()

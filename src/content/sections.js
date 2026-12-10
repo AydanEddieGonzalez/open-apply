@@ -401,7 +401,7 @@
       onStatus(`Adding your ${cfg.label.toLowerCase()}…`);
       const want = cfg.generic ? 1 : Math.min(list.length, cfg.max || 8);
       // Add entries until there's one per profile item.
-      while (groups.length < want) {
+      while (groups.length < want && !OA.stopRun) { // Autopilot's Pause stops between entries
         const btn = addButton(cfg, container);
         if (!btn) break;
         const before = groups.length;
@@ -415,6 +415,7 @@
       let fields = 0;
       const pairs = pairEntries(cfg, groups, list.slice(0, want));
       for (const { group, item, index } of pairs) {
+        if (OA.stopRun) break;
         group.dataset.oaSection = cfg.key;
         fields += await fillEntry(cfg, group, index, OA.entryValues(cfg.key, item));
       }

@@ -979,6 +979,8 @@ const handlers = {
       const item = q.items[q.currentIndex];
       if (item) delete item.note;
     });
+    // A fill under way (a long skills list, a work history section) stops where it is.
+    if (queue.paused && queue.tabId != null) chrome.tabs.sendMessage?.(queue.tabId, { type: "oa:pause" })?.catch?.(() => {});
     clearQueueBadge(queue.tabId);
     broadcast({ type: "queueChanged" });
     return queue;
@@ -1023,6 +1025,34 @@ const handlers = {
       broadcast({ type: "queueChanged" });
       throw new Error("That tab isn't on the job's form anymore. Go back to it, then Resume.");
     }
+    broadcast({ type: "queueChanged" });
+    return getQueue();
+  },
+  // A job clicked in the queue list (one skipped before, say): it becomes the job the run works on,
+  // in the run's tab, and the job that was current goes back in line. With no run going, the run
+  // starts at it in tabId (the tab the click made, like Start).
+  async queueGoTo({ url, tabId }) {
+    const before = await getQueue();
+    const wasActive = !!(before.running || before.paused);
+    let problem = "";
+    await updateQueue((q) => {
+      const idx = q.items.findIndex((i) => i.url === url);
+      if (idx < 0) return void (problem = "That job isn't in the queue anymore.");
+      const item = q.items[idx];
+      if (item.status === "applied") return void (problem = "You already applied to that one.");
+      const current = q.items[q.currentIndex];
+      if (wasActive && current && current !== item && (current.status === "running" || current.status === "review")) current.status = "pending";
+      item.status = "pending";
+      for (const k of ["error", "note", "parked", "summary"]) delete item[k];
+      q.currentIndex = idx - 1; // advanceQueue takes it next
+      q.running = true;
+      q.paused = false;
+      if (!wasActive) q.tabId = Number.isInteger(tabId) ? tabId : null;
+    });
+    if (problem) throw new Error(problem);
+    // Whatever was still filling on the page being left stops.
+    if (wasActive && before.tabId != null) chrome.tabs.sendMessage?.(before.tabId, { type: "oa:pause" })?.catch?.(() => {});
+    await advanceQueue();
     broadcast({ type: "queueChanged" });
     return getQueue();
   },
