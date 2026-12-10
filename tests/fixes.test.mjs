@@ -813,3 +813,21 @@ test("a date in a signature block is part of the signature (consent); a plain 'T
     assert.notEqual(rule(l, P), today, l);
   }
 });
+
+test("Workday skills: a Pause stops the list between skills", async () => {
+  const wd = adapterNamed("workday");
+  const calls = [];
+  const was = wd.addPromptValue;
+  wd.addPromptValue = async (_inp, _wrap, v) => {
+    calls.push(v);
+    if (calls.length === 2) OA.stopRun = true; // the user pressed Pause while the 2nd skill was added
+    return true;
+  };
+  OA.stopRun = false;
+  const res = await wd.addPromptValues({}, {}, ["SQL", "Python", "Java", "Go"], "Skills");
+  wd.addPromptValue = was;
+  OA.stopRun = false;
+  assert.deepEqual(calls, ["SQL", "Python"], "no skill is added after the pause");
+  assert.equal(res.added, 2);
+  assert.match(res.report, /paused/i);
+});

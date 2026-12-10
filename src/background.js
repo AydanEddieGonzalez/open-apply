@@ -979,6 +979,8 @@ const handlers = {
       const item = q.items[q.currentIndex];
       if (item) delete item.note;
     });
+    // A fill under way (a long skills list, a work history section) stops where it is.
+    if (queue.paused && queue.tabId != null) chrome.tabs.sendMessage?.(queue.tabId, { type: "oa:pause" })?.catch?.(() => {});
     clearQueueBadge(queue.tabId);
     broadcast({ type: "queueChanged" });
     return queue;

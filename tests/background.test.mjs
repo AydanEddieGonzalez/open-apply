@@ -1023,7 +1023,7 @@ test("Pause keeps the job in its tab; Resume continues there without reloading",
   q = await send({ type: "queueResume" });
   assert.equal(q.running, true);
   assert.equal(q.paused, false);
-  assert.deepEqual(sent, [[tabId, "oa:resume"]]);
+  assert.deepEqual(sent, [[tabId, "oa:pause"], [tabId, "oa:resume"]], "Pause stops the page, Resume carries it on");
   assert.equal(tabs.get(tabId).url, urlBefore, "nothing reloaded");
 });
 
@@ -1105,4 +1105,13 @@ test("queueRun is false while paused, so a fill under way never steps or submits
   assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), true);
   await send({ type: "queueStop" });
   assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), false);
+});
+
+test("Pause tells the page to stop what it's doing (a long skills list, a section)", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  const sent = [];
+  chrome.tabs.sendMessage = async (id, m) => (sent.push([id, m.type]), { ok: true });
+  await send({ type: "queueStop" });
+  assert.deepEqual(sent, [[tabId, "oa:pause"]]);
 });

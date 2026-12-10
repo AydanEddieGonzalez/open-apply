@@ -51,7 +51,12 @@
       return fillPage({ auto: auto && !parkedTab });
     }
     running = true;
+    OA.stopRun = false; // a new fill (Autofill, Continue, Resume) starts fresh
     progress("Filling this application…");
+    const pausedNow = (summary = { filled: 0, ai: 0, missing: [], files: [], notes: [] }) => {
+      progress("Paused. Press Resume to carry on from here.");
+      return { ...summary, paused: true };
+    };
     try {
       const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile")]);
       const job = await currentJob();
@@ -75,6 +80,7 @@
         }
       }
 
+      if (OA.stopRun) return pausedNow();
       let fields = collect();
       // notes: how a list field went (Workday skills: added 5 of 8, which weren't found), for the panel.
       const summary = { filled: 0, ai: 0, missing: [], files: [], notes: [] };
@@ -128,15 +134,18 @@
         }
       }
 
+      if (OA.stopRun) return pausedNow(summary);
       // 3. Repeatable sections: one work experience / education entry per profile item.
       summary.sections = await OA.fillSections(adapter, profile, progress).catch(() => []);
       for (const s of summary.sections) summary.filled += s.fields;
       if (summary.sections.length) fields = collect();
 
+      if (OA.stopRun) return pausedNow(summary);
       // 4. Rule-based fill from profile.
       progress("Filling in your info…");
       const pending = [];
       for (const f of fields) {
+        if (OA.stopRun) return pausedNow(summary);
         if (f.kind === "file") continue;
         // A list field (Workday's skills) the site's resume parser started is still topped up from
         // the profile: one chip there must not leave out every other skill.
@@ -227,6 +236,7 @@
       }
 
       // 5. AI for everything the rules couldn't handle.
+      if (OA.stopRun) return pausedNow(summary);
       if (settings.answerCustomQuestions && pending.length) {
         progress(`Answering ${pending.length} question${pending.length > 1 ? "s" : ""} with AI…`);
         for (const f of pending) {
@@ -243,6 +253,7 @@
         }));
         try {
           const { answers } = await OA.send("answerQuestions", { url, job, questions });
+          if (OA.stopRun) return pausedNow(summary);
           const byId = new Map(answers.map((a) => [a.id, a.value]));
           for (const f of pending) {
             const v = byId.get(f.id);
@@ -838,6 +849,12 @@
   const hasAtsFrame = () => [...document.querySelectorAll("iframe[src]")].some((f) => ATS_FRAME_RE.test(f.src));
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    // Autopilot's Pause: a fill under way stops at its next checkpoint (between skills, section
+    // entries, and the fill's own stages). Every frame hears it; none answers.
+    if (msg.type === "oa:pause") {
+      OA.stopRun = true;
+      return false;
+    }
     // Only the frame that actually hosts a supported page (or the top frame) answers.
     if (!isTop && !supported) return false;
     if (!isTop && supported && !adapter.isApplicationPage()) return false;
