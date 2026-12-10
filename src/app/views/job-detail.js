@@ -169,7 +169,7 @@ export function renderJobDetail(job, { onHide } = {}) {
     : h("button", { class: "btn primary lg" }, "Apply");
   applyBtn.onclick = () => (applied ? openPosting(job) : apply(job));
 
-  const metaBits = [job.category, job.posted && `Posted ${timeAgo(job.posted)}`, job.source === "followed" ? "Company you follow" : "Community list"].filter(Boolean);
+  const metaBits = [job.category, job.posted && `Posted ${timeAgo(job.posted)}`, job.source === "followed" ? "Company you follow" : job.via ? `via ${job.via}` : "Community list"].filter(Boolean);
   const salaryChip = h("span", { class: "chip-slot" });
   const chips = h("div", { class: "chips-row" },
     chip(null, [job.type, ...(job.terms || [])].filter(Boolean).join(" · ")),

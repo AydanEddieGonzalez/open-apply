@@ -47,6 +47,26 @@ export const DEFAULT_SETTINGS = {
       url: "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json",
       enabled: true,
     },
+    // Another Summer 2027 list in Simplify's format: about 1,800 internships Simplify's doesn't have.
+    {
+      id: "vansh",
+      name: "Internships (vanshb03)",
+      type: "Internship",
+      url: "https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json",
+      enabled: true,
+    },
+    // Read straight from company job boards; its own format.
+    {
+      id: "boardsweep",
+      name: "Internships (Boardsweep)",
+      type: "Internship",
+      format: "boardsweep",
+      url: "https://raw.githubusercontent.com/Boardsweep/summer-2027-internships/main/listings.json",
+      enabled: true,
+    },
+    // General job boards: mostly full-time and remote, so off until the user turns them on.
+    { id: "remotive", name: "Remote jobs (Remotive)", type: "Full-time", format: "remotive", url: "https://remotive.com/api/remote-jobs", enabled: false },
+    { id: "arbeitnow", name: "Jobs (Arbeitnow)", type: "Full-time", format: "arbeitnow", url: "https://www.arbeitnow.com/api/job-board-api", enabled: false },
   ],
 };
 
@@ -112,7 +132,17 @@ export const DEFAULT_PROFILE = {
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get("settings");
   // A model its provider has retired is read as the replacement (models.js).
-  return withCurrentModels(deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {}));
+  const merged = withCurrentModels(deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {}));
+  merged.jobFeeds = withNewDefaultFeeds(merged.jobFeeds);
+  return merged;
+}
+
+// Saved settings keep their own job lists (a link or on/off the user changed), and any list added to
+// the defaults since is appended, so an older setup gets new lists too. (Settings can switch a list
+// off or change its link, not remove it.)
+export function withNewDefaultFeeds(saved = []) {
+  const have = new Set(saved.map((f) => f.id));
+  return [...saved, ...DEFAULT_SETTINGS.jobFeeds.filter((f) => !have.has(f.id)).map((f) => ({ ...f }))];
 }
 
 export async function saveSettings(settings) {

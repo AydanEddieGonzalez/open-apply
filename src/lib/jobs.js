@@ -51,6 +51,199 @@ export function fromCommunity(x, type) {
   };
 }
 
+// Boardsweep's list: one row per posting, read straight from company job boards. Its tracks name
+// the field in short words ("aiml", "swe").
+const TRACK_WORDS = { aiml: "ai ml", ml: "ml", ai: "ai", ds: "data", data: "data", swe: "software", sde: "software", quant: "quant", hw: "hardware", hardware: "hardware", pm: "product", product: "product" };
+export function fromBoardsweep(x, type) {
+  const tracks = (x.tracks || []).map((t) => TRACK_WORDS[String(t).toLowerCase()] || "").join(" ");
+  return {
+    id: "bs:" + (x.id || x.url),
+    url: x.url,
+    title: x.title || "",
+    company: x.company || "",
+    locations: (Array.isArray(x.location) ? x.location : [x.location]).filter(Boolean),
+    posted: Date.parse(x.date_posted) || 0,
+    type: type || typeFromTitle(x.title),
+    category: normCategory(tracks, x.title),
+    sponsorship: x.no_sponsorship ? "Does Not Offer Sponsorship" : "",
+    degrees: [],
+    terms: [],
+    source: "list",
+  };
+}
+
+// Remotive's remote jobs. Its terms ask for credit, so the job page names it (via).
+export function fromRemotive(x, type) {
+  return {
+    id: "rm:" + x.id,
+    url: x.url,
+    title: x.title || "",
+    company: x.company_name || "",
+    locations: [x.candidate_required_location].filter(Boolean),
+    posted: Date.parse(x.publication_date) || 0,
+    type: /intern/i.test(x.job_type || "") ? "Internship" : type || typeFromTitle(x.title),
+    category: normCategory(x.category, x.title),
+    remote: true,
+    source: "list",
+    via: "Remotive",
+  };
+}
+
+// Arbeitnow's job board (mostly Europe).
+export function fromArbeitnow(x, type) {
+  return {
+    id: "an:" + x.slug,
+    url: x.url,
+    title: x.title || "",
+    company: x.company_name || "",
+    locations: [x.location].filter(Boolean),
+    posted: (Number(x.created_at) || 0) * 1000,
+    type: /intern|werkstudent|praktik/i.test(`${x.title} ${(x.job_types || []).join(" ")}`) ? "Internship" : type || typeFromTitle(x.title),
+    category: normCategory((x.tags || []).join(" "), x.title),
+    remote: !!x.remote,
+    source: "list",
+  };
+}
+
+// A list's JSON as jobs, by its format (Simplify's when none is named). Never throws: a list that
+// moved or came back as an error page gives nothing, and the other lists still load.
+export function rowsFromFeed(data, feed = {}) {
+  const cutoff = Date.now() - MAX_AGE_DAYS * DAY;
+  const recent = (jobs) => jobs.filter((j) => j.url && j.title && j.posted > cutoff);
+  try {
+    switch (feed.format || "simplify") {
+      case "boardsweep":
+        return Array.isArray(data) ? recent(data.map((x) => fromBoardsweep(x, feed.type))) : [];
+      case "remotive":
+        return Array.isArray(data?.jobs) ? recent(data.jobs.map((x) => fromRemotive(x, feed.type))) : [];
+      case "arbeitnow":
+        return Array.isArray(data?.data) ? recent(data.data.map((x) => fromArbeitnow(x, feed.type))) : [];
+      default:
+        return Array.isArray(data)
+          ? data.filter((x) => x.active && x.is_visible !== false && (x.date_posted || 0) * 1000 > cutoff).map((x) => fromCommunity(x, feed.type))
+          : [];
+    }
+  } catch {
+    return [];
+  }
+}
+
+// Every list's jobs, one copy per posting: a link seen before is dropped, and so is a job an earlier
+// list already has under another link (same company, title, and location). Within one list, rows
+// with the same name are separate openings (groupOpenings shows them as one role).
+export function dedupeAcrossFeeds(lists) {
+  const seenKeys = new Set();
+  const seenNames = new Set();
+  const out = [];
+  for (const list of lists) {
+    const names = [];
+    for (const j of list) {
+      if (!j.url || !j.title) continue;
+      const k = jobKey(j.url);
+      const name = openingKey(j);
+      // A followed company's jobs are dropped by link only: its several openings of one role are
+      // real, and a list showing one of them mustn't hide the rest.
+      if (seenKeys.has(k) || (j.source !== "followed" && seenNames.has(name))) continue;
+      seenKeys.add(k);
+      names.push(name);
+      out.push(j);
+    }
+    for (const n of names) seenNames.add(n);
+  }
+  return out;
+}
+
+// ---------- Followed companies on Workday, SmartRecruiters, and Workable ----------
+const DAYS_MS = 86400 * 1000;
+
+// Workday lists say "Posted Today", "Posted Yesterday", "Posted 6 Days Ago", "Posted 30+ Days Ago".
+export function workdayPostedOn(text, now = Date.now()) {
+  const t = String(text || "");
+  if (/today/i.test(t)) return now;
+  if (/yesterday/i.test(t)) return now - DAYS_MS;
+  const n = t.match(/(\d+)\+?\s*days?\s*ago/i);
+  return n ? now - Number(n[1]) * DAYS_MS : 0;
+}
+
+const WORKDAY_MAX = 200;
+async function workdayBoardJobs(c, fetchJSON) {
+  const [tenant, site] = c.board.split("|");
+  // A job's page: myworkdaysite.com is one host for every employer, with the tenant in the path.
+  const base = /\.myworkdaysite\.com$/.test(c.host) ? `https://${c.host}/en-US/recruiting/${tenant}/${site}` : `https://${c.host}/en-US/${site}`;
+  const out = [];
+  let total = 0; // Workday sends the total with the first page only (later pages say 0)
+  for (let offset = 0; offset < WORKDAY_MAX; offset += 20) {
+    const d = await fetchJSON(`https://${c.host}/wday/cxs/${encodeURIComponent(tenant)}/${encodeURIComponent(site)}/jobs`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ limit: 20, offset, searchText: "", appliedFacets: {} }),
+    });
+    const rows = d?.jobPostings || [];
+    for (const j of rows) {
+      out.push({
+        id: `wd:${tenant}:${j.bulletFields?.[0] || j.externalPath}`,
+        url: `${base}${j.externalPath}`,
+        title: j.title || "",
+        company: c.name || titleCase(tenant),
+        locations: [j.locationsText].filter(Boolean),
+        posted: workdayPostedOn(j.postedOn),
+        type: typeFromTitle(j.title),
+        category: normCategory("", j.title),
+        source: "followed",
+      });
+    }
+    total ||= Number(d?.total) || 0;
+    if (rows.length < 20 || (total && out.length >= total)) break;
+  }
+  return out;
+}
+
+const SMARTRECRUITERS_MAX = 300;
+async function smartRecruitersBoardJobs(c, fetchJSON) {
+  const out = [];
+  for (let offset = 0; offset < SMARTRECRUITERS_MAX; offset += 100) {
+    const d = await fetchJSON(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.board)}/postings?limit=100&offset=${offset}`);
+    const rows = d?.content || [];
+    for (const j of rows) {
+      const where = j.location?.fullLocation || [j.location?.city, j.location?.region].filter(Boolean).join(", ");
+      out.push({
+        id: `sr:${c.board}:${j.id}`,
+        url: `https://jobs.smartrecruiters.com/${c.board}/${j.id}`,
+        title: j.name || "",
+        company: c.name || j.company?.name || c.board,
+        locations: [where].filter(Boolean),
+        posted: Date.parse(j.releasedDate) || 0,
+        type: typeFromTitle(j.name),
+        category: normCategory(j.function?.label || "", j.name),
+        remote: !!j.location?.remote,
+        source: "followed",
+        ats: { kind: "smartrecruiters", board: c.board, id: String(j.id) },
+      });
+    }
+    if (rows.length < 100 || out.length >= (d?.totalFound || 0)) break;
+  }
+  return out;
+}
+
+// Workable's board comes with each job's description, kept for the job page.
+export function fromWorkable(j, board, companyName) {
+  const where = [j.city, j.state, j.country].filter(Boolean).join(", ");
+  return {
+    id: `wk:${board}:${j.shortcode}`,
+    url: `https://apply.workable.com/${board}/j/${j.shortcode}/`,
+    title: j.title || "",
+    company: companyName || titleCase(board),
+    locations: [where].filter(Boolean),
+    posted: Date.parse(j.published_on || j.created_at) || 0,
+    type: /intern/i.test(j.employment_type || "") ? "Internship" : typeFromTitle(j.title),
+    category: normCategory(j.department || j.function || "", j.title),
+    remote: !!j.telecommuting,
+    source: "followed",
+    descriptionHtml: j.description || "",
+    ats: { kind: "workable", board, id: j.shortcode },
+  };
+}
+
 export function fromGreenhouse(j, board, companyName) {
   return {
     id: `gh:${board}:${j.id}`,
@@ -154,8 +347,46 @@ export function looksLikeJob(url) {
 }
 
 // A followed company from a careers link like https://jobs.ashbyhq.com/ramp.
+const titleCase = (s) => String(s || "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+// A careers link on Workday, SmartRecruiters, or Workable: the company's whole board, not one job.
+function boardFromLink(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch {
+    return null;
+  }
+  const parts = u.pathname.split("/").filter(Boolean).filter((p) => !/^[a-z]{2}-[A-Z]{2}$/.test(p)); // no "/en-US/"
+  if (/\.myworkdayjobs\.com$/.test(u.host) && parts[0]) {
+    const tenant = u.host.split(".")[0];
+    return { kind: "workday", board: `${tenant}|${parts[0]}`, host: u.host, name: titleCase(tenant) };
+  }
+  if (/\.myworkdaysite\.com$/.test(u.host)) {
+    const r = parts.indexOf("recruiting");
+    if (r >= 0 && parts[r + 1] && parts[r + 2]) return { kind: "workday", board: `${parts[r + 1]}|${parts[r + 2]}`, host: u.host, name: titleCase(parts[r + 1]) };
+    return null;
+  }
+  if (u.host === "jobs.smartrecruiters.com") {
+    const company = parts[0] === "oneclick-ui" ? parts[2] : parts[0];
+    return company ? { kind: "smartrecruiters", board: company, name: titleCase(company) } : null;
+  }
+  if (u.host === "apply.workable.com") return parts[0] && parts[0] !== "j" ? { kind: "workable", board: parts[0], name: titleCase(parts[0]) } : null;
+  return null;
+}
+
+// How a followed company is shown in Settings: its system and board ("Workday · OCLC_Careers").
+const SYSTEM_NAMES = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday", smartrecruiters: "SmartRecruiters", workable: "Workable" };
+export function followedLabel(c) {
+  const board = c.kind === "workday" ? String(c.board).split("|").pop() : c.board;
+  return `${SYSTEM_NAMES[c.kind] || c.kind} · ${board}`;
+}
+
 export function companyFromLink(link) {
-  const ats = atsFromUrl(/^https?:/.test(link) ? link : "https://" + link);
+  const href = /^https?:/.test(link) ? link : "https://" + link;
+  const board = boardFromLink(href);
+  if (board) return board;
+  const ats = atsFromUrl(href);
   if (!ats || !["greenhouse", "lever", "ashby"].includes(ats.kind) || !ats.board) return null;
   return { kind: ats.kind, board: ats.board, name: ats.board.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) };
 }
@@ -190,14 +421,16 @@ async function getJSON(url, opts = {}) {
 }
 
 async function fetchFeed(feed) {
-  const rows = await getJSON(feed.url);
-  const cutoff = Date.now() - MAX_AGE_DAYS * DAY;
-  return rows
-    .filter((x) => x.active && x.is_visible !== false && (x.date_posted || 0) * 1000 > cutoff)
-    .map((x) => fromCommunity(x, feed.type));
+  return rowsFromFeed(await getJSON(feed.url), feed);
 }
 
-export async function fetchCompanyJobs(c) {
+export async function fetchCompanyJobs(c, fetchJSON = getJSON) {
+  if (c.kind === "workday") return workdayBoardJobs(c, fetchJSON);
+  if (c.kind === "smartrecruiters") return smartRecruitersBoardJobs(c, fetchJSON);
+  if (c.kind === "workable") {
+    const d = await fetchJSON(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(c.board)}?details=true`);
+    return (d?.jobs || []).map((j) => fromWorkable(j, c.board, c.name || d?.name));
+  }
   if (c.kind === "greenhouse") {
     const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(c.board)}/jobs`);
     return (d.jobs || []).map((j) => fromGreenhouse(j, c.board, c.name));
@@ -227,15 +460,8 @@ export async function loadJobs({ settings, profile, force = false }) {
     ...feeds.map((f) => fetchFeed(f).catch((e) => (errors.push(`${f.name}: ${e.message}`), []))),
     ...companies.map((c) => fetchCompanyJobs(c).catch((e) => (errors.push(`${c.name}: ${e.message}`), []))),
   ]);
-  const seen = new Set();
-  const jobs = [];
-  for (const j of results.flat()) {
-    if (!j.url || !j.title) continue;
-    const k = jobKey(j.url);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    jobs.push(j);
-  }
+  // Lists in Settings order (Simplify's first), then followed companies: the first copy of a job wins.
+  const jobs = dedupeAcrossFeeds(results);
   jobs.sort((a, b) => b.posted - a.posted);
   // Offline or rate-limited: keep showing the last good list.
   if (!jobs.length && jobsCache?.jobs?.length) return { ...jobsCache, errors };
@@ -290,6 +516,12 @@ export async function fetchJobDetails(job) {
     const d = await getJSON(`https://api.ashbyhq.com/posting-api/job-board/${ats.board}?includeCompensation=true`);
     const j = (d.jobs || []).find((x) => x.id === ats.id);
     if (j) out = { html: j.descriptionHtml || "", salary: j.compensation?.compensationTierSummary || "" };
+  } else if (job.descriptionHtml) {
+    out = { html: job.descriptionHtml }; // Workable: the board already gave it
+  } else if (ats?.kind === "smartrecruiters" && ats.id) {
+    const d = await getJSON(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(ats.board)}/postings/${encodeURIComponent(ats.id)}`);
+    const sec = d?.jobAd?.sections || {};
+    out = { html: ["companyDescription", "jobDescription", "qualifications", "additionalInformation"].map((k) => (sec[k]?.text ? `<h3>${sec[k].title || ""}</h3>${sec[k].text}` : "")).join("") };
   } else if (ats?.kind === "workday") {
     const d = await getJSON(`https://${ats.host}/wday/cxs/${ats.tenant}/${ats.site}/job/${ats.path}`, { headers: { accept: "application/json" } });
     const i = d.jobPostingInfo || {};

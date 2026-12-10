@@ -7,7 +7,7 @@ import { store, go } from "../app.js";
 import { saveProfile, updateProfile as saveProfilePatch, saveSettings, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
-import { companyFromLink, followCompany, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
+import { companyFromLink, followCompany, followedLabel, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
 import { startTour } from "../guide-ui.js";
 import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
@@ -536,7 +536,7 @@ function preferencesSection(ctx) {
   const drawCompanies = () =>
     companyList.replaceChildren(
       ...prefs.companies.map((c, i) =>
-        h("li", {}, companyLogo(c.name, "sm"), h("div", { class: "grow" }, h("strong", {}, c.name), h("div", { class: "muted small" }, `${{ greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby" }[c.kind]} · ${c.board}`)),
+        h("li", {}, companyLogo(c.name, "sm"), h("div", { class: "grow" }, h("strong", {}, c.name), h("div", { class: "muted small" }, followedLabel(c))),
           h("button", { class: "icon-btn", "aria-label": `Unfollow ${c.name}`, onclick: () => (prefs.companies.splice(i, 1), drawCompanies()) }, icon("x")))
       )
     );
@@ -545,7 +545,7 @@ function preferencesSection(ctx) {
   addBtn.onclick = () =>
     busy(addBtn, "Checking…", async () => {
       const link = companyFromLink(linkInput.value.trim());
-      if (!link) throw new Error("Paste a Greenhouse, Lever, or Ashby careers link, like https://boards.greenhouse.io/stripe.");
+      if (!link) throw new Error("Paste a careers link from Greenhouse, Lever, Ashby, Workday, SmartRecruiters, or Workable, like https://boards.greenhouse.io/stripe.");
       if (prefs.companies.some((x) => x.kind === link.kind && x.board === link.board)) throw new Error("You already follow that company.");
       const { company: c, jobs: found } = await followCompany(linkInput.value.trim());
       prefs.companies.push(c);
