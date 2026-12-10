@@ -240,3 +240,52 @@ test("a page looks like a job by its address or title, never its search query", 
   assert.equal(jobs.looksLikeJob("not a url", ""), false);
   assert.equal(jobs.looksLikeJob("https://acme.com/careers/%E0", ""), true, "a malformed path still reads");
 });
+
+// ---------- More job sources: feed formats, new default lists, one copy per job ----------
+test("each list format becomes the same job shape; a list that isn't a list gives nothing", () => {
+  const bs = jobs.rowsFromFeed([{ company: "Acme", title: "ML Intern", location: "NYC, NY", url: "https://jobs.lever.co/acme/1", date_posted: new Date().toISOString(), no_sponsorship: true, tracks: ["aiml"] }], { format: "boardsweep", type: "Internship" });
+  assert.equal(bs.length, 1);
+  assert.deepEqual(bs[0].locations, ["NYC, NY"]);
+  assert.equal(bs[0].company, "Acme");
+  assert.equal(bs[0].type, "Internship");
+  assert.equal(bs[0].category, "AI/ML/Data");
+  assert.equal(bs[0].sponsorship, "Does Not Offer Sponsorship");
+  assert.ok(bs[0].posted > Date.now() - 60000);
+  assert.equal(jobs.rowsFromFeed([{ company: "A", title: "T", location: ["SF", "NYC"], url: "https://a.co/1", date_posted: new Date().toISOString() }], { format: "boardsweep" })[0].locations.length, 2, "a list of places");
+
+  const rm = jobs.rowsFromFeed({ jobs: [{ id: 7, url: "https://remotive.com/remote-jobs/x-7", title: "Data Engineer", company_name: "Globex", candidate_required_location: "USA", publication_date: new Date().toISOString(), job_type: "full_time" }] }, { format: "remotive", type: "Full-time" });
+  assert.equal(rm[0].id, "rm:7");
+  assert.equal(rm[0].via, "Remotive");
+  assert.equal(rm[0].remote, true);
+  assert.deepEqual(rm[0].locations, ["USA"]);
+
+  const an = jobs.rowsFromFeed({ data: [{ slug: "dev-berlin", url: "https://www.arbeitnow.com/jobs/companies/x/dev-berlin", title: "Werkstudent Data", company_name: "Initech", location: "Berlin", remote: false, created_at: Math.floor(Date.now() / 1000) }] }, { format: "arbeitnow", type: "Full-time" });
+  assert.equal(an[0].id, "an:dev-berlin");
+  assert.deepEqual(an[0].locations, ["Berlin"]);
+
+  const sim = jobs.rowsFromFeed([{ id: "x1", url: "https://jobs.lever.co/a/1", title: "SWE Intern", company_name: "A", locations: ["SF"], active: true, date_posted: Math.floor(Date.now() / 1000) }], { type: "Internship" });
+  assert.equal(sim[0].id, "c:x1", "no format: the Simplify reader, as before");
+
+  assert.deepEqual(jobs.rowsFromFeed({ error: "rate limited" }, { format: "boardsweep" }), []);
+  assert.deepEqual(jobs.rowsFromFeed("<html>not json</html>", {}), []);
+  assert.deepEqual(jobs.rowsFromFeed(null, { format: "remotive" }), []);
+});
+
+test("saved settings from before get the new lists once, keeping their own edits", async () => {
+  const { withNewDefaultFeeds } = await import("../src/lib/storage.js");
+  const saved = [{ id: "internships", name: "Internships", url: "https://x/own.json", enabled: false }];
+  const once = withNewDefaultFeeds(saved);
+  assert.deepEqual(once[0], saved[0], "the user's edited list stays as it was");
+  assert.deepEqual(once.map((f) => f.id), ["internships", "newgrad", "vansh", "boardsweep", "remotive", "arbeitnow"]);
+  assert.deepEqual(withNewDefaultFeeds(once).map((f) => f.id), once.map((f) => f.id), "nothing added twice");
+  assert.equal(once.find((f) => f.id === "remotive").enabled, false, "job boards start off");
+  assert.equal(once.find((f) => f.id === "vansh").enabled, true);
+});
+
+test("a job in two lists shows once (the first list's copy); openings within one list stay separate", () => {
+  const A = { id: "c:1", url: "https://jobs.lever.co/acme/1", title: "ML Intern", company: "Acme", locations: ["NYC"] };
+  const A2 = { ...A, id: "bs:9", url: "https://acme.wd1.myworkdayjobs.com/en-US/careers/job/ML-Intern_R9" };
+  assert.deepEqual(jobs.dedupeAcrossFeeds([[A], [A2]]).map((j) => j.id), ["c:1"]);
+  assert.deepEqual(jobs.dedupeAcrossFeeds([[A, A2]]).map((j) => j.id), ["c:1", "bs:9"], "one list's two openings");
+  assert.deepEqual(jobs.dedupeAcrossFeeds([[A], [{ ...A, id: "c:dup" }]]).map((j) => j.id), ["c:1"], "the same link twice");
+});

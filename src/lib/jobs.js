@@ -51,6 +51,106 @@ export function fromCommunity(x, type) {
   };
 }
 
+// Boardsweep's list: one row per posting, read straight from company job boards. Its tracks name
+// the field in short words ("aiml", "swe").
+const TRACK_WORDS = { aiml: "ai ml", ml: "ml", ai: "ai", ds: "data", data: "data", swe: "software", sde: "software", quant: "quant", hw: "hardware", hardware: "hardware", pm: "product", product: "product" };
+export function fromBoardsweep(x, type) {
+  const tracks = (x.tracks || []).map((t) => TRACK_WORDS[String(t).toLowerCase()] || "").join(" ");
+  return {
+    id: "bs:" + (x.id || x.url),
+    url: x.url,
+    title: x.title || "",
+    company: x.company || "",
+    locations: (Array.isArray(x.location) ? x.location : [x.location]).filter(Boolean),
+    posted: Date.parse(x.date_posted) || 0,
+    type: type || typeFromTitle(x.title),
+    category: normCategory(tracks, x.title),
+    sponsorship: x.no_sponsorship ? "Does Not Offer Sponsorship" : "",
+    degrees: [],
+    terms: [],
+    source: "list",
+  };
+}
+
+// Remotive's remote jobs. Its terms ask for credit, so the job page names it (via).
+export function fromRemotive(x, type) {
+  return {
+    id: "rm:" + x.id,
+    url: x.url,
+    title: x.title || "",
+    company: x.company_name || "",
+    locations: [x.candidate_required_location].filter(Boolean),
+    posted: Date.parse(x.publication_date) || 0,
+    type: /intern/i.test(x.job_type || "") ? "Internship" : type || typeFromTitle(x.title),
+    category: normCategory(x.category, x.title),
+    remote: true,
+    source: "list",
+    via: "Remotive",
+  };
+}
+
+// Arbeitnow's job board (mostly Europe).
+export function fromArbeitnow(x, type) {
+  return {
+    id: "an:" + x.slug,
+    url: x.url,
+    title: x.title || "",
+    company: x.company_name || "",
+    locations: [x.location].filter(Boolean),
+    posted: (Number(x.created_at) || 0) * 1000,
+    type: /intern|werkstudent|praktik/i.test(`${x.title} ${(x.job_types || []).join(" ")}`) ? "Internship" : type || typeFromTitle(x.title),
+    category: normCategory((x.tags || []).join(" "), x.title),
+    remote: !!x.remote,
+    source: "list",
+  };
+}
+
+// A list's JSON as jobs, by its format (Simplify's when none is named). Never throws: a list that
+// moved or came back as an error page gives nothing, and the other lists still load.
+export function rowsFromFeed(data, feed = {}) {
+  const cutoff = Date.now() - MAX_AGE_DAYS * DAY;
+  const recent = (jobs) => jobs.filter((j) => j.url && j.title && j.posted > cutoff);
+  try {
+    switch (feed.format || "simplify") {
+      case "boardsweep":
+        return Array.isArray(data) ? recent(data.map((x) => fromBoardsweep(x, feed.type))) : [];
+      case "remotive":
+        return Array.isArray(data?.jobs) ? recent(data.jobs.map((x) => fromRemotive(x, feed.type))) : [];
+      case "arbeitnow":
+        return Array.isArray(data?.data) ? recent(data.data.map((x) => fromArbeitnow(x, feed.type))) : [];
+      default:
+        return Array.isArray(data)
+          ? data.filter((x) => x.active && x.is_visible !== false && (x.date_posted || 0) * 1000 > cutoff).map((x) => fromCommunity(x, feed.type))
+          : [];
+    }
+  } catch {
+    return [];
+  }
+}
+
+// Every list's jobs, one copy per posting: a link seen before is dropped, and so is a job an earlier
+// list already has under another link (same company, title, and location). Within one list, rows
+// with the same name are separate openings (groupOpenings shows them as one role).
+export function dedupeAcrossFeeds(lists) {
+  const seenKeys = new Set();
+  const seenNames = new Set();
+  const out = [];
+  for (const list of lists) {
+    const names = [];
+    for (const j of list) {
+      if (!j.url || !j.title) continue;
+      const k = jobKey(j.url);
+      const name = openingKey(j);
+      if (seenKeys.has(k) || seenNames.has(name)) continue;
+      seenKeys.add(k);
+      names.push(name);
+      out.push(j);
+    }
+    for (const n of names) seenNames.add(n);
+  }
+  return out;
+}
+
 export function fromGreenhouse(j, board, companyName) {
   return {
     id: `gh:${board}:${j.id}`,
@@ -190,11 +290,7 @@ async function getJSON(url, opts = {}) {
 }
 
 async function fetchFeed(feed) {
-  const rows = await getJSON(feed.url);
-  const cutoff = Date.now() - MAX_AGE_DAYS * DAY;
-  return rows
-    .filter((x) => x.active && x.is_visible !== false && (x.date_posted || 0) * 1000 > cutoff)
-    .map((x) => fromCommunity(x, feed.type));
+  return rowsFromFeed(await getJSON(feed.url), feed);
 }
 
 export async function fetchCompanyJobs(c) {
@@ -227,15 +323,8 @@ export async function loadJobs({ settings, profile, force = false }) {
     ...feeds.map((f) => fetchFeed(f).catch((e) => (errors.push(`${f.name}: ${e.message}`), []))),
     ...companies.map((c) => fetchCompanyJobs(c).catch((e) => (errors.push(`${c.name}: ${e.message}`), []))),
   ]);
-  const seen = new Set();
-  const jobs = [];
-  for (const j of results.flat()) {
-    if (!j.url || !j.title) continue;
-    const k = jobKey(j.url);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    jobs.push(j);
-  }
+  // Lists in Settings order (Simplify's first), then followed companies: the first copy of a job wins.
+  const jobs = dedupeAcrossFeeds(results);
   jobs.sort((a, b) => b.posted - a.posted);
   // Offline or rate-limited: keep showing the last good list.
   if (!jobs.length && jobsCache?.jobs?.length) return { ...jobsCache, errors };
