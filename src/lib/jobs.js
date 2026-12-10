@@ -141,7 +141,9 @@ export function dedupeAcrossFeeds(lists) {
       if (!j.url || !j.title) continue;
       const k = jobKey(j.url);
       const name = openingKey(j);
-      if (seenKeys.has(k) || seenNames.has(name)) continue;
+      // A followed company's jobs are dropped by link only: its several openings of one role are
+      // real, and a list showing one of them mustn't hide the rest.
+      if (seenKeys.has(k) || (j.source !== "followed" && seenNames.has(name))) continue;
       seenKeys.add(k);
       names.push(name);
       out.push(j);
@@ -166,7 +168,10 @@ export function workdayPostedOn(text, now = Date.now()) {
 const WORKDAY_MAX = 200;
 async function workdayBoardJobs(c, fetchJSON) {
   const [tenant, site] = c.board.split("|");
+  // A job's page: myworkdaysite.com is one host for every employer, with the tenant in the path.
+  const base = /\.myworkdaysite\.com$/.test(c.host) ? `https://${c.host}/en-US/recruiting/${tenant}/${site}` : `https://${c.host}/en-US/${site}`;
   const out = [];
+  let total = 0; // Workday sends the total with the first page only (later pages say 0)
   for (let offset = 0; offset < WORKDAY_MAX; offset += 20) {
     const d = await fetchJSON(`https://${c.host}/wday/cxs/${encodeURIComponent(tenant)}/${encodeURIComponent(site)}/jobs`, {
       method: "POST",
@@ -177,7 +182,7 @@ async function workdayBoardJobs(c, fetchJSON) {
     for (const j of rows) {
       out.push({
         id: `wd:${tenant}:${j.bulletFields?.[0] || j.externalPath}`,
-        url: `https://${c.host}/en-US/${site}${j.externalPath}`,
+        url: `${base}${j.externalPath}`,
         title: j.title || "",
         company: c.name || titleCase(tenant),
         locations: [j.locationsText].filter(Boolean),
@@ -187,7 +192,8 @@ async function workdayBoardJobs(c, fetchJSON) {
         source: "followed",
       });
     }
-    if (rows.length < 20 || out.length >= (d?.total || 0)) break;
+    total ||= Number(d?.total) || 0;
+    if (rows.length < 20 || (total && out.length >= total)) break;
   }
   return out;
 }
@@ -367,6 +373,13 @@ function boardFromLink(href) {
   }
   if (u.host === "apply.workable.com") return parts[0] && parts[0] !== "j" ? { kind: "workable", board: parts[0], name: titleCase(parts[0]) } : null;
   return null;
+}
+
+// How a followed company is shown in Settings: its system and board ("Workday · OCLC_Careers").
+const SYSTEM_NAMES = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday", smartrecruiters: "SmartRecruiters", workable: "Workable" };
+export function followedLabel(c) {
+  const board = c.kind === "workday" ? String(c.board).split("|").pop() : c.board;
+  return `${SYSTEM_NAMES[c.kind] || c.kind} · ${board}`;
 }
 
 export function companyFromLink(link) {

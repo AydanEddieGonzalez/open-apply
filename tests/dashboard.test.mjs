@@ -352,3 +352,38 @@ test("a followed board's name is guessed from its link, capitalized", () => {
   assert.equal(jobs.companyFromLink("https://apply.workable.com/hugging-face/").name, "Hugging Face");
   assert.equal(jobs.companyFromLink("https://oclc.wd1.myworkdayjobs.com/OCLC_Careers").name, "Oclc");
 });
+
+// ---------- Final review fixes ----------
+test("a Workday board is read past its first pages (later pages say total 0, as live Workday does)", async () => {
+  const row = (i) => ({ title: `Role ${i}`, externalPath: `/job/X/Role_R${i}`, locationsText: "Remote", postedOn: "Posted Today", bulletFields: [`R${i}`] });
+  const fake = async (_url, opts) => {
+    const offset = JSON.parse(opts.body).offset;
+    const n = offset < 40 ? 20 : offset === 40 ? 5 : 0;
+    return { total: offset === 0 ? 45 : 0, jobPostings: Array.from({ length: n }, (_, i) => row(offset + i)) };
+  };
+  const out = await jobs.fetchCompanyJobs({ kind: "workday", board: "acme|External", host: "acme.wd1.myworkdayjobs.com", name: "Acme" }, fake);
+  assert.equal(out.length, 45);
+});
+
+test("a followed myworkdaysite.com board links each job to its real page", async () => {
+  const fake = async () => ({ total: 1, jobPostings: [{ title: "Intern", externalPath: "/job/Remote/Intern_R1", postedOn: "Posted Today", bulletFields: ["R1"] }] });
+  const c = jobs.companyFromLink("https://wd3.myworkdaysite.com/en-US/recruiting/acme/External");
+  const [j] = await jobs.fetchCompanyJobs(c, fake);
+  assert.equal(j.url, "https://wd3.myworkdaysite.com/en-US/recruiting/acme/External/job/Remote/Intern_R1");
+  assert.equal(jobs.atsFromUrl(j.url)?.kind, "workday", "its description can be read");
+});
+
+test("a followed company is named with its system and board, never 'undefined'", () => {
+  assert.equal(jobs.followedLabel({ kind: "greenhouse", board: "stripe" }), "Greenhouse · stripe");
+  assert.equal(jobs.followedLabel({ kind: "workday", board: "oclc|OCLC_Careers" }), "Workday · OCLC_Careers");
+  assert.equal(jobs.followedLabel({ kind: "smartrecruiters", board: "Visa" }), "SmartRecruiters · Visa");
+  assert.equal(jobs.followedLabel({ kind: "workable", board: "huggingface" }), "Workable · huggingface");
+});
+
+test("following a company keeps all its openings, even when a list has one of them", () => {
+  const base = { title: "Software Engineer Intern", company: "OCLC", locations: ["Dublin, OH"] };
+  const listed = { ...base, id: "c:1", url: "https://oclc.wd1.myworkdayjobs.com/en-US/OCLC_Careers/job/X/SWE_R1", source: "list" };
+  const followed = [1, 2, 3].map((n) => ({ ...base, id: `wd:${n}`, url: `https://oclc.wd1.myworkdayjobs.com/en-US/OCLC_Careers/job/X/SWE_R${n}`, source: "followed" }));
+  const out = jobs.dedupeAcrossFeeds([[listed], followed]);
+  assert.deepEqual(out.map((j) => j.id), ["c:1", "wd:2", "wd:3"], "the same link once; the other openings kept");
+});
