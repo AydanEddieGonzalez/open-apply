@@ -44,8 +44,12 @@ src/content/content.js     fill pipeline, submit detection, answer learning, que
 src/content/submitted.js   the one on-page pop-up: "Application sent" after a confirmed submit (shadow DOM),
                            with today's count, streak, Next job / Open tracker, and a 4s close-tab countdown
 src/content/content.css    field outlines (green filled / purple AI / yellow missing) + the reveal pulse
-src/lib/jobs.js            job sources: community listings.json feeds + followed companies (public Greenhouse/Lever/Ashby
-                           APIs), description fetchers (incl. Workday CXS JSON), local relevance ranking,
+src/lib/jobs.js            job sources: feeds in settings.jobFeeds, one reader per `format` (rowsFromFeed: Simplify's
+                           listings.json (Simplify, vanshb03), Boardsweep, Remotive and Arbeitnow (off by default));
+                           dedupeAcrossFeeds keeps one copy per job across lists (an earlier list wins); getSettings
+                           appends new default feeds to saved settings (withNewDefaultFeeds); followed companies
+                           (public Greenhouse/Lever/Ashby/Workable APIs, Workday CXS jobs list, SmartRecruiters
+                           postings API; companyFromLink, fetchCompanyJobs), description fetchers (incl. Workday CXS JSON), local relevance ranking,
                            groupOpenings() (one role posted several times: one row in Jobs, Matches, and Add best
                            matches, after filtering; job-detail's picker switches between its openings)
 src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y keywords found on your resume"

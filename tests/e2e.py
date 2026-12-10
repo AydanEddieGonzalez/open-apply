@@ -658,6 +658,14 @@ JSON_PAGES = {
         "jobAd": {"sections": {"jobDescription": {"text": "<p>Write Python for our robot arms.</p>"}}}},
     "/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json": LISTINGS,
     "/SimplifyJobs/New-Grad-Positions/dev/.github/scripts/listings.json": [],
+    # The other internship lists: one job only they have, and Globex's ML intern again under another link
+    # (Simplify's list has it), which must show once.
+    "/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json": [
+        {"id": "vx-1", "company_name": "Umbrella", "title": "Marketing Intern", "active": True, "is_visible": True,
+         "date_posted": NOW - 30 * 86400, "url": "https://jobs.lever.co/umbrella/vx-1", "locations": ["Remote"], "category": "Other"},
+        {"id": "vx-2", "company_name": "Globex", "title": "Machine Learning Intern", "active": True, "is_visible": True,
+         "date_posted": NOW - 3600, "url": "https://globex.example.com/careers/ml-intern", "locations": ["San Francisco, CA"]}],
+    "/Boardsweep/summer-2027-internships/main/listings.json": [],
     "/v1/boards/globex/jobs/7": GLOBEX_JOB,
 }
 
@@ -1220,6 +1228,8 @@ def main():
 
         fit_calls_before = sum(1 for p, _ in llm_models if p.startswith("Score how well"))  # Autopilot's Now card scores its jobs too
         app.goto(base + "#jobs"); app.wait_for_selector(".job-row", timeout=15000)
+        check(app.locator(".job-row", has_text="Umbrella").count() == 1 and app.locator(".job-row", has_text="Globex").count() == 1,
+              f"jobs: a second list adds its jobs, and one already in Simplify's isn't shown twice (Globex rows: {app.locator('.job-row', has_text='Globex').count()})")
         titles = app.locator(".jr-title").all_inner_texts()
         check("Machine Learning Intern" in titles and "Closed Intern" not in titles, "jobs list loads community feed, skips inactive")
         app.evaluate("""() => { window.__fitSeen = []; new MutationObserver(() => {
