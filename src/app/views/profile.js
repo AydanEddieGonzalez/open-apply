@@ -545,7 +545,7 @@ function preferencesSection(ctx) {
   addBtn.onclick = () =>
     busy(addBtn, "Checking…", async () => {
       const link = companyFromLink(linkInput.value.trim());
-      if (!link) throw new Error("Paste a Greenhouse, Lever, or Ashby careers link, like https://boards.greenhouse.io/stripe.");
+      if (!link) throw new Error("Paste a careers link from Greenhouse, Lever, Ashby, Workday, SmartRecruiters, or Workable, like https://boards.greenhouse.io/stripe.");
       if (prefs.companies.some((x) => x.kind === link.kind && x.board === link.board)) throw new Error("You already follow that company.");
       const { company: c, jobs: found } = await followCompany(linkInput.value.trim());
       prefs.companies.push(c);

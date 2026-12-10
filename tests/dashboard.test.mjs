@@ -83,7 +83,8 @@ test("atsFromUrl recognizes the public job board APIs", () => {
 test("companyFromLink accepts careers links and bare hosts", () => {
   assert.deepEqual(jobs.companyFromLink("https://boards.greenhouse.io/stripe"), { kind: "greenhouse", board: "stripe", name: "Stripe" });
   assert.deepEqual(jobs.companyFromLink("jobs.ashbyhq.com/open-ai"), { kind: "ashby", board: "open-ai", name: "Open Ai" });
-  assert.equal(jobs.companyFromLink("https://cbrands.wd5.myworkdayjobs.com/x/job/y"), null);
+  assert.equal(jobs.companyFromLink("https://cbrands.wd5.myworkdayjobs.com/x/job/y").board, "cbrands|x", "Workday boards can be followed now");
+  assert.equal(jobs.companyFromLink("https://example.com/careers"), null);
 });
 
 test("community rows normalize and categorize", () => {
@@ -288,4 +289,66 @@ test("a job in two lists shows once (the first list's copy); openings within one
   assert.deepEqual(jobs.dedupeAcrossFeeds([[A], [A2]]).map((j) => j.id), ["c:1"]);
   assert.deepEqual(jobs.dedupeAcrossFeeds([[A, A2]]).map((j) => j.id), ["c:1", "bs:9"], "one list's two openings");
   assert.deepEqual(jobs.dedupeAcrossFeeds([[A], [{ ...A, id: "c:dup" }]]).map((j) => j.id), ["c:1"], "the same link twice");
+});
+
+// ---------- Following companies on Workday, SmartRecruiters, and Workable ----------
+test("careers links on Workday, SmartRecruiters, and Workable can be followed", () => {
+  const wd = jobs.companyFromLink("https://oclc.wd1.myworkdayjobs.com/en-US/OCLC_Careers/job/Dublin-OH--Hybrid/X_R1");
+  assert.deepEqual([wd.kind, wd.board, wd.host], ["workday", "oclc|OCLC_Careers", "oclc.wd1.myworkdayjobs.com"]);
+  assert.equal(jobs.companyFromLink("https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite").board, "nvidia|NVIDIAExternalCareerSite");
+  const site = jobs.companyFromLink("https://wd3.myworkdaysite.com/en-US/recruiting/acme/External/job/X_R1");
+  assert.deepEqual([site.kind, site.board, site.host], ["workday", "acme|External", "wd3.myworkdaysite.com"]);
+  const sr = jobs.companyFromLink("https://jobs.smartrecruiters.com/Visa/744000067890-intern");
+  assert.deepEqual([sr.kind, sr.board], ["smartrecruiters", "Visa"]);
+  assert.equal(jobs.companyFromLink("https://jobs.smartrecruiters.com/oneclick-ui/company/Veolia/publication/2b0c1f3e-1111-4a1a-9a1a-123456789abc").board, "Veolia");
+  const wk = jobs.companyFromLink("https://apply.workable.com/huggingface/j/ABC123/");
+  assert.deepEqual([wk.kind, wk.board], ["workable", "huggingface"]);
+  assert.equal(jobs.companyFromLink("https://apply.workable.com/j/ABC123"), null, "a short job link names no company");
+});
+
+test("Workday's 'Posted N Days Ago' is read as a date", () => {
+  const now = Date.UTC(2026, 11, 10, 12);
+  const DAY = 86400000;
+  assert.equal(jobs.workdayPostedOn("Posted Today", now), now);
+  assert.equal(jobs.workdayPostedOn("Posted Yesterday", now), now - DAY);
+  assert.equal(jobs.workdayPostedOn("Posted 6 Days Ago", now), now - 6 * DAY);
+  assert.equal(jobs.workdayPostedOn("Posted 30+ Days Ago", now), now - 30 * DAY);
+  assert.equal(jobs.workdayPostedOn("", now), 0);
+});
+
+test("a followed company's jobs are read from Workday, SmartRecruiters, and Workable, page by page", async () => {
+  const calls = [];
+  const wdRow = (i) => ({ title: `Intern ${i}`, externalPath: `/job/Remote/Intern_R${i}`, locationsText: "Dublin, OH", postedOn: "Posted Today", bulletFields: [`R${i}`] });
+  const fake = async (url, opts = {}) => {
+    calls.push([url, opts.method || "GET", opts.body ? JSON.parse(opts.body).offset : null]);
+    if (url.includes("/wday/cxs/")) {
+      const offset = JSON.parse(opts.body).offset;
+      return { total: 25, jobPostings: offset === 0 ? Array.from({ length: 20 }, (_, i) => wdRow(i)) : Array.from({ length: 5 }, (_, i) => wdRow(20 + i)) };
+    }
+    if (url.includes("api.smartrecruiters.com")) {
+      const offset = Number(new URL(url).searchParams.get("offset"));
+      return { totalFound: 2, content: offset === 0 ? [{ id: "744000001", name: "Data Intern", releasedDate: "2026-12-01T10:00:00.000Z", location: { city: "Austin", region: "TX", country: "us" }, company: { name: "Visa Inc." } }, { id: "744000002", name: "SWE Intern", releasedDate: "2026-12-02T10:00:00.000Z", location: { fullLocation: "Remote" } }] : [] };
+    }
+    if (url.includes("apply.workable.com")) return { name: "Hugging Face", jobs: [{ title: "ML Intern", shortcode: "ABC123", published_on: "2026-12-05", city: "Paris", country: "France", description: "<p>Train models</p>" }] };
+    throw new Error("unexpected " + url);
+  };
+  const wd = await jobs.fetchCompanyJobs({ kind: "workday", board: "oclc|OCLC_Careers", host: "oclc.wd1.myworkdayjobs.com", name: "OCLC" }, fake);
+  assert.equal(wd.length, 25);
+  assert.equal(wd[0].url, "https://oclc.wd1.myworkdayjobs.com/en-US/OCLC_Careers/job/Remote/Intern_R0");
+  assert.equal(wd[0].company, "OCLC");
+  assert.equal(wd[0].source, "followed");
+  assert.deepEqual(calls.filter((c) => c[0].includes("wday")).map((c) => [c[1], c[2]]), [["POST", 0], ["POST", 20]]);
+  const sr = await jobs.fetchCompanyJobs({ kind: "smartrecruiters", board: "Visa", name: "Visa" }, fake);
+  assert.deepEqual(sr.map((j) => j.url), ["https://jobs.smartrecruiters.com/Visa/744000001", "https://jobs.smartrecruiters.com/Visa/744000002"]);
+  assert.deepEqual(sr[0].locations, ["Austin, TX"]);
+  const wk = await jobs.fetchCompanyJobs({ kind: "workable", board: "huggingface", name: "" }, fake);
+  assert.equal(wk[0].url, "https://apply.workable.com/huggingface/j/ABC123/");
+  assert.equal(wk[0].company, "Hugging Face", "the board's own name");
+  assert.equal(wk[0].descriptionHtml, "<p>Train models</p>");
+  assert.deepEqual(wk[0].locations, ["Paris, France"]);
+});
+
+test("a followed board's name is guessed from its link, capitalized", () => {
+  assert.equal(jobs.companyFromLink("https://apply.workable.com/hugging-face/").name, "Hugging Face");
+  assert.equal(jobs.companyFromLink("https://oclc.wd1.myworkdayjobs.com/OCLC_Careers").name, "Oclc");
 });

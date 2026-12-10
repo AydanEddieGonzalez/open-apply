@@ -151,6 +151,93 @@ export function dedupeAcrossFeeds(lists) {
   return out;
 }
 
+// ---------- Followed companies on Workday, SmartRecruiters, and Workable ----------
+const DAYS_MS = 86400 * 1000;
+
+// Workday lists say "Posted Today", "Posted Yesterday", "Posted 6 Days Ago", "Posted 30+ Days Ago".
+export function workdayPostedOn(text, now = Date.now()) {
+  const t = String(text || "");
+  if (/today/i.test(t)) return now;
+  if (/yesterday/i.test(t)) return now - DAYS_MS;
+  const n = t.match(/(\d+)\+?\s*days?\s*ago/i);
+  return n ? now - Number(n[1]) * DAYS_MS : 0;
+}
+
+const WORKDAY_MAX = 200;
+async function workdayBoardJobs(c, fetchJSON) {
+  const [tenant, site] = c.board.split("|");
+  const out = [];
+  for (let offset = 0; offset < WORKDAY_MAX; offset += 20) {
+    const d = await fetchJSON(`https://${c.host}/wday/cxs/${encodeURIComponent(tenant)}/${encodeURIComponent(site)}/jobs`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ limit: 20, offset, searchText: "", appliedFacets: {} }),
+    });
+    const rows = d?.jobPostings || [];
+    for (const j of rows) {
+      out.push({
+        id: `wd:${tenant}:${j.bulletFields?.[0] || j.externalPath}`,
+        url: `https://${c.host}/en-US/${site}${j.externalPath}`,
+        title: j.title || "",
+        company: c.name || titleCase(tenant),
+        locations: [j.locationsText].filter(Boolean),
+        posted: workdayPostedOn(j.postedOn),
+        type: typeFromTitle(j.title),
+        category: normCategory("", j.title),
+        source: "followed",
+      });
+    }
+    if (rows.length < 20 || out.length >= (d?.total || 0)) break;
+  }
+  return out;
+}
+
+const SMARTRECRUITERS_MAX = 300;
+async function smartRecruitersBoardJobs(c, fetchJSON) {
+  const out = [];
+  for (let offset = 0; offset < SMARTRECRUITERS_MAX; offset += 100) {
+    const d = await fetchJSON(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.board)}/postings?limit=100&offset=${offset}`);
+    const rows = d?.content || [];
+    for (const j of rows) {
+      const where = j.location?.fullLocation || [j.location?.city, j.location?.region].filter(Boolean).join(", ");
+      out.push({
+        id: `sr:${c.board}:${j.id}`,
+        url: `https://jobs.smartrecruiters.com/${c.board}/${j.id}`,
+        title: j.name || "",
+        company: c.name || j.company?.name || c.board,
+        locations: [where].filter(Boolean),
+        posted: Date.parse(j.releasedDate) || 0,
+        type: typeFromTitle(j.name),
+        category: normCategory(j.function?.label || "", j.name),
+        remote: !!j.location?.remote,
+        source: "followed",
+        ats: { kind: "smartrecruiters", board: c.board, id: String(j.id) },
+      });
+    }
+    if (rows.length < 100 || out.length >= (d?.totalFound || 0)) break;
+  }
+  return out;
+}
+
+// Workable's board comes with each job's description, kept for the job page.
+export function fromWorkable(j, board, companyName) {
+  const where = [j.city, j.state, j.country].filter(Boolean).join(", ");
+  return {
+    id: `wk:${board}:${j.shortcode}`,
+    url: `https://apply.workable.com/${board}/j/${j.shortcode}/`,
+    title: j.title || "",
+    company: companyName || titleCase(board),
+    locations: [where].filter(Boolean),
+    posted: Date.parse(j.published_on || j.created_at) || 0,
+    type: /intern/i.test(j.employment_type || "") ? "Internship" : typeFromTitle(j.title),
+    category: normCategory(j.department || j.function || "", j.title),
+    remote: !!j.telecommuting,
+    source: "followed",
+    descriptionHtml: j.description || "",
+    ats: { kind: "workable", board, id: j.shortcode },
+  };
+}
+
 export function fromGreenhouse(j, board, companyName) {
   return {
     id: `gh:${board}:${j.id}`,
@@ -254,8 +341,39 @@ export function looksLikeJob(url) {
 }
 
 // A followed company from a careers link like https://jobs.ashbyhq.com/ramp.
+const titleCase = (s) => String(s || "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+// A careers link on Workday, SmartRecruiters, or Workable: the company's whole board, not one job.
+function boardFromLink(href) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch {
+    return null;
+  }
+  const parts = u.pathname.split("/").filter(Boolean).filter((p) => !/^[a-z]{2}-[A-Z]{2}$/.test(p)); // no "/en-US/"
+  if (/\.myworkdayjobs\.com$/.test(u.host) && parts[0]) {
+    const tenant = u.host.split(".")[0];
+    return { kind: "workday", board: `${tenant}|${parts[0]}`, host: u.host, name: titleCase(tenant) };
+  }
+  if (/\.myworkdaysite\.com$/.test(u.host)) {
+    const r = parts.indexOf("recruiting");
+    if (r >= 0 && parts[r + 1] && parts[r + 2]) return { kind: "workday", board: `${parts[r + 1]}|${parts[r + 2]}`, host: u.host, name: titleCase(parts[r + 1]) };
+    return null;
+  }
+  if (u.host === "jobs.smartrecruiters.com") {
+    const company = parts[0] === "oneclick-ui" ? parts[2] : parts[0];
+    return company ? { kind: "smartrecruiters", board: company, name: titleCase(company) } : null;
+  }
+  if (u.host === "apply.workable.com") return parts[0] && parts[0] !== "j" ? { kind: "workable", board: parts[0], name: titleCase(parts[0]) } : null;
+  return null;
+}
+
 export function companyFromLink(link) {
-  const ats = atsFromUrl(/^https?:/.test(link) ? link : "https://" + link);
+  const href = /^https?:/.test(link) ? link : "https://" + link;
+  const board = boardFromLink(href);
+  if (board) return board;
+  const ats = atsFromUrl(href);
   if (!ats || !["greenhouse", "lever", "ashby"].includes(ats.kind) || !ats.board) return null;
   return { kind: ats.kind, board: ats.board, name: ats.board.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) };
 }
@@ -293,7 +411,13 @@ async function fetchFeed(feed) {
   return rowsFromFeed(await getJSON(feed.url), feed);
 }
 
-export async function fetchCompanyJobs(c) {
+export async function fetchCompanyJobs(c, fetchJSON = getJSON) {
+  if (c.kind === "workday") return workdayBoardJobs(c, fetchJSON);
+  if (c.kind === "smartrecruiters") return smartRecruitersBoardJobs(c, fetchJSON);
+  if (c.kind === "workable") {
+    const d = await fetchJSON(`https://apply.workable.com/api/v1/widget/accounts/${encodeURIComponent(c.board)}?details=true`);
+    return (d?.jobs || []).map((j) => fromWorkable(j, c.board, c.name || d?.name));
+  }
   if (c.kind === "greenhouse") {
     const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(c.board)}/jobs`);
     return (d.jobs || []).map((j) => fromGreenhouse(j, c.board, c.name));
@@ -379,6 +503,12 @@ export async function fetchJobDetails(job) {
     const d = await getJSON(`https://api.ashbyhq.com/posting-api/job-board/${ats.board}?includeCompensation=true`);
     const j = (d.jobs || []).find((x) => x.id === ats.id);
     if (j) out = { html: j.descriptionHtml || "", salary: j.compensation?.compensationTierSummary || "" };
+  } else if (job.descriptionHtml) {
+    out = { html: job.descriptionHtml }; // Workable: the board already gave it
+  } else if (ats?.kind === "smartrecruiters" && ats.id) {
+    const d = await getJSON(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(ats.board)}/postings/${encodeURIComponent(ats.id)}`);
+    const sec = d?.jobAd?.sections || {};
+    out = { html: ["companyDescription", "jobDescription", "qualifications", "additionalInformation"].map((k) => (sec[k]?.text ? `<h3>${sec[k].title || ""}</h3>${sec[k].text}` : "")).join("") };
   } else if (ats?.kind === "workday") {
     const d = await getJSON(`https://${ats.host}/wday/cxs/${ats.tenant}/${ats.site}/job/${ats.path}`, { headers: { accept: "application/json" } });
     const i = d.jobPostingInfo || {};
