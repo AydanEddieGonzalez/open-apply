@@ -2677,6 +2677,28 @@ def main():
         check(ac.eval_on_selector("#consent", "e => e.checked && !e.closest('.oa-missing')"), "auto-consent on: the 'I certify' box is ticked, not left as missing")
         sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); await chrome.storage.local.set({ settings: { ...settings, autoConsent: false } }); }")
         ac.close()
+        # Autopilot: a skipped job is gone back to by clicking it in the panel's queue list.
+        run_pg = ctx.new_page()
+        run_pg.goto("https://jobs.lever.co/acme/goto-2/apply"); run_pg.wait_for_timeout(800)
+        run_tab = sw.evaluate("async () => (await chrome.tabs.query({ url: 'https://jobs.lever.co/acme/goto-2/*' }))[0].id")
+        sw.evaluate("""async (tabId) => chrome.storage.local.set({ queue: { items: [
+            { url: 'https://jobs.lever.co/acme/goto-1', title: 'Skipped Job', company: 'Acme', status: 'skipped' },
+            { url: 'https://jobs.lever.co/acme/goto-2', title: 'Current Job', company: 'Acme', status: 'review' }],
+            running: false, paused: true, currentIndex: 1, tabId } })""", run_tab)
+        pnl = ctx.new_page()
+        pnl.on("dialog", lambda d: d.accept())  # "Leave Current Job for this one?"
+        pnl.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={run_tab}")
+        pnl.wait_for_timeout(1200)
+        pnl.click("nav button[data-tab=queue]"); pnl.wait_for_timeout(600)
+        pnl.click("#queue-list li.go:has-text('Skipped Job')")
+        run_pg.wait_for_timeout(2500)
+        q_after = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
+        check(len(q_after["items"]) == 2 and q_after["currentIndex"] == 0 and q_after["items"][0]["status"] in ("running", "review") and q_after["items"][1]["status"] == "pending"
+              and "/acme/goto-1" in run_pg.url,
+              f"panel: clicking a skipped job goes back to it in the run's tab ({[i['status'] for i in q_after['items']]}, {run_pg.url})")
+        sw.evaluate("async () => chrome.storage.local.set({ queue: { items: [], running: false, currentIndex: -1, tabId: null } })")
+        pnl.close(); run_pg.close()
+
         # A site no adapter knows: once OpenApply may run there, a job-looking page is tried by itself.
         for path, want in (("/oa-auto/careers/apply", True), ("/oa-auto/blog/post", False)):
             site_pg = ctx.new_page()

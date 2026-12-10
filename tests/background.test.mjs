@@ -1115,3 +1115,39 @@ test("Pause tells the page to stop what it's doing (a long skills list, a sectio
   await send({ type: "queueStop" });
   assert.deepEqual(sent, [[tabId, "oa:pause"]]);
 });
+
+// ---------- Go back to a job from the queue list ----------
+test("clicking a skipped job makes it the current one, in the run's tab; the job you were on goes back in line", async () => {
+  const [a, b, c] = ["https://jobs.lever.co/a/1", "https://jobs.lever.co/a/2", "https://jobs.lever.co/a/3"];
+  store.queue = { items: items(a, b, c), running: false, currentIndex: -1, tabId: null };
+  const { tabId } = await send({ type: "queueStart" });
+  await send({ type: "queueNext", skip: true }); // a skipped, now on b
+  await send({ type: "queueStop" }); // paused on b
+  const sent = [];
+  chrome.tabs.sendMessage = async (id, m) => (sent.push([id, m.type]), { ok: true });
+  const q = await send({ type: "queueGoTo", url: a });
+  assert.equal(q.items[0].status, "running");
+  assert.equal(q.currentIndex, 0);
+  assert.equal(q.items[1].status, "pending", "the job you left goes back in line");
+  assert.equal(q.running, true);
+  assert.ok(!q.paused);
+  assert.equal(q.tabId, tabId, "same tab");
+  assert.equal(tabs.get(tabId).url, a, "the tab goes to that job");
+  assert.deepEqual(sent, [[tabId, "oa:pause"]], "anything still filling on the old page stops");
+});
+
+test("with no run going, clicking a job starts the run there, in the tab the click made", async () => {
+  const [a, b] = ["https://jobs.lever.co/a/1", "https://jobs.lever.co/a/2"];
+  store.queue = { items: [{ url: a, status: "skipped" }, { url: b, status: "pending" }], running: false, currentIndex: -1, tabId: null };
+  const tab = await chrome.tabs.create({ url: "about:blank" });
+  const q = await send({ type: "queueGoTo", url: a, tabId: tab.id });
+  assert.equal(q.items[0].status, "running");
+  assert.equal(q.tabId, tab.id);
+  assert.equal(tabs.get(tab.id).url, a);
+  assert.equal(q.items[1].status, "pending");
+});
+
+test("an applied job can't be gone back to", async () => {
+  store.queue = { items: [{ url: "https://jobs.lever.co/a/1", status: "applied" }], running: false, currentIndex: -1, tabId: null };
+  await assert.rejects(send({ type: "queueGoTo", url: "https://jobs.lever.co/a/1" }), /already applied/);
+});

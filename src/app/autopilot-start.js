@@ -4,12 +4,13 @@
 // runs the first job in that tab, and its panel shows the Autopilot tab with Pause.
 // send: the page's message helper, send(type, payload) -> Promise of the reply's data.
 // onError(message): shows why it couldn't start.
-export function startAutopilot(send, { onError } = {}) {
+// startAt: a queued job's url to start the run at (a job clicked in the queue list), else the first.
+export function startAutopilot(send, { onError, startAt = "" } = {}) {
   chrome.tabs.create({ url: "about:blank" }, (tab) => {
     chrome.sidePanel.setOptions({ tabId: tab.id, path: `src/sidepanel/sidepanel.html?tabId=${tab.id}`, enabled: true }).catch(() => {});
     chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
     const close = () => chrome.tabs.remove(tab.id).catch(() => {});
-    send("queueStart", { tabId: tab.id })
+    (startAt ? send("queueGoTo", { url: startAt, tabId: tab.id }) : send("queueStart", { tabId: tab.id }))
       // Not running in this tab: a run was already going, or there was nothing left to start.
       .then((q) => (!q?.running || q.tabId !== tab.id) && close())
       .catch((e) => {
