@@ -389,7 +389,7 @@ const handlers = {
   // (Settings and the profile are saved by the dashboard itself, through storage.js, never by message.)
   async getSettings(_msg, sender) {
     const settings = await getSettings();
-    return isExtensionPage(sender) ? settings : { ...settings, keys: {} };
+    return isExtensionPage(sender) ? settings : { ...settings, keys: {}, hasKey: !!settings.keys?.[settings.provider] };
   },
   // Likewise the profile: a web page gets it without the resume PDF (megabytes of base64; the form's
   // file comes through getResumeFile), the CV, and the saved answers (read through savedAnswers),
@@ -509,7 +509,7 @@ const handlers = {
     if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
     const { text } = assembleLetter({ profile, job, contacts, out, options: opts });
     if (options) await updateSettings((s) => ({ ...s, letter: savedLetterOptions(opts) }));
-    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template });
+    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template, coverLetterMadeBy: madeBy(settings) });
   },
 
   // AI fit score. Runs automatically when a job is opened, so: one call per job (cached until the
@@ -520,7 +520,9 @@ const handlers = {
     const run = (async () => {
       const [settings, profile, art] = await Promise.all([getSettings(), getProfile(), getJobArtifacts(url)]);
       const hash = resumeHash(profile);
-      if (!force && art.match?.score != null && art.match.resumeHash === hash) return art.match;
+      // A score Chrome's built-in model made is redone once there's a key.
+      const redo = art.match?.madeBy === "chrome" && !!settings.keys?.[settings.provider];
+      if (!force && !redo && art.match?.score != null && art.match.resumeHash === hash) return art.match;
       job = await mergeJob(url, job);
       const raw = (await completeJSON({ settings, ...matchScorePrompt({ profile, job }), maxTokens: 800, fast: true })) || {};
       // Models sometimes return a single string instead of a list; never slice a string into characters.
@@ -531,6 +533,7 @@ const handlers = {
         strengths: list(raw.strengths),
         gaps: list(raw.gaps),
         source: "ai",
+        ...(madeBy(settings) ? { madeBy: madeBy(settings) } : {}),
         resumeHash: hash,
       };
       if (!Number.isFinite(match.score)) throw new Error("The AI didn't return a score.");
@@ -552,7 +555,7 @@ const handlers = {
     const art = await getJobArtifacts(url);
     const res = await completeJSON({ settings, ...answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText }), maxTokens: 4000, effort: "low" });
     // Eligibility answers the AI made up are dropped: those are left for the user (prompts.js).
-    return { answers: withoutGuessedEligibility(Array.isArray(res?.answers) ? res.answers : [], questions) };
+    return { answers: withoutGuessedEligibility(Array.isArray(res?.answers) ? res.answers : [], questions), madeBy: madeBy(settings) };
   },
 
   // Common questions: the user's saved answer for each form question, by field id.
@@ -708,7 +711,7 @@ const handlers = {
     if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
     const saved = (await getJobArtifacts(url)).job || {};
     const out = await completeJSON({ settings, ...outreachEmailPrompt({ job: { ...app, ...saved }, profile, contact, followUp }), maxTokens: 2000, effort: "low" });
-    const text = { subject: String(out?.subject || "").trim(), body: String(out?.body || "").trim() };
+    const text = { subject: String(out?.subject || "").trim(), body: String(out?.body || "").trim(), ...(madeBy(settings) ? { madeBy: "chrome" } : {}) };
     if (!text.body) throw new Error("The AI didn't write an email. Try Rewrite.");
     return updateContact(url, contactId, (c) => ({ ...c, draft: followUp ? { ...(c.draft || {}), followUp: text } : { ...(c.draft || {}), ...text } }));
   },
@@ -1651,11 +1654,15 @@ async function tailorJob(url, job) {
     tailoredMode: mode,
     tailoredCvHash: extra.tailoredCvHash || null,
     tailoredEdited: false,
+    tailoredMadeBy: madeBy(settings),
   });
 }
 const hasCv = (profile) => !!(profile.cv && (profile.cv.experience?.length || profile.cv.projects?.length || profile.cv.other?.length));
 // Which way a resume is tailored now: from the CV when the setting is on and there is one.
 const tailorMode = (settings, profile) => (settings.tailorFromCv && hasCv(profile) ? "cv" : "resume");
+// What made an AI result that just came back: "chrome" without a key (complete() used Chrome's
+// built-in model; without it the call would have failed), else null. Shown as the "less accurate" note.
+const madeBy = (settings) => (settings.keys?.[settings.provider] ? null : "chrome");
 const noteLines = (notes) => (Array.isArray(notes) ? notes.map((n) => String(n || "").trim()).filter(Boolean).map((n) => "- " + n.replace(/^[-•]\s*/, "")).join("\n") : "");
 
 // ---------- Outreach helpers ----------

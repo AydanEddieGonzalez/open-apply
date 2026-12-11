@@ -140,6 +140,34 @@ test("no key: a PDF without readable text says so, and nothing reaches the model
   delete globalThis.LanguageModel;
 });
 
+test("no key: answers and fit scores say the built-in model made them; a key later redoes the score", async () => {
+  store.settings = { provider: "anthropic", keys: {} };
+  store.profile = { firstName: "Jo", resumeText: "## Experience\n- Built things" };
+  fakeLocal((text) => (/score/i.test(text) ? '{"score":61,"verdict":"stretch","strengths":[],"gaps":[]}' : '{"answers":[{"id":"q1","value":"Because I like it"}]}'));
+  const url = "https://boards.greenhouse.io/acme/jobs/1";
+  const a = await send({ type: "answerQuestions", url, job: { title: "Engineer", company: "Acme", description: "Build things" }, questions: [{ id: "q1", label: "Why us?" }] }, extSender);
+  assert.equal(a.madeBy, "chrome");
+  const m = await send({ type: "matchScore", url, job: { title: "Engineer", company: "Acme", description: "Build things" } }, extSender);
+  assert.equal(m.madeBy, "chrome");
+  delete globalThis.LanguageModel;
+  store.settings = { provider: "anthropic", keys: { anthropic: "k" } };
+  let fetched = 0;
+  globalThis.fetch = async () => (fetched++, { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: '{"score":80,"verdict":"apply","strengths":[],"gaps":[]}' }] }) });
+  const again = await send({ type: "matchScore", url, job: {} }, extSender);
+  assert.equal(fetched, 1, "the built-in score is redone with the key");
+  assert.equal(again.score, 80);
+  assert.equal(again.madeBy, undefined);
+});
+
+test("a web page's settings say whether there's a key, never the key itself", async () => {
+  store.settings = { provider: "anthropic", keys: { anthropic: "sk-secret" } };
+  const s = await send({ type: "getSettings" }, { tab: { id: 3 }, url: "https://boards.greenhouse.io/acme/jobs/1" });
+  assert.deepEqual(s.keys, {});
+  assert.equal(s.hasKey, true);
+  store.settings = { provider: "anthropic", keys: {} };
+  assert.equal((await send({ type: "getSettings" }, { tab: { id: 3 }, url: "https://boards.greenhouse.io/acme/jobs/1" })).hasKey, false);
+});
+
 // ---------- Job alerts ----------
 const aJob = (id, extra = {}) => ({ id, title: "Designer", company: "Stripe", url: `https://x.com/${id}`, posted: Date.now(), locations: [], type: "Internship", category: "Software", source: "followed", ...extra });
 const fetchOf = (jobs, extra = {}) => async () => ({ jobs, fetchedAt: Date.now(), errors: [], ...extra });

@@ -78,7 +78,9 @@
       // Again when the profile's resume changed since (a skill or job added): the old PDF lacks it.
       // Never over a tailored resume the user edited by hand.
       const stale = artifacts.tailoredStale && !artifacts.tailoredEdited;
-      const wantTailor = settings.autoTailor && (!artifacts.tailoredPdf || stale) && profile.resumeText;
+      // Automatic tailoring needs a key: without one it would run on Chrome's slower built-in model
+      // unasked (the side panel's Tailor button still uses it).
+      const wantTailor = settings.autoTailor && settings.hasKey && (!artifacts.tailoredPdf || stale) && profile.resumeText;
       // Settles (never rejects) once the tailored resume is saved, or tailoring failed. The AI answers
       // and the cover letter read the tailored resume, so both wait for it.
       let tailoring = Promise.resolve();
