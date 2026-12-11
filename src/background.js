@@ -29,7 +29,7 @@ import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
 import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
 import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
-import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
+import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName, unrenderableChars } from "./lib/pdf.js";
 import { detectResumeFont, fontSignature } from "./lib/fonts.js";
 import { pruneJobArtifacts } from "./lib/storage.js";
 import { resumeHash, resumeBodyHash } from "./lib/fit.js";
@@ -447,6 +447,13 @@ const handlers = {
   async getResumeFile({ url }) {
     const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
     const name = pdfFileName(profile.firstName, profile.lastName, "Resume");
+    // The PDF fonts can't draw every script: a name (or many words) in Cyrillic, Greek, Arabic, Hebrew...
+    // would print as "?". The resume the user uploaded shows them properly, so it goes instead.
+    const text = art.tailoredPdf ? art.tailoredText || "" : "";
+    if (text && profile.resumePdf?.base64 && (unrenderableChars(text.trim().split("\n")[0]) || unrenderableChars(text) > 5)) {
+      const note = "Your uploaded resume was used: the tailored one has characters its PDF font can't show.";
+      return { name: pdfFileName(profile.resumePdf.name), base64: profile.resumePdf.base64, tailored: false, note };
+    }
     if (art.tailoredPdf) {
       // Made before the resume's font was known (or a different resume was uploaded since): redraw it.
       const font = await resumeFont(profile);

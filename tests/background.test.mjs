@@ -460,6 +460,23 @@ test("a resume tailored before the font was known is redrawn in the uploaded res
   assert.equal((await send({ type: "getArtifacts", url })).tailoredFont, "times");
 });
 
+test("a tailored resume whose name the PDF font can't draw isn't uploaded; the user's own PDF goes, with a note", async () => {
+  const url = "https://boards.greenhouse.io/acme/jobs/2";
+  const own = Buffer.from("%PDF-1.7 own").toString("base64");
+  store.profile = { firstName: "Иван", lastName: "Петров", resumePdf: { name: "Ivan", base64: own } };
+  await send({ type: "saveArtifacts", url, patch: { tailoredText: "Иван Петров\n## Experience\n- Built things" } });
+  const file = await send({ type: "getResumeFile", url });
+  assert.equal(file.base64, own);
+  assert.equal(file.tailored, false);
+  assert.match(file.note, /can't show/);
+  // A Latin name with a few such characters further down still gets the tailored one.
+  store.profile = { firstName: "Ivan", lastName: "Petrov", resumePdf: { name: "Ivan", base64: own } };
+  await send({ type: "saveArtifacts", url, patch: { tailoredText: "Ivan Petrov\n## Skills\n- Рус (3 letters)" } });
+  const tailored = await send({ type: "getResumeFile", url });
+  assert.equal(tailored.tailored, true);
+  assert.equal(tailored.note, undefined);
+});
+
 test("a refused key is noted for the reminders and cleared by the next AI call that works", async () => {
   store.settings = SETTINGS;
   globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: "invalid x-api-key" } }) });

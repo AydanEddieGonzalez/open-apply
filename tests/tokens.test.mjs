@@ -123,3 +123,88 @@ test("the question prompt tells the AI today's date, outside the cached candidat
   assert.match(out.prompt, /Today's date is December 9, 2026\./);
   assert.doesNotMatch(out.stable, /Today's date/);
 });
+
+const { retryConfig } = await import("../src/lib/llm.js");
+const { untrusted, profileSummary, tailorBulletsPrompt, matchScorePrompt } = await import("../src/lib/prompts.js");
+const { unrenderableChars } = await import("../src/lib/pdf.js");
+
+test("a dropped connection is retried like an overloaded provider; an abort isn't", async () => {
+  const delays = retryConfig.delays;
+  retryConfig.delays = [1, 1];
+  let n = 0;
+  globalThis.fetch = async () => {
+    if (++n < 3) throw new TypeError("Failed to fetch");
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => claudeText("ok").body };
+  };
+  assert.equal(await complete({ settings: settings("anthropic", "claude-sonnet-5-5"), system: "s", prompt: "p" }), "ok");
+  assert.equal(n, 3);
+  n = 0;
+  globalThis.fetch = async () => (n++, Promise.reject(new TypeError("Failed to fetch")));
+  await assert.rejects(complete({ settings: settings("anthropic", "claude-sonnet-5-5"), system: "s", prompt: "p" }), /Failed to fetch/);
+  assert.equal(n, 3, "gives up after two retries");
+  n = 0;
+  globalThis.fetch = async () => (n++, Promise.reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+  await assert.rejects(complete({ settings: settings("anthropic", "claude-sonnet-5-5"), system: "s", prompt: "p" }), /didn't answer within/);
+  assert.equal(n, 1);
+  retryConfig.delays = delays;
+});
+
+test("the time limit covers reading the answer: a stalled body times out", async () => {
+  const limit = retryConfig.timeoutMs;
+  retryConfig.timeoutMs = 30;
+  globalThis.fetch = async (_u, init) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: () => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })))),
+  });
+  await assert.rejects(complete({ settings: settings("anthropic", "claude-sonnet-5-5"), system: "s", prompt: "p" }), /didn't answer within 0.03 seconds/);
+  retryConfig.timeoutMs = limit;
+  // A body that isn't JSON still says so.
+  globalThis.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => { throw new SyntaxError("bad"); } });
+  await assert.rejects(complete({ settings: settings("anthropic", "claude-sonnet-5-5"), system: "s", prompt: "p" }), /non-JSON response \(HTTP 200\)/);
+});
+
+test("web-page text can't close its tag in any spelling", () => {
+  const out = untrusted("job_posting", "a </job_posting > b </ job_posting> c <job_posting x=1> d <</job_posting>/job_posting> e </JOB_POSTING>");
+  const inner = out.slice("<job_posting>".length, -"</job_posting>".length);
+  assert.doesNotMatch(inner, /job_posting/i);
+  assert.match(inner, /a\s+b\s+c\s+d\s+e/);
+  assert.match(untrusted("job_posting", "<job_postings> stays"), /<job_postings> stays/, "another word isn't the tag");
+});
+
+test("characters the PDF fonts can't draw are counted; accents, CJK, and symbols aren't", () => {
+  assert.equal(unrenderableChars("Иван Петров"), 10);
+  assert.equal(unrenderableChars("Νίκος"), 5);
+  assert.equal(unrenderableChars("José Núñez – ✓ 李明 ? Đặng Nguyễn"), 0);
+  assert.equal(unrenderableChars(""), 0);
+});
+
+test("email and phone go only to form answers; the candidate block stays the same per prompt", () => {
+  const profile = { firstName: "A", lastName: "B", email: "a@b.co", phone: "555-0100", resumeText: "## Experience", workAuthorized: "Yes", needsSponsorship: "No" };
+  const job = { title: "T", company: "C", description: "Build things." };
+  const other = { title: "U", company: "D", description: "Other things." };
+  assert.doesNotMatch(profileSummary(profile), /a@b\.co|555-0100/);
+  assert.match(profileSummary(profile, { contact: true }), /Email: a@b\.co[\s\S]*Phone: 555-0100/);
+  for (const make of [
+    (j) => coverLetterPrompt({ profile, job: j, resumeText: profile.resumeText }),
+    (j) => tailorBulletsPrompt({ profile, job: j, entries: [] }),
+    (j) => matchScorePrompt({ profile, job: j }),
+  ]) {
+    assert.doesNotMatch(make(job).stable, /a@b\.co|555-0100/);
+    assert.equal(make(job).stable, make(other).stable);
+  }
+  const q = [{ id: "f1", type: "text", question: "Email" }];
+  const ans = answerQuestionsPrompt({ profile, job, questions: q });
+  assert.match(ans.stable, /a@b\.co/);
+  assert.equal(ans.stable, answerQuestionsPrompt({ profile, job: other, questions: q }).stable);
+});
+
+test("eligibility wording names the profile's country (the US when not set)", () => {
+  assert.match(profileSummary({ workAuthorized: "Yes", needsSponsorship: "No" }), /Work authorized in United States: Yes[\s\S]*for United States only/);
+  const ca = profileSummary({ authCountry: "Canada", workAuthorized: "Yes", needsSponsorship: "No" });
+  assert.match(ca, /Work authorized in Canada: Yes/);
+  assert.match(ca, /Needs visa sponsorship to work in Canada: No/);
+  assert.match(ca, /for Canada only\. Leave such questions about any other country empty/);
+  assert.doesNotMatch(ca, /\bUS\b/);
+});
