@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS = {
   queueMoveOn: false, // Autopilot: a job that needs the user stays open in its tab; the next opens in a new one
   answerCustomQuestions: true, // use AI for questions the rules don't cover
   inboxCheck: false, // opt-in: read Gmail's feed hourly and move tracked jobs when a reply arrives
+  jobAlerts: true, // every 6 hours: a notification when new jobs match your roles or a followed company
   inboxAccount: null, // { index, address } of the Gmail account to check
   autoConsent: false, // never tick "I agree / I certify" boxes unless the user opts in
   // Public community job lists (JSON). Editable in Settings in case the repos move.
@@ -415,6 +416,22 @@ export function removeApplication(url) {
 }
 
 // ---- Inbox check state ----
+
+// Job alerts: seen (the last check's job ids; empty = the next check only remembers), fresh (alerted
+// ids, shown as New in Matches until it's opened), lastCheck { at, found }.
+export async function getJobAlerts() {
+  const { jobAlerts } = await chrome.storage.local.get("jobAlerts");
+  return { seen: [], fresh: [], lastCheck: null, ...(jobAlerts || {}) };
+}
+
+export function updateJobAlerts(fn) {
+  return withLock("jobAlerts", async () => {
+    const state = await getJobAlerts();
+    const next = (await fn(state)) || state;
+    await chrome.storage.local.set({ jobAlerts: next });
+    return next;
+  });
+}
 
 export async function getInboxState() {
   const { inbox } = await chrome.storage.local.get("inbox");
