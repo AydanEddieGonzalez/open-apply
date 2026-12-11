@@ -607,6 +607,28 @@ export async function writeJobsCache(cache) {
   await chrome.storage.local.set({ [JOBS_KEY]: cache });
 }
 
+// Job alerts' seen list ({ keys, srcs }): up to 20,000 job keys, so it lives here with the jobs
+// rather than in chrome.storage.local, whose every rewrite goes to each open page's onChanged.
+const SEEN_KEY = "jobAlertsSeen";
+export async function readAlertsSeen() {
+  let v = null;
+  if (jobsDb()) {
+    try {
+      v = await idbRun("readonly", (s) => s.get(SEEN_KEY));
+    } catch {}
+  } else v = (await chrome.storage.local.get(SEEN_KEY))[SEEN_KEY];
+  return { keys: [], srcs: null, ...(v || {}) };
+}
+export async function writeAlertsSeen(value) {
+  if (jobsDb()) {
+    try {
+      await idbRun("readwrite", (s) => s.put(value, SEEN_KEY));
+      return;
+    } catch {}
+  }
+  await chrome.storage.local.set({ [SEEN_KEY]: value });
+}
+
 // One role a company posted several times (OCLC lists eight "Software Engineer Intern" jobs in
 // Dublin, OH, one per team): one row, the newest posting, with every posting in `openings`
 // (newest first) so the job page can switch between them. Lone postings come back as they are.

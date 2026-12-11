@@ -26,7 +26,7 @@ import {
   getJobAlerts,
   updateJobAlerts,
 } from "./lib/storage.js";
-import { loadJobs } from "./lib/jobs.js";
+import { loadJobs, readAlertsSeen, writeAlertsSeen } from "./lib/jobs.js";
 import { newAlertJobs, alertText, nextSeen } from "./lib/alerts.js";
 import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting, readJobsCache } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
@@ -152,31 +152,40 @@ async function runJobAlerts(fetchJobs) {
   const start = Date.now();
   const settings = await getSettings();
   if (!settings.jobAlerts) {
-    await updateJobAlerts((s) => ({ ...s, seen: [] }));
+    await writeAlertsSeen({ keys: [], srcs: null });
     return { skipped: "off" };
   }
   const profile = await getProfile();
   const cache = await fetchJobs({ settings, profile });
   // Offline, or every source failed and the last good list came back: nothing is known to be new.
-  if (!cache?.jobs?.length || (cache.errors?.length && cache.fetchedAt < start)) return { skipped: "offline" };
+  // One failing source (a dead company board) doesn't stop the check: its old rows are kept.
+  const sources = (settings.jobFeeds || []).filter((f) => f.enabled !== false).length + (profile.preferences?.companies || []).length;
+  if (!cache?.jobs?.length || (cache.fetchedAt < start && (cache.errors?.length || 0) >= Math.max(1, sources))) return { skipped: "offline" };
   const jobs = cache.jobs;
-  const state = await getJobAlerts();
-  if (!state.seen.length) {
-    await updateJobAlerts((s) => ({ ...s, seen: nextSeen([], jobs), lastCheck: { at: Date.now(), found: 0 } }));
+  // A list's source includes its link, so a list that moved (the repos rename each season) is new.
+  const srcOf = (j) => j.src && (cache.feedUrls?.[j.src] ? `${j.src}@${cache.feedUrls[j.src]}` : j.src);
+  const srcs = [...new Set(jobs.map(srcOf).filter(Boolean))];
+  const seen = await readAlertsSeen();
+  if (!seen.keys.length) {
+    await writeAlertsSeen({ keys: nextSeen([], jobs), srcs });
+    await updateJobAlerts((s) => ({ ...s, lastCheck: { at: Date.now(), found: 0 } }));
     return { seeded: true, notified: 0 };
   }
   const [tracker, hidden] = await Promise.all([getTracker(), getHiddenJobs()]);
   const found = newAlertJobs({
     jobs,
-    seen: new Set(state.seen),
+    seen: new Set(seen.keys),
     prefs: profile.preferences || {},
     isApplied: appliedMatcher(tracker, jobKey),
     hidden: new Set(hidden),
+    knownSrcs: seen.srcs ? new Set(seen.srcs) : null,
+    srcOf,
+    followedNames: (profile.preferences?.companies || []).map((c) => c.name),
   });
   const ids = [...found.followed, ...found.matches].map((j) => j.id);
+  await writeAlertsSeen({ keys: nextSeen(seen.keys, jobs), srcs });
   await updateJobAlerts((s) => ({
     ...s,
-    seen: nextSeen(s.seen, jobs),
     fresh: [...new Set([...ids, ...(s.fresh || [])])].slice(0, FRESH_CAP),
     lastCheck: { at: Date.now(), found: ids.length },
   }));
@@ -226,7 +235,7 @@ chrome.notifications?.onButtonClicked.addListener(async (id, button) => {
   await chrome.notifications.clear(ALERTS_ID);
   if (button === 0) return openMatches();
   await updateSettings((s) => ({ ...s, jobAlerts: false }));
-  await updateJobAlerts((s) => ({ ...s, seen: [] }));
+  await writeAlertsSeen({ keys: [], srcs: null });
 });
 
 // ---------------- Side panel, one per tab ----------------

@@ -1,11 +1,11 @@
 // Job alerts: which new jobs are worth a notification, its text, and the seen list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { newAlertJobs, alertText, nextSeen } from "../src/lib/alerts.js";
+import { newAlertJobs, alertText, nextSeen, forYouList } from "../src/lib/alerts.js";
 
 const job = (id, title, company, extra = {}) => ({ id, title, company, url: `https://x.com/${id}`, posted: Date.now(), locations: [], type: "Internship", category: "Software", ...extra });
-const run = (jobs, { seen = [], prefs = {}, applied = () => false, hidden = [] } = {}) =>
-  newAlertJobs({ jobs, seen: new Set(seen), prefs, isApplied: applied, hidden: new Set(hidden) });
+const run = (jobs, { seen = [], prefs = {}, applied = () => false, hidden = [], ...rest } = {}) =>
+  newAlertJobs({ jobs, seen: new Set(seen), prefs, isApplied: applied, hidden: new Set(hidden), ...rest });
 
 test("followed always alert", () => {
   const r = run([job("a", "Designer", "Stripe", { source: "followed" })]);
@@ -35,7 +35,7 @@ test("whole-word roles", () => {
 test("seen, applied, hidden excluded", () => {
   const prefs = { roles: ["Engineer"] };
   const jobs = [job("a", "Engineer", "A"), job("b", "Engineer", "B"), job("c", "Engineer", "C"), job("d", "Engineer", "D")];
-  const r = run(jobs, { prefs, seen: ["a"], applied: (j) => j.id === "b", hidden: ["c"] });
+  const r = run(jobs, { prefs, seen: nextSeen([], [jobs[0]]), applied: (j) => j.id === "b", hidden: ["c"] });
   assert.deepEqual(r.matches.map((j) => j.id), ["d"]);
 });
 
@@ -64,4 +64,29 @@ test("seen cap", () => {
   const seen = nextSeen([], jobs);
   assert.equal(seen.length, 20000);
   assert.ok(seen.includes("j0") && !seen.includes("j20004"));
+});
+
+test("a job seen under another id isn't new", () => {
+  const seen = nextSeen([], [job("gh:acme:1", "Designer", "Stripe", { source: "followed", url: "https://boards.greenhouse.io/stripe/jobs/1" })]);
+  const r = run([job("c:uuid", "Designer", "Stripe", { source: "list", url: "https://boards.greenhouse.io/stripe/jobs/1" })], { seen, followedNames: ["Stripe"] });
+  assert.equal(r.followed.length + r.matches.length, 0);
+});
+
+test("a followed company's job from a list still alerts as followed", () => {
+  const r = run([job("c:1", "Designer", "Stripe", { source: "list" })], { followedNames: ["stripe"] });
+  assert.equal(r.followed.length, 1);
+});
+
+test("a source the last check didn't have is remembered, not alerted", () => {
+  const jobs = [job("a", "Designer", "Acme", { source: "followed", src: "co:greenhouse:acme" }), job("b", "Designer", "Stripe", { source: "followed", src: "co:greenhouse:stripe" })];
+  const r = run(jobs, { knownSrcs: new Set(["co:greenhouse:stripe"]) });
+  assert.deepEqual(r.followed.map((j) => j.id), ["b"]);
+});
+
+test("For you: a just-alerted job leads even outside the job type filter", () => {
+  const prefs = { roles: ["Engineer"], jobTypes: ["Internship"] };
+  const all = [job("a", "Engineer Intern", "A"), job("b", "Designer", "Stripe", { type: "Full-time", source: "followed" }), job("c", "Engineer", "C", { type: "Full-time" })];
+  const ids = forYouList(all, { prefs, isFresh: (j) => j.id === "b" }).map((j) => j.id);
+  assert.deepEqual(ids, ["b", "a"]);
+  assert.deepEqual(forYouList(all, { prefs, skip: (j) => j.id === "b", isFresh: (j) => j.id === "b" }).map((j) => j.id), ["a"]);
 });

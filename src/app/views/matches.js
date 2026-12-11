@@ -3,7 +3,7 @@
 import { h, icon, menu, setChildren, pageTitle } from "../ui.js";
 import { store, jobs, go } from "../app.js";
 import { jobKey, logMatchView, STREAK_VIEWS, getJobAlerts, updateJobAlerts } from "../../lib/storage.js";
-import { relevance, matchesPrefs, groupOpenings } from "../../lib/jobs.js";
+import { forYouList } from "../../lib/alerts.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail } from "./job-detail.js";
 
@@ -40,12 +40,9 @@ function buildList() {
   const applied = appliedMatcher(store.tracker, jobKey);
   const all = store.jobsCache?.jobs || [];
   if (state.mode === "saved") return all.filter((j) => tracked.get(jobKey(j.url))?.status === "Saved" && !applied(j));
-  // A role posted several times is one match (job-detail switches between its openings).
-  return groupOpenings(all.filter((j) => !hidden.has(j.id) && !tracked.has(jobKey(j.url)) && !applied(j) && matchesPrefs(j, prefs)))
-    .map((j) => ({ j, s: relevance(j, prefs), f: isFresh(j) ? 1 : 0 }))
-    .sort((a, b) => b.f - a.f || b.s - a.s || b.j.posted - a.j.posted)
-    .slice(0, 300)
-    .map((x) => x.j);
+  // A role posted several times is one match (job-detail switches between its openings). Jobs the
+  // last alert named come first, even outside the job type / category filters.
+  return forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id) });
 }
 
 // One "Loading match…" card until the posting, requirements, and skills are in, then the whole match
@@ -67,9 +64,14 @@ export async function render() {
   await jobs();
   memo = null;
   freshIds = new Set((await getJobAlerts().catch(() => ({ fresh: [] }))).fresh);
-  if (freshIds.size) updateJobAlerts((s) => ({ ...s, fresh: [] })).catch(() => {});
+  // Cleared once For you has shown them (not from Saved, where there's no New tag).
+  let freshShown = !freshIds.size;
   const page = h("div", { class: "page" });
   const draw = () => {
+    if (!freshShown && state.mode === "foryou") {
+      freshShown = true;
+      updateJobAlerts((s) => ({ ...s, fresh: [] })).catch(() => {});
+    }
     const items = list();
     state.index = Math.max(0, Math.min(state.index, items.length - 1));
     const job = items[state.index];

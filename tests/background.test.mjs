@@ -110,7 +110,7 @@ test("job alerts: the first check remembers what's there and notifies nothing", 
   const r = await bg.checkJobAlerts(fetchOf([aJob("a"), aJob("b")]));
   assert.equal(r.seeded, true);
   assert.equal(created().length, 0);
-  assert.deepEqual(store.jobAlerts.seen.sort(), ["a", "b"]);
+  assert.equal(store.jobAlertsSeen.keys.length, 2);
 });
 
 test("job alerts: a new followed job makes one notification", async () => {
@@ -126,20 +126,46 @@ test("job alerts: an offline check changes nothing", async () => {
   await bg.checkJobAlerts(fetchOf([aJob("a")]));
   const r = await bg.checkJobAlerts(fetchOf([]));
   assert.equal(r.skipped, "offline");
-  assert.deepEqual(store.jobAlerts.seen, ["a"]);
-  const stale = await bg.checkJobAlerts(fetchOf([aJob("a"), aJob("b")], { fetchedAt: Date.now() - 60000, errors: ["Simplify: offline"] }));
+  assert.equal(store.jobAlertsSeen.keys.length, 1);
+  store.settings = { jobAlerts: true, jobFeeds: [{ url: "https://l1", name: "L1" }] };
+  const stale = await bg.checkJobAlerts(fetchOf([aJob("a"), aJob("b")], { fetchedAt: Date.now() - 60000, errors: Array.from({ length: 50 }, (_, i) => `L${i}: offline`) }));
   assert.equal(stale.skipped, "offline");
   assert.equal(created().length, 0);
+});
+
+test("job alerts: one source failing still lets the check run", async () => {
+  store.settings = { jobAlerts: true, jobFeeds: [{ url: "https://l1", name: "L1" }, { url: "https://l2", name: "L2" }] };
+  await bg.checkJobAlerts(fetchOf([aJob("a")]));
+  const r = await bg.checkJobAlerts(fetchOf([aJob("a"), aJob("b")], { fetchedAt: Date.now() - 60000, errors: ["L2: offline"] }));
+  assert.equal(r.notified, 1);
 });
 
 test("job alerts: off clears what was seen, and on again starts quiet", async () => {
   await bg.checkJobAlerts(fetchOf([aJob("a")]));
   store.settings = { jobAlerts: false };
   assert.equal((await bg.checkJobAlerts(fetchOf([aJob("a"), aJob("b")]))).skipped, "off");
-  assert.deepEqual(store.jobAlerts.seen, []);
+  assert.deepEqual(store.jobAlertsSeen.keys, []);
   store.settings = { jobAlerts: true };
   assert.equal((await bg.checkJobAlerts(fetchOf([aJob("a"), aJob("b")]))).seeded, true);
   assert.equal(created().length, 0);
+});
+
+test("job alerts: following a company or a list's new link doesn't flood", async () => {
+  const listJob = (id) => aJob(id, { source: "list", company: "Other", src: "f:l1" });
+  const coJob = (id) => aJob(id, { src: "co:greenhouse:acme" });
+  await bg.checkJobAlerts(fetchOf([listJob("a")], { feedUrls: { "f:l1": "https://old" } }));
+  await bg.checkJobAlerts(fetchOf([listJob("a"), coJob("b"), coJob("c"), coJob("d")], { feedUrls: { "f:l1": "https://old" } }));
+  assert.equal(created().length, 0);
+  await bg.checkJobAlerts(fetchOf([listJob("a"), listJob("x"), coJob("b"), coJob("c"), coJob("d")], { feedUrls: { "f:l1": "https://new" } }));
+  assert.equal(created().length, 0);
+  await bg.checkJobAlerts(fetchOf([listJob("a"), listJob("x"), coJob("b"), coJob("c"), coJob("d"), coJob("e")], { feedUrls: { "f:l1": "https://new" } }));
+  assert.equal(created().length, 1);
+  assert.equal(created()[0][2].title, "1 new job at a company you follow");
+});
+
+test("job alerts: the seen list stays out of the alerts state Matches rewrites", async () => {
+  await bg.checkJobAlerts(fetchOf([aJob("a")]));
+  assert.equal(store.jobAlerts.seen, undefined);
 });
 
 test("job alerts: one check at a time", async () => {
@@ -159,7 +185,7 @@ test("job alerts: Turn off on the notification turns the setting off", async () 
   await bg.checkJobAlerts(fetchOf([aJob("a")]));
   await notifyButton("jobAlerts", 1);
   assert.equal(store.settings.jobAlerts, false);
-  assert.deepEqual(store.jobAlerts.seen, []);
+  assert.deepEqual(store.jobAlertsSeen.keys, []);
   assert.ok(notifyCalls.some((c) => c[0] === "clear" && c[1] === "jobAlerts"));
 });
 

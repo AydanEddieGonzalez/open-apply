@@ -417,11 +417,12 @@ export function removeApplication(url) {
 
 // ---- Inbox check state ----
 
-// Job alerts: seen (the last check's job ids; empty = the next check only remembers), fresh (alerted
-// ids, shown as New in Matches until it's opened), lastCheck { at, found }.
+// Job alerts: fresh (alerted ids, shown as New in Matches until it's opened), lastCheck { at, found }.
+// The seen list is kept apart, with the jobs cache (readAlertsSeen in jobs.js): it's large.
 export async function getJobAlerts() {
   const { jobAlerts } = await chrome.storage.local.get("jobAlerts");
-  return { seen: [], fresh: [], lastCheck: null, ...(jobAlerts || {}) };
+  const { seen, ...rest } = jobAlerts || {};
+  return { fresh: [], lastCheck: null, ...rest };
 }
 
 export function updateJobAlerts(fn) {
