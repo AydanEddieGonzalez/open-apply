@@ -788,7 +788,8 @@ function jobsCard() {
   return settingsCard("jobs", "jobs", "Jobs", "How jobs are found and shown in Matches and Jobs.",
     rowGroup("Showing jobs",
       settingRow("autoFitScore", "Score my fit with AI automatically", "When you open a job, the quick model scores it once and saves the result. Off shows only the free instant estimate."),
-      settingRow("showLogos", "Show company logos", "Icons come from DuckDuckGo's icon service, which sees the names of companies you browse. Off shows initials.")),
+      settingRow("showLogos", "Show company logos", "Icons come from DuckDuckGo's icon service, which sees the names of companies you browse. Off shows initials."),
+      settingRow("jobAlerts", "Job alerts", "A notification when new jobs match your roles or a company you follow. Checks every 6 hours while Chrome is open.")),
     rowGroup("Job lists",
       h("p", { class: "muted small set-note" }, "Public community lists OpenApply reads. Change a link if a list moves."),
       feeds.map((f, i) =>

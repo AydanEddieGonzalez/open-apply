@@ -63,7 +63,10 @@ Adds the autofill script to a job page that was already open before OpenApply wa
 Lets the keyboard shortcut and the toolbar button act on the job page you're looking at.
 
 ### alarms
-Runs Inbox check once an hour when you've turned it on. It's off by default.
+Runs Inbox check once an hour when you've turned it on (it's off by default), and the job alerts check every 6 hours.
+
+### notifications
+Shows a job alert when new jobs match your roles or a company you follow. Checked every 6 hours while Chrome is open. You can turn it off in Settings or from the alert itself.
 
 ### https://api.anthropic.com/*
 Sends AI requests (resume tailoring, cover letters, answers, fit scores) to Anthropic when you choose Anthropic and add your own key.

@@ -2,13 +2,17 @@
 
 import { h, icon, menu, setChildren, pageTitle } from "../ui.js";
 import { store, jobs, go } from "../app.js";
-import { jobKey, logMatchView, STREAK_VIEWS } from "../../lib/storage.js";
-import { relevance, matchesPrefs, groupOpenings } from "../../lib/jobs.js";
+import { jobKey, logMatchView, STREAK_VIEWS, getJobAlerts, updateJobAlerts } from "../../lib/storage.js";
+import { forYouList } from "../../lib/alerts.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail } from "./job-detail.js";
 
 const state = { mode: "foryou", index: 0 };
 let nav = null;
+// Jobs the last job alert named: first in the list and tagged New on this visit (read once per visit;
+// the stored list is cleared as the page opens).
+let freshIds = new Set();
+const isFresh = (j) => freshIds.has(j.id) || (j.openings || []).some((o) => freshIds.has(o.id));
 
 document.addEventListener("keydown", (e) => {
   if (!nav || !location.hash.startsWith("#matches") || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -36,12 +40,9 @@ function buildList() {
   const applied = appliedMatcher(store.tracker, jobKey);
   const all = store.jobsCache?.jobs || [];
   if (state.mode === "saved") return all.filter((j) => tracked.get(jobKey(j.url))?.status === "Saved" && !applied(j));
-  // A role posted several times is one match (job-detail switches between its openings).
-  return groupOpenings(all.filter((j) => !hidden.has(j.id) && !tracked.has(jobKey(j.url)) && !applied(j) && matchesPrefs(j, prefs)))
-    .map((j) => ({ j, s: relevance(j, prefs) }))
-    .sort((a, b) => b.s - a.s || b.j.posted - a.j.posted)
-    .slice(0, 300)
-    .map((x) => x.j);
+  // A role posted several times is one match (job-detail switches between its openings). Jobs the
+  // last alert named come first, even outside the job type / category filters.
+  return forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id) });
 }
 
 // One "Loading match…" card until the posting, requirements, and skills are in, then the whole match
@@ -62,8 +63,15 @@ function matchCard(job, onHide) {
 export async function render() {
   await jobs();
   memo = null;
+  freshIds = new Set((await getJobAlerts().catch(() => ({ fresh: [] }))).fresh);
+  // Cleared once For you has shown them (not from Saved, where there's no New tag).
+  let freshShown = !freshIds.size;
   const page = h("div", { class: "page" });
   const draw = () => {
+    if (!freshShown && state.mode === "foryou") {
+      freshShown = true;
+      updateJobAlerts((s) => ({ ...s, fresh: [] })).catch(() => {});
+    }
     const items = list();
     state.index = Math.max(0, Math.min(state.index, items.length - 1));
     const job = items[state.index];
@@ -102,7 +110,7 @@ export async function render() {
         ? h("div", { class: "hint-bar" }, icon("target", "sm"), "Tell OpenApply what you're looking for to sharpen these matches.", h("a", { href: "#profile/preferences" }, "Set job preferences"))
         : null,
       job
-        ? h("div", { "data-tour": "matches" }, matchCard(job, draw))
+        ? h("div", { "data-tour": "matches" }, state.mode === "foryou" && isFresh(job) ? h("span", { class: "new-tag" }, "New") : null, matchCard(job, draw))
         : h("div", { class: "card empty-state", "data-tour": "matches" },
             icon("matches", "xl"),
             h("h2", {}, state.mode === "saved" ? "No saved jobs yet" : "No matches right now"),

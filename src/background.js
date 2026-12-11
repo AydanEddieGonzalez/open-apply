@@ -23,7 +23,11 @@ import {
   getAllJobArtifacts,
   updateSettings,
   getJobArtifactsMany,
+  getJobAlerts,
+  updateJobAlerts,
 } from "./lib/storage.js";
+import { loadJobs, readAlertsSeen, writeAlertsSeen } from "./lib/jobs.js";
+import { newAlertJobs, alertText, nextSeen } from "./lib/alerts.js";
 import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting, readJobsCache } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
@@ -77,12 +81,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   pruneJobArtifacts().catch(() => {});
   backfillGuideUsage().catch(() => {});
   resumeInboxCheck();
+  resumeJobAlerts();
 });
 chrome.runtime.onStartup.addListener(() => {
   setupPanels();
   removeSensitiveAnswers();
   pruneJobArtifacts().catch(() => {});
   resumeInboxCheck();
+  resumeJobAlerts();
 });
 
 // ---------------- Inbox check (opt-in) ----------------
@@ -123,6 +129,113 @@ async function resumeInboxCheck() {
 
 chrome.alarms?.onAlarm.addListener((alarm) => {
   if (alarm.name === INBOX_ALARM) return checkInbox().catch(() => {});
+  if (alarm.name === ALERTS_ALARM) return checkJobAlerts().catch(() => {});
+});
+
+// ---------------- Job alerts (on by default) ----------------
+// Every 6 hours: load the same jobs the dashboard shows (sharing its cache), and show one notification
+// for new jobs at followed companies or matching the user's roles (lib/alerts.js). The first check
+// after install, or after alerts were off, only remembers what's there. The alarm always runs; a
+// check with alerts off just forgets what it saw, so the setting stays a plain switch.
+const ALERTS_ALARM = "jobAlerts";
+const ALERTS_EVERY_MIN = 360;
+const ALERTS_ID = "jobAlerts";
+const FRESH_CAP = 500;
+let alertsRunning = null;
+
+export function checkJobAlerts(fetchJobs = ({ settings, profile }) => loadJobs({ settings, profile })) {
+  alertsRunning ||= runJobAlerts(fetchJobs).finally(() => (alertsRunning = null));
+  return alertsRunning;
+}
+
+async function runJobAlerts(fetchJobs) {
+  const start = Date.now();
+  const settings = await getSettings();
+  if (!settings.jobAlerts) {
+    await writeAlertsSeen({ keys: [], srcs: null });
+    return { skipped: "off" };
+  }
+  const profile = await getProfile();
+  const cache = await fetchJobs({ settings, profile });
+  // Offline, or every source failed and the last good list came back: nothing is known to be new.
+  // One failing source (a dead company board) doesn't stop the check: its old rows are kept.
+  const sources = (settings.jobFeeds || []).filter((f) => f.enabled !== false).length + (profile.preferences?.companies || []).length;
+  if (!cache?.jobs?.length || (cache.fetchedAt < start && (cache.errors?.length || 0) >= Math.max(1, sources))) return { skipped: "offline" };
+  const jobs = cache.jobs;
+  // A list's source includes its link, so a list that moved (the repos rename each season) is new.
+  const srcOf = (j) => j.src && (cache.feedUrls?.[j.src] ? `${j.src}@${cache.feedUrls[j.src]}` : j.src);
+  const srcs = [...new Set(jobs.map(srcOf).filter(Boolean))];
+  const seen = await readAlertsSeen();
+  if (!seen.keys.length) {
+    await writeAlertsSeen({ keys: nextSeen([], jobs), srcs });
+    await updateJobAlerts((s) => ({ ...s, lastCheck: { at: Date.now(), found: 0 } }));
+    return { seeded: true, notified: 0 };
+  }
+  const [tracker, hidden] = await Promise.all([getTracker(), getHiddenJobs()]);
+  const found = newAlertJobs({
+    jobs,
+    seen: new Set(seen.keys),
+    prefs: profile.preferences || {},
+    isApplied: appliedMatcher(tracker, jobKey),
+    hidden: new Set(hidden),
+    knownSrcs: seen.srcs ? new Set(seen.srcs) : null,
+    srcOf,
+    followedNames: (profile.preferences?.companies || []).map((c) => c.name),
+  });
+  const ids = [...found.followed, ...found.matches].map((j) => j.id);
+  await writeAlertsSeen({ keys: nextSeen(seen.keys, jobs), srcs });
+  await updateJobAlerts((s) => ({
+    ...s,
+    fresh: [...new Set([...ids, ...(s.fresh || [])])].slice(0, FRESH_CAP),
+    lastCheck: { at: Date.now(), found: ids.length },
+  }));
+  const text = alertText(found);
+  if (text) {
+    await chrome.notifications?.create(ALERTS_ID, {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL("src/icons/icon128.png"),
+      title: text.title,
+      message: text.message,
+      buttons: [{ title: "See jobs" }, { title: "Turn off" }],
+      priority: 0,
+    });
+  }
+  return { notified: ids.length };
+}
+
+// Install and browser start: the alarm, plus a catch-up check when the last one is overdue.
+async function resumeJobAlerts() {
+  try {
+    await chrome.alarms?.create(ALERTS_ALARM, { periodInMinutes: ALERTS_EVERY_MIN });
+    const { lastCheck } = await getJobAlerts();
+    if (!lastCheck || Date.now() - lastCheck.at > ALERTS_EVERY_MIN * 60 * 1000) await checkJobAlerts();
+  } catch {}
+}
+
+async function openMatches() {
+  const url = chrome.runtime.getURL("src/app/app.html#matches");
+  try {
+    const [tab] = (await chrome.tabs.query?.({ url: chrome.runtime.getURL("src/app/app.html") + "*" })) || [];
+    if (tab) {
+      await chrome.tabs.update(tab.id, { url, active: true });
+      await chrome.windows?.update(tab.windowId, { focused: true });
+      return;
+    }
+  } catch {}
+  await chrome.tabs.create({ url });
+}
+
+chrome.notifications?.onClicked.addListener(async (id) => {
+  if (id !== ALERTS_ID) return;
+  await chrome.notifications.clear(ALERTS_ID);
+  await openMatches();
+});
+chrome.notifications?.onButtonClicked.addListener(async (id, button) => {
+  if (id !== ALERTS_ID) return;
+  await chrome.notifications.clear(ALERTS_ID);
+  if (button === 0) return openMatches();
+  await updateSettings((s) => ({ ...s, jobAlerts: false }));
+  await writeAlertsSeen({ keys: [], srcs: null });
 });
 
 // ---------------- Side panel, one per tab ----------------
