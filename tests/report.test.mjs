@@ -3,6 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { outlineFileName, outlinePreview, feedbackEmail } from "../src/lib/feedback.js";
+
+test("file name, preview, and attachment line", () => {
+  assert.equal(outlineFileName("boards.greenhouse.io", new Date(2026, 11, 10)), "openapply-form-boards.greenhouse.io-2026-12-10.json");
+  assert.deepEqual(outlinePreview({ fields: [{ label: "First Name", type: "text", status: "changed" }, { label: "", type: "file", status: "empty" }] }), ["First Name · text · changed", "(no label) · file · empty"]);
+  assert.equal(feedbackEmail({ message: "x", details: ["d"], attachment: "f.json" }).body, "x\nForm outline attached: f.json\n\n---\nd");
+  assert.equal(feedbackEmail({ message: "x", details: ["d"] }).body, "x\n\n---\nd");
+});
 
 globalThis.window = globalThis;
 globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };

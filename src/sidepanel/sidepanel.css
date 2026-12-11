@@ -68,6 +68,8 @@ p { margin: 0 0 10px; }
   transition: border-color var(--t-ui) var(--ease), background-color var(--t-ui) var(--ease), transform var(--t-press) var(--ease);
 }
 .dash-link:hover { border-color: var(--line-strong); background: var(--surface); }
+.report-link { display: block; margin: 8px 0 2px auto; background: none; border: 0; padding: 2px 0; color: var(--muted); font: inherit; font-size: 0.75rem; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.report-link:hover { color: var(--ink); }
 .icon-btn {
   background: none; border: 0; color: var(--muted); padding: 6px; border-radius: 8px; cursor: pointer; display: grid; place-items: center;
   transition: background-color var(--t-ui) var(--ease), color var(--t-ui) var(--ease), transform var(--t-press) var(--ease);
