@@ -1347,18 +1347,47 @@
     return h.toString(16).padStart(8, "0");
   };
 
+  // What a widget shows as its answer (ARIA radios and listboxes, Workday buttons and prompts,
+  // react-select, date groups), where el.value says nothing. "" when it shows none.
+  const shownAnswer = (field) => {
+    const hook = field.answerText?.() || field.shownText?.();
+    if (hook) return String(hook);
+    const el = field.el;
+    if (!el || (field.hasValue && !field.hasValue())) return "";
+    if (field.kind === "combobox") return OA.comboText(el) || "";
+    if (field.kind === "select" && !el.options) return OA.text(el); // a listbox button shows its pick
+    return "";
+  };
+
   // The field's current value as text, only ever fingerprinted.
   OA.fieldValueText = (field) => {
     const el = field.el;
+    // Uploaders often empty the input once they take the file, so only "has one" counts.
+    if (field.kind === "file") return OA.hasValue(field) ? "file" : "";
+    const shown = shownAnswer(field);
+    if (shown) return shown;
     if (field.kind === "radio" || field.kind === "checkbox") return (field.els || [el]).filter((e) => e?.checked).map((e) => e.value).join("|");
     if (field.kind === "select" && el?.options) return el.options[el.selectedIndex]?.text || "";
-    if (field.kind === "file") return String(el?.files?.length || 0);
     return el?.value || el?.getAttribute?.("aria-valuenow") || "";
   };
 
   const REPORT_TYPES = new Set(["textarea", "select", "combobox", "radio", "checkbox", "file"]);
   const REPORT_INPUTS = new Set(["email", "tel", "date", "number", "url"]);
-  const reportLabel = (s) => OA.scrubReportText(String(s || "").replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim()).slice(0, 160);
+  // A label can hold the field's own answer (Workday's aria-label "Degree Bachelor of Science Required",
+  // an aria-labelledby that names the button itself), so what the field shows is taken out first.
+  const reportLabel = (field) => {
+    let s = String(field.label || field.name || "");
+    const shown = (() => {
+      try {
+        return shownAnswer(field) || (field.kind === "text" || field.kind === "textarea" ? field.el?.value || "" : "");
+      } catch {
+        return "";
+      }
+    })().trim();
+    // Whole words only: a "No" answer leaves "Notice period" alone.
+    if (shown.length >= 2) s = s.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[^\\p{L}\\p{N}]|$)`, "giu"), "$1 ");
+    return OA.scrubReportText(s.replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim()).slice(0, 160);
+  };
 
   // fields: collectFields' shape; track: el -> { how, fp } from the last fill; meta: where it is.
   OA.formOutline = (fields, { track, salt, meta = {} }) => {
@@ -1371,7 +1400,7 @@
       let status;
       if (t && ["filled", "ai", "section"].includes(t.how)) status = !has || OA.reportFingerprint(OA.fieldValueText(f), salt) !== t.fp ? "changed" : t.how;
       else status = has ? "prefilled" : OA.needsUser(f) ? "missing" : "empty";
-      const item = { label: reportLabel(f.label || f.name), type, required: !!f.required, section: f.el?.closest?.("[data-oa-section]")?.dataset?.oaSection || "", status };
+      const item = { label: reportLabel(f), type, required: !!f.required, section: f.el?.closest?.("[data-oa-section]")?.dataset?.oaSection || "", status };
       if (type === "combobox") item.search = true;
       else if (Array.isArray(f.options) && (type === "select" || type === "radio" || (type === "checkbox" && !f.single))) {
         item.options = f.options.slice(0, 60).map((o) => OA.scrubReportText(o).slice(0, 160));

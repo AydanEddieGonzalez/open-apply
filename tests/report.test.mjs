@@ -104,3 +104,31 @@ test("host, path, and step are scrubbed", () => {
   assert.equal(o.path, "/apply/[email]/[number]");
   assert.equal(o.step, "Hi [phone]");
 });
+
+test("a label holding the picked value doesn't leak it", () => {
+  const btn = fake("", { textContent: "Bachelor of Science" });
+  const o = outline([{ kind: "select", label: "Degree Bachelor of Science Required", el: btn, hasValue: () => true }]);
+  assert.ok(!JSON.stringify(o).includes("Bachelor"), o.fields[0].label);
+  const aria = { kind: "radio", label: "Gender Female", el: fake(""), hasValue: () => true, shownText: () => "Female" };
+  assert.ok(!JSON.stringify(outline([aria])).includes("Female"));
+  const no = { kind: "radio", label: "Notice period: can you start now? No", el: fake(""), hasValue: () => true, shownText: () => "No" };
+  assert.equal(outline([no]).fields[0].label, "Notice period: can you start now?");
+});
+
+test("widget fields read changed from what they show", () => {
+  const btn = fake("", { textContent: "Male" });
+  const f = { kind: "select", label: "Gender", el: btn, hasValue: () => true };
+  const shown = { kind: "radio", label: "Veteran", el: fake(""), hasValue: () => true, shownText: () => "No" };
+  const track = new Map([[btn, { how: "filled", fp: fp("Female") }], [shown.el, { how: "filled", fp: fp("Yes") }]]);
+  assert.deepEqual(outline([f, shown], track).fields.map((x) => x.status), ["changed", "changed"]);
+  const same = new Map([[btn, { how: "filled", fp: fp("Male") }], [shown.el, { how: "ai", fp: fp("No") }]]);
+  assert.deepEqual(outline([f, shown], same).fields.map((x) => x.status), ["filled", "ai"]);
+});
+
+test("an upload the site took in stays filled", () => {
+  const el = fake("", { files: [{}] });
+  const f = { kind: "file", label: "Resume", el, hasValue: () => true };
+  const track = new Map([[el, { how: "filled", fp: fp(OA.fieldValueText(f)) }]]);
+  el.files = []; // the site emptied the input and shows the file itself
+  assert.equal(outline([f], track).fields[0].status, "filled");
+});
