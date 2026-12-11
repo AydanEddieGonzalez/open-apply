@@ -652,7 +652,29 @@ const slug = (s) => (s || "job").replace(/[^A-Za-z0-9]+/g, "_");
 const el = (tag, cls = "", text = "") => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text ? { textContent: text } : {});
 const queueError = (m, kind = "err") => Object.assign($("queue-msg"), { textContent: m, hidden: !m, className: "status " + kind });
 
-async function renderQueue() {
+// queueChanged comes in bursts (a submit, then the next job opening): one draw at a time, and one
+// more after it when anything asked meanwhile, so a burst costs at most two.
+let queueDraw = null;
+let queueRedraw = false;
+function renderQueue() {
+  if (queueDraw) {
+    queueRedraw = true;
+    return queueDraw;
+  }
+  queueDraw = (async () => {
+    try {
+      do {
+        queueRedraw = false;
+        await drawQueue();
+      } while (queueRedraw);
+    } finally {
+      queueDraw = null;
+    }
+  })();
+  return queueDraw;
+}
+
+async function drawQueue() {
   const [q, scores] = await Promise.all([send("getQueue"), send("queueScores").catch(() => ({}))]);
   followRun(q);
   const counts = q.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});

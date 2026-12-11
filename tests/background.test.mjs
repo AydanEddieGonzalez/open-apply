@@ -1181,3 +1181,104 @@ test("an applied job can't be gone back to", async () => {
   store.queue = { items: [{ url: "https://jobs.lever.co/a/1", status: "applied" }], running: false, currentIndex: -1, tabId: null };
   await assert.rejects(send({ type: "queueGoTo", url: "https://jobs.lever.co/a/1" }), /already applied/);
 });
+
+test("two tailors of one job at once share one AI call", async () => {
+  store.settings = SETTINGS;
+  store.profile = { firstName: "Jane", lastName: "Doe", resumeText: "Jane Doe\n## Experience\n- Built things" };
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    await new Promise((r) => setTimeout(r, 20));
+    return { ok: true, status: 200, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "Jane Doe\n## Experience\n- Built things" }] }) };
+  };
+  const job = { title: "Engineer", company: "Acme" };
+  const [a, b] = await Promise.all([
+    send({ type: "tailor", url: "https://boards.greenhouse.io/acme/jobs/5", job }),
+    send({ type: "tailor", url: "https://job-boards.greenhouse.io/acme/jobs/5?utm_source=x", job }, { tab: { id: 3 }, url: "https://job-boards.greenhouse.io/acme/jobs/5" }),
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(a.tailoredText, b.tailoredText);
+  // Done: the next ask makes a new one.
+  await send({ type: "tailor", url: "https://boards.greenhouse.io/acme/jobs/5", job });
+  assert.equal(calls, 2);
+});
+
+test("a web page's content script may only send the content scripts' own messages", async () => {
+  store.queue = { items: items("https://a.co/1"), running: false, currentIndex: -1, tabId: null };
+  store.tracker = [{ url: "https://a.co/1", status: "Saved" }];
+  const page = { tab: { id: 4 }, url: "https://evil.example.com/jobs/1", frameId: 0 };
+  for (const type of ["queueClear", "untrack", "inboxSetEnabled", "inboxUndo", "outreachFind", "injectInto", "track", "queueStart", "vaultList", "getTracker"]) {
+    await assert.rejects(send({ type, url: "https://a.co/1", tabId: 1 }, page), /Not allowed here\./, type);
+  }
+  assert.equal(store.queue.items.length, 1, "the queue is untouched");
+  assert.equal(store.tracker.length, 1, "the tracker is untouched");
+  assert.equal(injected.length, 0);
+  // Content messages still work from the page.
+  assert.equal((await send({ type: "contentReady", url: page.url }, page)).autoRun, false);
+  assert.equal(await send({ type: "queueRun" }, page), false);
+  assert.deepEqual((await send({ type: "getSettings" }, page)).keys, {});
+  // And everything works from OpenApply's own pages.
+  const dash = { url: "chrome-extension://x/src/app/app.html" };
+  assert.equal((await send({ type: "getTracker" }, dash)).length, 1);
+  await send({ type: "injectInto", tabId: 7 }, { url: "chrome-extension://x/src/sidepanel/sidepanel.html?tabId=7" });
+  assert.deepEqual(injected, [7]);
+});
+
+test("every message a content script sends is allowed from a web page", async () => {
+  const { CONTENT_MESSAGES } = await import("../src/background.js");
+  const dir = "src/content";
+  const files = fs.readdirSync(dir, { recursive: true }).filter((f) => String(f).endsWith(".js")).map((f) => dir + "/" + String(f).replace(/\\/g, "/"));
+  const sent = new Set();
+  for (const f of files) {
+    const src = fs.readFileSync(f, "utf8");
+    for (const m of src.matchAll(/OA\.send\(\s*"([^"]+)"/g)) sent.add(m[1]);
+    for (const m of src.matchAll(/\bact\(\s*"([^"]+)"/g)) sent.add(m[1]); // submitted.js's pop-up buttons
+  }
+  assert.ok(sent.size > 15, "found the content scripts' messages");
+  for (const type of sent) assert.ok(CONTENT_MESSAGES.has(type), `${type} is sent by a content script but refused from web pages`);
+});
+
+test("the same posting under other links goes in the queue once", async () => {
+  store.queue = { items: items("https://boards.greenhouse.io/acme/jobs/1"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({
+    type: "queueSet",
+    urls: ["https://job-boards.greenhouse.io/acme/jobs/1?utm_source=x", "https://jobs.lever.co/acme/2?utm_campaign=y", "https://jobs.lever.co/acme/2/apply"],
+    items: [{ url: "https://jobs.lever.co/acme/2", title: "SWE" }],
+  });
+  assert.deepEqual(q.items.map((i) => i.url), ["https://boards.greenhouse.io/acme/jobs/1", "https://jobs.lever.co/acme/2?utm_campaign=y"]);
+});
+
+test("queue scores come from one storage read, old keys included", async () => {
+  store.queue = { items: items("https://jobs.lever.co/a/1", "https://job-boards.greenhouse.io/acme/jobs/2", "https://jobs.lever.co/a/3"), running: false, currentIndex: -1, tabId: null };
+  store["job:jobs.lever.co/a/1"] = { match: { score: 81 } };
+  store["job:job-boards.greenhouse.io/acme/jobs/2"] = { match: { score: 64 } }; // saved before hosts were merged
+  const get = chrome.storage.local.get;
+  let reads = 0;
+  chrome.storage.local.get = async (k) => (Array.isArray(k) && k.some((x) => String(x).startsWith("job:")) && reads++, get(k));
+  try {
+    const scores = await send({ type: "queueScores" });
+    assert.deepEqual(scores, { "https://jobs.lever.co/a/1": 81, "https://job-boards.greenhouse.io/acme/jobs/2": 64 });
+    assert.equal(reads, 1);
+  } finally {
+    chrome.storage.local.get = get;
+  }
+});
+
+test("the next match after a submit skips tracked and hidden jobs and leans on a saved fit score", async () => {
+  const now = Date.now();
+  store.profile = { preferences: {} };
+  store.hiddenJobs = ["h"];
+  store.jobsCache = {
+    jobs: [
+      { id: "h", url: "https://jobs.lever.co/a/hidden", title: "Hidden", company: "H", locations: [], posted: now },
+      { id: "t", url: "https://jobs.lever.co/a/tracked", title: "Tracked", company: "T", locations: [], posted: now },
+      { id: "x", url: "https://jobs.lever.co/a/x", title: "X", company: "X", locations: [], posted: now },
+      { id: "y", url: "https://jobs.lever.co/a/y", title: "Y", company: "Y", locations: [], posted: now - 1000 },
+    ],
+  };
+  store.tracker = [{ url: "https://jobs.lever.co/a/tracked", status: "Saved" }];
+  store["job:jobs.lever.co/a/x"] = { match: { score: 20 } };
+  store["job:jobs.lever.co/a/y"] = { match: { score: 90 } };
+  const res = await send({ type: "submitted", url: "https://jobs.lever.co/a/done", job: { title: "Done", company: "D" } }, { tab: { id: 5 }, url: "https://jobs.lever.co/a/done" });
+  assert.equal(res.celebrate.next.url, "https://jobs.lever.co/a/y", "the better fit wins a near tie");
+});
