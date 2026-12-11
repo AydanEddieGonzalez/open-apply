@@ -14,6 +14,10 @@
   let running = false;
   let lastJob = null;
   let lastFill = null; // the last fill's result on this page: { summary, step, reviewStep, at }
+  // For "Didn't work on this page?": how each field was filled and a salted fingerprint of the value
+  // set (never the value), so the report can tell which ones the user changed afterwards. Memory only.
+  const fillTrack = new WeakMap();
+  const reportSalt = crypto.getRandomValues(new Uint32Array(2)).join("-");
   // Queue runs advance multi-step forms on their own; these stop a run that isn't getting anywhere.
   const MAX_AUTO_STEPS = 15;
   let autoSteps = 0;
@@ -341,6 +345,12 @@
       watchUnanswered();
 
       summary.fields = fieldChecklist(how, summary.sections);
+      for (const f of collect()) {
+        if (!OA.hasValue(f)) continue;
+        const kind = how.get(f.el);
+        const tracked = kind === "filled" || kind === "ai" ? kind : f.el.closest?.("[data-oa-section]") ? "section" : null;
+        if (tracked) fillTrack.set(f.el, { how: tracked, fp: OA.reportFingerprint(OA.fieldValueText(f), reportSalt) });
+      }
       // Kept for the side panel: switching tabs or reopening it shows this step's result again.
       lastFill = { summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep?.(), at: stepSignature() };
       // Auto-advance / auto-submit only in queue runs, and only if no required field is empty.
@@ -950,6 +960,19 @@
         submitId: btn?.dataset.oaId || null,
         fields: collect().map((f) => ({ id: f.id, kind: f.kind, label: f.label || "", required: !!f.required, options: f.options || null })),
       });
+      return false;
+    }
+    // "Didn't work on this page?": a value-free outline of this step's form (OA.formOutline).
+    if (msg.type === "oa:outline") {
+      const fields = adapter.isApplicationPage() ? collect() : [];
+      sendResponse(fields.length ? OA.formOutline(fields, {
+        track: fillTrack,
+        salt: reportSalt,
+        meta: {
+          version: chrome.runtime.getManifest().version, host: location.host, path: location.pathname, adapter: adapter.name,
+          generic: !!OA.generic, step: adapter.stepName?.() || "", multiStep: !!adapter.multiStep, reviewStep: !!adapter.isReviewStep?.(),
+        },
+      }) : null);
       return false;
     }
     if (msg.type === "oa:reveal") {
