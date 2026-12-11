@@ -368,11 +368,14 @@ export async function getTracker() {
 
 // userMove: the change comes from the user (a stage they set, their own submit), so a stage change
 // clears the "Checked by AI" flag. AI moves and undo leave it to their own aiChecks.
-export function upsertApplication(app, { userMove = false } = {}) {
+// dateApplied: a move to "Applied" gets today's date unless the entry already has one. Decided here,
+// inside the tracker lock, so a submit or another move landing meanwhile can't be read stale.
+export function upsertApplication(app, { userMove = false, dateApplied = false, now = Date.now() } = {}) {
   return withLock("tracker", async () => {
     const tracker = await getTracker();
     const key = jobKey(app.url);
     const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (dateApplied && app.status === "Applied" && !app.appliedAt && !tracker[i]?.appliedAt) app = { ...app, appliedAt: now };
     if (userMove && i >= 0 && app.status && normalizeStatus(app.status) !== tracker[i].status) app = { ...app, aiChecks: [] };
     // Status changes are recorded (app.history), which the tracker's flow chart reads.
     if (i >= 0) tracker[i] = { ...tracker[i], ...withHistory(tracker[i], app), updatedAt: Date.now() };
@@ -595,21 +598,4 @@ export async function getJobArtifactsMany(urls = []) {
   const out = {};
   for (const [url, [key, old]] of keys) out[url] = res[key] || res[old] || {};
   return out;
-}
-
-// upsertApplication for a stage the user sets (userMove), which also dates a move to "Applied" when
-// the entry has no date yet. Decided inside the tracker lock, so a submit or another move landing
-// meanwhile can't be read stale.
-export function trackApplication(app, now = Date.now()) {
-  return withLock("tracker", async () => {
-    const tracker = await getTracker();
-    const key = jobKey(app.url);
-    const i = tracker.findIndex((a) => jobKey(a.url) === key);
-    if (app.status === "Applied" && !app.appliedAt && !tracker[i]?.appliedAt) app = { ...app, appliedAt: now };
-    if (i >= 0 && app.status && normalizeStatus(app.status) !== tracker[i].status) app = { ...app, aiChecks: [] };
-    if (i >= 0) tracker[i] = { ...tracker[i], ...withHistory(tracker[i], app), updatedAt: Date.now() };
-    else tracker.unshift({ createdAt: Date.now(), updatedAt: Date.now(), ...withHistory(null, { status: "Saved", ...app }) });
-    await chrome.storage.local.set({ tracker });
-    return tracker;
-  });
 }

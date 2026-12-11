@@ -23,7 +23,6 @@ import {
   getAllJobArtifacts,
   updateSettings,
   getJobArtifactsMany,
-  trackApplication,
 } from "./lib/storage.js";
 import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
@@ -483,7 +482,7 @@ const handlers = {
     // Moving a job to "Applied" from any UI dates it (unless it has a date), so the streak and tracker
     // dates line up; decided inside the tracker lock. A stage the user sets clears the "Checked by AI"
     // flag. (AI moves and undo skip this handler.)
-    return trackApplication(app);
+    return upsertApplication(app, { userMove: true, dateApplied: true });
   },
   async untrack({ url }) {
     return removeApplication(url);
