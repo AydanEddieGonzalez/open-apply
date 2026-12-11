@@ -787,7 +787,7 @@ function money(n, cur = "USD") {
 // The role patterns are built once per preferences object (and again if its roles change), not once
 // per job: Matches and Add best matches score thousands of jobs in a row.
 const rolePatterns = new WeakMap();
-function roleMatchers(prefs) {
+export function roleMatchers(prefs) {
   const roles = (prefs.roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
   const sig = roles.join("\u0001");
   const hit = rolePatterns.get(prefs);
