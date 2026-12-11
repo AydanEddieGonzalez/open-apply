@@ -1398,6 +1398,27 @@ def main():
         app.click(".mode-btn"); app.click(".menu button:has-text('For you')")
         app.wait_for_selector(".jd-title", timeout=15000)
 
+        # Job alerts: a job the last alert named comes first in Matches, tagged New, once.
+        na = ctx.new_page()
+        na.goto(base + "#home"); na.wait_for_timeout(500)
+        alerted = na.evaluate("""async () => {
+            const { readJobsCache } = await import('/src/lib/jobs.js');
+            const job = ((await readJobsCache())?.jobs || []).find((j) => j.title === 'Software Engineer Intern');
+            if (job) await chrome.storage.local.set({ jobAlerts: { seen: ['x'], fresh: [job.id], lastCheck: null } });
+            return job ? job.title : null; }""")
+        try:
+            na.goto(base + "#matches"); na.wait_for_selector(".jd-title", timeout=15000)
+            check(alerted and na.inner_text(".jd-title") == alerted and na.locator(".new-tag").is_visible(), f"alerts: the alerted job leads Matches, tagged New ({alerted})")
+            na.wait_for_timeout(300)
+            left = na.evaluate("async () => (await chrome.storage.local.get('jobAlerts')).jobAlerts.fresh")
+            check(left == [], f"alerts: opening Matches clears the New list ({left})")
+            na.goto(base + "#profile/settings"); na.wait_for_selector("text=Job alerts", timeout=8000)
+            row = na.locator(".setting-row", has_text="Job alerts")
+            check(row.locator("[role=switch][aria-checked=true], input[type=checkbox]:checked").count() == 1, "alerts: Settings shows Job alerts, on")
+        except Exception as e:
+            check(False, f"alerts: Matches and Settings ({e})")
+        na.close()
+
         # Cover letter: the button opens a pop-up with three steps; a template is picked, Next, Next, Write.
         app.click("button:has-text('Write a cover letter')")
         app.wait_for_selector(".lf-dialog[open] .lf-card")
