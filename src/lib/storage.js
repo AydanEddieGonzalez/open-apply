@@ -500,3 +500,34 @@ export async function getHiddenJobs() {
 export async function setHiddenJobs(hiddenJobs) {
   await chrome.storage.local.set({ hiddenJobs });
 }
+
+// ---- Batched reads and the tracker's "Applied" date ----
+
+// The per-job records of several jobs in one storage read, as { url: artifacts } (an empty object
+// for a job with none). Like getJobArtifacts: the record under the current key first, else the one
+// saved under the old key.
+export async function getJobArtifactsMany(urls = []) {
+  const keys = new Map(urls.map((url) => [url, ["job:" + jobKey(url), "job:" + legacyJobKey(url)]]));
+  const wanted = [...new Set([...keys.values()].flat())];
+  const res = wanted.length ? await chrome.storage.local.get(wanted) : {};
+  const out = {};
+  for (const [url, [key, old]] of keys) out[url] = res[key] || res[old] || {};
+  return out;
+}
+
+// upsertApplication for a stage the user sets (userMove), which also dates a move to "Applied" when
+// the entry has no date yet. Decided inside the tracker lock, so a submit or another move landing
+// meanwhile can't be read stale.
+export function trackApplication(app, now = Date.now()) {
+  return withLock("tracker", async () => {
+    const tracker = await getTracker();
+    const key = jobKey(app.url);
+    const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (app.status === "Applied" && !app.appliedAt && !tracker[i]?.appliedAt) app = { ...app, appliedAt: now };
+    if (i >= 0 && app.status && normalizeStatus(app.status) !== tracker[i].status) app = { ...app, aiChecks: [] };
+    if (i >= 0) tracker[i] = { ...tracker[i], ...withHistory(tracker[i], app), updatedAt: Date.now() };
+    else tracker.unshift({ createdAt: Date.now(), updatedAt: Date.now(), ...withHistory(null, { status: "Saved", ...app }) });
+    await chrome.storage.local.set({ tracker });
+    return tracker;
+  });
+}

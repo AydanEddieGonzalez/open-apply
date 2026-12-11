@@ -22,6 +22,8 @@ import {
   updateGuide,
   getAllJobArtifacts,
   updateSettings,
+  getJobArtifactsMany,
+  trackApplication,
 } from "./lib/storage.js";
 import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
@@ -42,6 +44,16 @@ import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
 import { appliedMatcher } from "./lib/tracker.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
+const tailorInFlight = new Map(); // jobKey -> Promise of the tailored resume being made
+
+// One call per job at a time: a second ask while the first runs (autofill's auto-tailor and the
+// side panel's Tailor, say) gets the same answer instead of paying for another AI call.
+function shared(map, key, fn) {
+  if (map.has(key)) return map.get(key);
+  const run = fn().finally(() => map.get(key) === run && map.delete(key));
+  map.set(key, run);
+  return run;
+}
 
 const CONTENT_FILES = [
   "src/content/core.js",
@@ -277,7 +289,7 @@ const handlers = {
   async parseResume({ base64, name }) {
     const settings = await getSettings();
     const { system, prompt } = parseResumePrompt();
-    return completeJSON({ settings, system, prompt, maxTokens: 8000, files: [{ base64, mime: "application/pdf", name }], effort: "low" });
+    return completeJSON({ settings, system, prompt, maxTokens: 16000, files: [{ base64, mime: "application/pdf", name }], effort: "low" });
   },
 
   // Job info is saved on the job page so the apply page (often a different URL) can reuse it.
@@ -340,44 +352,9 @@ const handlers = {
   // - A resume kept as sections: only Experience and Projects bullets are rewritten; the structure,
   //   entries, and bullet counts stay (lockedResume).
   // - Only pasted resume text: the AI rewrites the text as before.
+  // A tailor already running for this job is shared, not started again.
   async tailor({ url, job }) {
-    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
-    if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
-    job = await mergeJob(url, job);
-    const font = await resumeFont(profile);
-    const mode = tailorMode(settings, profile);
-    let tailoredText;
-    let notes;
-    const extra = {};
-    if (mode === "cv") {
-      const entries = cvEntries(profile.cv);
-      const skills = (profile.cv.skills || []).flatMap((g) => (typeof g === "string" ? [g] : g.items || []));
-      const out = await completeJSON({ settings, ...tailorFromCvPrompt({ profile, job, entries, skills }), maxTokens: 8000, effort: "medium" });
-      const built = cvResume({ profile, cv: profile.cv, ranked: out?.ranked, skills: out?.skills, font });
-      if (!built.used.length) throw new Error("The AI's ranking of your CV came back empty, so your base resume is used instead.");
-      tailoredText = built.text;
-      notes = noteLines(out?.notes);
-      extra.tailoredCvHash = cvHash(profile);
-    } else if (hasStructuredResume(profile)) {
-      const out = await completeJSON({ settings, ...tailorBulletsPrompt({ profile, job, entries: tailorEntries(profile) }), maxTokens: 6000, effort: "medium" });
-      tailoredText = lockedResume(profile, out?.entries, { font }).text;
-      notes = noteLines(out?.notes);
-    } else {
-      const out = await complete({ settings, ...tailorResumePrompt({ profile, job }), maxTokens: 6000, effort: "medium" });
-      ({ text: tailoredText, notes } = cleanTailoredResume(out, profile.resumeText));
-    }
-    const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font });
-    return saveJobArtifacts(url, {
-      tailoredText,
-      tailoredNotes: notes,
-      tailoredPdf: bytesToBase64(pdf),
-      tailoredFont: font,
-      tailoredFrom: resumeHash(profile),
-      tailoredBody: resumeBodyHash(profile),
-      tailoredMode: mode,
-      tailoredCvHash: extra.tailoredCvHash || null,
-      tailoredEdited: false,
-    });
+    return shared(tailorInFlight, jobKey(url), () => tailorJob(url, job));
   },
 
   // The format is put together in code (letter.js) from the template (letter-templates.js): the
@@ -494,13 +471,10 @@ const handlers = {
     return getTracker();
   },
   async track({ app }) {
-    // Moving a job to "Applied" from any UI dates it, so the streak and tracker dates line up.
-    if (app.status === "Applied" && !app.appliedAt) {
-      const existing = (await getTracker()).find((a) => jobKey(a.url) === jobKey(app.url));
-      if (!existing?.appliedAt) app = { ...app, appliedAt: Date.now() };
-    }
-    // A stage the user sets clears the "Checked by AI" flag. (AI moves and undo skip this handler.)
-    return upsertApplication(app, { userMove: true });
+    // Moving a job to "Applied" from any UI dates it (unless it has a date), so the streak and tracker
+    // dates line up; decided inside the tracker lock. A stage the user sets clears the "Checked by AI"
+    // flag. (AI moves and undo skip this handler.)
+    return trackApplication(app);
   },
   async untrack({ url }) {
     return removeApplication(url);
@@ -540,16 +514,17 @@ const handlers = {
   // record are never touched. OpenApply never sends email (the user sends from Gmail).
   async outreachFind({ url, job }) {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
-    if (!(await trackedApp(url))) {
-      await upsertApplication({ url, ...jobNames(job), status: "Saved" });
+    let app = await trackedApp(url);
+    if (!app) {
+      const tracker = await upsertApplication({ url, ...jobNames(job), status: "Saved" });
+      app = tracker.find((a) => jobKey(a.url) === jobKey(url)) || null;
       broadcast({ type: "trackerChanged" });
     }
-    const app = await trackedApp(url);
     const saved = (await getJobArtifacts(url)).job || {};
     const full = { ...app, ...saved, ...(job || {}) };
     const school = profile.school || profile.education?.[0]?.school || "";
     const found = await completeJSON({ settings, ...findPeoplePrompt({ job: full, school, want: 5 }), maxTokens: 3000, webSearch: true, maxSearches: 3, effort: "low" });
-    return saveFoundPeople(url, found, { school });
+    return saveFoundPeople(url, found, { school, app });
   },
   // "Add someone you know": one named person, looked up the same way. Without web search (or when
   // nothing turns up) a profile link the user gave stands as the source, on their word.
@@ -579,7 +554,7 @@ const handlers = {
       people.push({ name, title: "", kind: "other", source: profileUrl, profileUrl });
     } else if (profileUrl) people[0].profileUrl = profileUrl;
     const profile = await getProfile();
-    return saveFoundPeople(url, { people, emailPattern: found?.emailPattern }, { school: profile.school || profile.education?.[0]?.school || "" });
+    return saveFoundPeople(url, { people, emailPattern: found?.emailPattern }, { school: profile.school || profile.education?.[0]?.school || "", app });
   },
   async outreachDraft({ url, contactId, followUp = false }) {
     const app = await trackedApp(url);
@@ -692,25 +667,27 @@ const handlers = {
   async submitted({ url, job }, sender) {
     if (sender.tab?.id != null) await updateSessionMap("pendingSubmits", (m) => delete m[sender.tab.id]);
     await upsertApplication({ url, ...jobNames(job), status: "Applied", appliedAt: Date.now() }, { userMove: true });
+    let queueChanged = false;
     const queue = await updateQueue((q) => {
       const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
       if (item) {
         item.status = "applied";
         delete item.note;
+        queueChanged = true;
       }
       // Submitted by hand while paused: that job is done, so the run goes on.
       if (q.paused && isQueueTab(q, sender)) {
         q.paused = false;
         q.running = true;
+        queueChanged = true;
       }
     });
     const inQueue = isQueueTab(queue, sender);
-    if (!inQueue) broadcast({ type: "queueChanged" });
     if (inQueue) {
       clearQueueBadge(sender.tab.id);
-      broadcast({ type: "queueChanged" });
       setTimeout(() => advanceQueue(), 2500);
     }
+    if (queueChanged) broadcast({ type: "queueChanged" }); // once; advanceQueue sends its own
     broadcast({ type: "trackerChanged" });
     // What the "Application sent" pop-up on the page shows. A failure here never fails the submit.
     const celebrate = await submittedSummary(url, job, inQueue).catch(() => null);
@@ -892,14 +869,17 @@ const handlers = {
     const applied = appliedMatcher(await getTracker(), jobKey);
     let alreadyApplied = 0;
     const queue = await updateQueue((q) => {
-      const existing = new Set(q.items.map((i) => i.url));
+      // By job key: the same posting with tracking params, or under both Greenhouse hosts, goes in once.
+      const existing = new Set(q.items.map((i) => jobKey(i.url)));
       for (const it of [...urls.map((url) => ({ url })), ...items]) {
-        if (!isJobUrl(it.url) || existing.has(it.url)) continue;
+        if (!isJobUrl(it.url)) continue;
+        const key = jobKey(it.url);
+        if (existing.has(key)) continue;
         if (applied(it)) {
           alreadyApplied++;
           continue;
         }
-        existing.add(it.url);
+        existing.add(key);
         q.items.push({ url: it.url, title: it.title, company: it.company, status: "pending" });
       }
     });
@@ -1058,10 +1038,12 @@ const handlers = {
   },
   // The AI fit score of each queued job that has one, by url (the Autopilot tab's rows).
   async queueScores() {
+    const urls = (await getQueue()).items.map((i) => i.url);
+    const arts = await getJobArtifactsMany(urls); // one storage read for the whole list
     const out = {};
-    for (const item of (await getQueue()).items) {
-      const score = (await getJobArtifacts(item.url)).match?.score;
-      if (score != null) out[item.url] = score;
+    for (const url of urls) {
+      const score = arts[url]?.match?.score;
+      if (score != null) out[url] = score;
     }
     return out;
   },
@@ -1082,16 +1064,59 @@ const handlers = {
   },
 
   // ---------- Generic sites ----------
-  async injectInto({ tabId }) {
+  // Only OpenApply's own pages may name the tab (the router refuses web pages); one that gets here
+  // from a web page anyway only ever reaches its own tab.
+  async injectInto({ tabId }, sender) {
+    if (!isExtensionPage(sender)) tabId = sender.tab?.id;
+    if (tabId == null) throw new Error("No tab to try it on.");
     await chrome.scripting.insertCSS({ target: { tabId, allFrames: true }, files: ["src/content/content.css"] });
     await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: CONTENT_FILES });
     return { ok: true };
   },
 };
 
+// What a content script (a job site's page) may ask for: the messages src/content/*.js sends, and
+// nothing else. The rest (the queue's controls, the tracker, the inbox, Outreach's paid searches,
+// injecting into a tab) is only for OpenApply's own pages, so a hostile page can't reach it.
+// A new OA.send(...) in a content script needs its type added here.
+export const CONTENT_MESSAGES = new Set([
+  // content.js: settings, profile, the job, files, AI answers, and reporting back
+  "getSettings",
+  "getProfile",
+  "saveJob",
+  "getArtifacts",
+  "getResumeFile",
+  "getCoverLetterFile",
+  "tailor",
+  "coverLetter",
+  "answerQuestions",
+  "savedAnswers",
+  "rememberAnswers",
+  "contentReady",
+  "filled",
+  "autoRunError",
+  "submitPending",
+  "submitted",
+  // Autopilot, about the content script's own tab only
+  "queueRun",
+  "queueNote",
+  "queuePark",
+  // Job-site accounts, for the page's own site only
+  "vaultCreate",
+  "vaultFind",
+  // submitted.js: the "Application sent" pop-up's buttons, on its own tab
+  "closeSubmittedTab",
+  "openTrackerFor",
+  "openNextJob",
+]);
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handler = handlers[msg?.type];
   if (!handler) return false;
+  if (!CONTENT_MESSAGES.has(msg.type) && !isExtensionPage(sender)) {
+    sendResponse({ ok: false, error: "Not allowed here." });
+    return false;
+  }
   Promise.resolve(handler(msg, sender))
     .then((data) => {
       sendResponse({ ok: true, data });
@@ -1353,25 +1378,48 @@ async function logoData(company, url) {
   }
 }
 
-// Your top match you haven't saved, applied to, or hidden (the same ranking as Matches).
+// Your top match you haven't saved, applied to, or hidden (the same ranking as Matches), nudged by
+// a saved AI fit score so it agrees better with Autopilot's Add best matches. Runs on every submit,
+// so it stays cheap: hidden rows and the preference filter go first, job links are only parsed for
+// the best candidates by relevance, and the scores of the top few come from one storage read.
+// Nothing is fetched.
+const NEXT_SCORED = 20; // candidates whose saved fit score counts
+const fitBonus = (score) => (score == null ? 0 : (score - 50) / 5); // -10 to +10 next to relevance's 0 to 100
 async function nextMatch(currentUrl, tracker) {
-  const [{ jobsCache }, hidden, profile] = await Promise.all([chrome.storage.local.get("jobsCache"), getHiddenJobs(), getProfile()]);
-  const jobs = jobsCache?.jobs || [];
+  const [cache, hidden, profile] = await Promise.all([readJobsCache(), getHiddenJobs(), getProfile()]);
+  const jobs = cache?.jobs || [];
   if (!jobs.length) return null;
-  const skip = new Set([...tracker.map((a) => jobKey(a.url)), jobKey(currentUrl)]);
   const hiddenIds = new Set(hidden);
   const prefs = profile.preferences || {};
+  const ranked = [];
+  for (const j of jobs) {
+    if (hiddenIds.has(j.id) || !matchesPrefs(j, prefs)) continue;
+    ranked.push({ j, r: relevance(j, prefs) });
+  }
+  ranked.sort((a, b) => b.r - a.r || (b.j.posted || 0) - (a.j.posted || 0));
+  const skip = new Set([...tracker.map((a) => jobKey(a.url)), jobKey(currentUrl)]);
+  const top = [];
+  for (const c of ranked) {
+    if (top.length >= NEXT_SCORED) break;
+    if (isJobUrl(c.j.url) && !skip.has(jobKey(c.j.url))) top.push(c);
+  }
+  if (!top.length) return null;
+  const arts = await getJobArtifactsMany(top.map((c) => c.j.url)).catch(() => ({}));
   let best = null;
   let bestScore = -Infinity;
-  for (const j of jobs) {
-    if (hiddenIds.has(j.id) || skip.has(jobKey(j.url)) || !isJobUrl(j.url) || !matchesPrefs(j, prefs)) continue;
-    const s = relevance(j, prefs);
-    if (s > bestScore || (s === bestScore && (j.posted || 0) > (best.posted || 0))) {
-      best = j;
+  for (const c of top) {
+    const s = c.r + fitBonus(arts[c.j.url]?.match?.score);
+    if (s > bestScore || (s === bestScore && (c.j.posted || 0) > (best.posted || 0))) {
+      best = c.j;
       bestScore = s;
     }
   }
   return best && { url: best.url, title: best.title || "", company: best.company || "" };
+}
+
+// The jobs list cache (replaced by jobs.js readJobsCache when merged).
+async function readJobsCache() {
+  return (await chrome.storage.local.get("jobsCache")).jobsCache || null;
 }
 
 // Workday's own job endpoint is the source of truth for its postings: the application steps have no
@@ -1426,6 +1474,46 @@ async function repairSavedJob(url, { title, company }) {
 }
 
 // ---------- Tailoring helpers ----------
+// The tailor handler's work (see its comment): the AI call, the resume, its PDF, saved for the job.
+async function tailorJob(url, job) {
+  const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+  if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
+  job = await mergeJob(url, job);
+  const font = await resumeFont(profile);
+  const mode = tailorMode(settings, profile);
+  let tailoredText;
+  let notes;
+  const extra = {};
+  if (mode === "cv") {
+    const entries = cvEntries(profile.cv);
+    const skills = (profile.cv.skills || []).flatMap((g) => (typeof g === "string" ? [g] : g.items || []));
+    const out = await completeJSON({ settings, ...tailorFromCvPrompt({ profile, job, entries, skills }), maxTokens: 8000, effort: "medium" });
+    const built = cvResume({ profile, cv: profile.cv, ranked: out?.ranked, skills: out?.skills, font });
+    if (!built.used.length) throw new Error("The AI's ranking of your CV came back empty, so your base resume is used instead.");
+    tailoredText = built.text;
+    notes = noteLines(out?.notes);
+    extra.tailoredCvHash = cvHash(profile);
+  } else if (hasStructuredResume(profile)) {
+    const out = await completeJSON({ settings, ...tailorBulletsPrompt({ profile, job, entries: tailorEntries(profile) }), maxTokens: 6000, effort: "medium" });
+    tailoredText = lockedResume(profile, out?.entries, { font }).text;
+    notes = noteLines(out?.notes);
+  } else {
+    const out = await complete({ settings, ...tailorResumePrompt({ profile, job }), maxTokens: 6000, effort: "medium" });
+    ({ text: tailoredText, notes } = cleanTailoredResume(out, profile.resumeText));
+  }
+  const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font });
+  return saveJobArtifacts(url, {
+    tailoredText,
+    tailoredNotes: notes,
+    tailoredPdf: bytesToBase64(pdf),
+    tailoredFont: font,
+    tailoredFrom: resumeHash(profile),
+    tailoredBody: resumeBodyHash(profile),
+    tailoredMode: mode,
+    tailoredCvHash: extra.tailoredCvHash || null,
+    tailoredEdited: false,
+  });
+}
 const hasCv = (profile) => !!(profile.cv && (profile.cv.experience?.length || profile.cv.projects?.length || profile.cv.other?.length));
 // Which way a resume is tailored now: from the CV when the setting is on and there is one.
 const tailorMode = (settings, profile) => (settings.tailorFromCv && hasCv(profile) ? "cv" : "resume");
@@ -1438,8 +1526,9 @@ const peopleOf = (found) => (Array.isArray(found?.people) ? found.people : Array
 
 // Search results onto the job's contacts: a guessed address (marked as a guess) for anyone the
 // pages didn't give one for, people without a source dropped (mergeFound), at most 5 per search.
-async function saveFoundPeople(url, found, { school = "" } = {}) {
-  const app = await trackedApp(url);
+// app: the job's tracker entry when the caller has just read it (its company and link only).
+async function saveFoundPeople(url, found, { school = "", app } = {}) {
+  if (app === undefined) app = await trackedApp(url);
   const domain = companyDomain(app?.company || "", app?.url || url);
   const pattern = typeof found?.emailPattern === "string" ? found.emailPattern : "";
   const people = peopleOf(found).slice(0, 5).map((p) => {
