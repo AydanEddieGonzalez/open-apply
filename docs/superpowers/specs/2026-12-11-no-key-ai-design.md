@@ -64,6 +64,13 @@ Source: developer.chrome.com/docs/extensions/ai/prompt-api (updated Oct 21, 2026
 
 ### Where the model runs
 
+**Spike result (2026-12-11, Playwright Chromium 159, a test extension):**
+- `typeof LanguageModel === "function"` in the extension's background service worker.
+- It's also defined in an offscreen document (reason `WORKERS` accepted).
+- `availability()` answered `"unavailable"` in both, since that browser has no model.
+
+So the background calls `LanguageModel` directly: no offscreen document and no new permission. The download still happens from a click on the Settings page (same extension origin, same model). The text below about the offscreen document is kept only as the fallback if a real Chrome turns out to differ. Whether a real download and prompt work is checked by hand at the end.
+
 Chrome says the Prompt API isn't available in workers. So the background asks a hidden extension page:
 
 - **Offscreen document:** `src/offscreen/ai.html` + `ai.js`, created on demand with `chrome.offscreen.createDocument` and closed after a few idle minutes. It holds one `LanguageModel` session per call (or a reused base session cloned per call; builder's call), runs the prompt, and replies. This needs the `offscreen` permission, with an entry in `store/listing.md`.
