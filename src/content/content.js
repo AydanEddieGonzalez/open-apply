@@ -104,7 +104,9 @@
         (letter ||= (async () => {
           await tailoring;
           const cl = await OA.send("getCoverLetterFile", { url });
-          if (cl || !settings.autoCoverLetter) return { cl };
+          if (cl?.madeBy === "chrome") OA.markLocalAI(job);
+          // Writing one by itself needs a key (Chrome's built-in model only runs on a click).
+          if (cl || !settings.autoCoverLetter || !settings.hasKey) return { cl };
           progress("Writing a cover letter…");
           await OA.send("coverLetter", { url, job });
           return { cl: await OA.send("getCoverLetterFile", { url }) };
@@ -307,12 +309,11 @@
             if (v !== undefined && v !== "" && (await OA.applyValue(f, v))) {
               markAs(f, f.savedAnswer ? "filled" : "ai"); // from the user's own answer, the AI only picked the option
               if (f.savedAnswer) summary.filled++;
-              else {
-                summary.ai++;
-                if (madeBy === "chrome") {
-                  summary.localAI = true;
-                  OA.markLocalAI(job);
-                }
+              else summary.ai++;
+              // Chrome's built-in model picked or wrote it (a saved answer's option included): hold.
+              if (madeBy === "chrome") {
+                summary.localAI = true;
+                OA.markLocalAI(job);
               }
             }
           }
@@ -367,8 +368,12 @@
       // "Continue" may be the real submit, so the user presses each step's button.
       const next = ready && adapter.multiStep && !OA.generic && !adapter.isReviewStep() ? adapter.nextButton() : null;
       // Answers from Chrome's built-in model (no key): the run stops at Submit for the user to check.
-      const localHold = ready && !next && OA.mayAutoSubmit(adapter.name, settings) && OA.usedLocalAI(job);
-      if (localHold) summary.missing.push(OA.LOCAL_AI_REVIEW);
+      // The background's record (queueHold) is the sturdy one: this page's job title can change between steps.
+      const localHold = ready && !next && OA.mayAutoSubmit(adapter.name, settings) && (OA.usedLocalAI(job) || !!(await OA.send("queueHold").catch(() => false)));
+      if (localHold) {
+        summary.missing.push(OA.LOCAL_AI_REVIEW);
+        summary.localHold = true;
+      }
       // continuing: the run moves on to the next step by itself, so the queue keeps the job running
       // (a page load between steps then picks it up again) instead of waiting for the user.
       await OA.send("filled", { url, job, summary, continuing: !!next, fieldsMissing }).catch(() => {});

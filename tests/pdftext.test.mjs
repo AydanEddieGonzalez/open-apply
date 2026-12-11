@@ -65,6 +65,25 @@ test("a long resume splits at its headings, and the parts merge back", () => {
   assert.equal(readable("a b c"), false);
 });
 
+test("glyph ids with no map to letters aren't read as text (no garbage for the model)", async () => {
+  const content = deflateSync(Buffer.from("BT /F1 12 Tf 72 700 Td <0036004800510052005500560052004900570003> Tj ET", "latin1"));
+  const pdf = buildPdf([
+    "<< /Type /Catalog >>",
+    "<< /Type /Page /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>",
+    "<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Calibri /Encoding /Identity-H /DescendantFonts [5 0 R] >>",
+    stream("/Filter /FlateDecode", content),
+    "<< /Type /Font /Subtype /CIDFontType2 >>",
+  ]);
+  assert.equal((await pdfText(b64(pdf))).trim(), "");
+});
+
+test("text that isn't words doesn't count as readable", () => {
+  const cipher = "6HQLRUVRIWZDUHHQJLQHHUZKREXLOWELOOLQJVHUYLFHVDWVFDOH".repeat(6);
+  assert.equal(readable(cipher), false);
+  const real = "Senior software engineer who built billing services at scale for forty teams. ".repeat(4);
+  assert.equal(readable(real), true);
+});
+
 test("not a PDF gives no text rather than an error", async () => {
   assert.equal(await pdfText(b64(Buffer.from("hello"))), "");
 });

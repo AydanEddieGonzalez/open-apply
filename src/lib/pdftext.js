@@ -129,6 +129,9 @@ function fontMaps(objs, streamsByNum) {
       const tu = /\/ToUnicode\s+(\d+)\s+\d+\s+R/.exec(font);
       const cmap = tu && streamsByNum.get(Number(tu[1]));
       if (cmap) out.set(f[1], parseCMap(cmap));
+      // A composite font (Type0, Identity encoding) without a map shows glyph ids, not letters:
+      // read as WinAnsi they'd be cipher text, so its text is skipped.
+      else if (/\/Subtype\s*\/Type0|\/Encoding\s*\/Identity/.test(font)) out.set(f[1], { unmappable: true });
       else if (!out.has(f[1])) out.set(f[1], null);
     }
   }
@@ -198,6 +201,7 @@ function tokens(src) {
 }
 
 function decode(bytes, font) {
+  if (font?.unmappable) return "";
   if (font?.map?.size) {
     let s = "";
     for (let i = 0; i + font.width <= bytes.length; i += font.width) {
@@ -292,8 +296,17 @@ function streamText(src, fonts) {
   return out;
 }
 
-// Enough letters to be a resume (a scanned page reads as nothing or a few stray marks).
-export const readable = (text) => (String(text).match(/\p{L}/gu) || []).length >= 200;
+// Enough letters to be a resume (a scanned page reads as nothing or a few stray marks), in words
+// rather than runs of shifted glyph codes (a font with no letter map read as if it had one).
+export function readable(text) {
+  const s = String(text);
+  if ((s.match(/\p{L}/gu) || []).length < 200) return false;
+  const words = s.split(/\s+/).filter((w) => /\p{L}/u.test(w));
+  if (words.length < 30) return false;
+  const avg = words.reduce((n, w) => n + w.length, 0) / words.length;
+  const vowels = words.filter((w) => /[aeiouyáéíóúàèìòùäëïöü]/i.test(w) || !/[a-z]/i.test(w)).length / words.length;
+  return avg <= 14 && vowels >= 0.6;
+}
 
 // A resume too long for the built-in model, in three parts sorted one at a time: the header and
 // education, experience, and the rest (projects, skills, other). Split at section headings.

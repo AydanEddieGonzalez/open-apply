@@ -89,3 +89,13 @@ test("no key: web search and files need a key", async () => {
 test("no key and no built-in model: today's error", async () => {
   await assert.rejects(complete({ settings: noKey, system: "S", prompt: "P" }), /No API key set for anthropic/);
 });
+
+test("no key: a built-in prompt that never answers times out with a clear message", async () => {
+  const { localConfig } = await import("../src/lib/localai.js");
+  const was = localConfig.timeoutMs;
+  localConfig.timeoutMs = 50;
+  fakeModel({ reply: () => new Promise(() => {}) });
+  await assert.rejects(complete({ settings: noKey, system: "S", prompt: "P" }), /took too long/);
+  assert.equal(made[0].destroyed, true);
+  localConfig.timeoutMs = was;
+});

@@ -159,6 +159,61 @@ test("no key: answers and fit scores say the built-in model made them; a key lat
   assert.equal(again.madeBy, undefined);
 });
 
+test("no key: the run's job is held for review once the built-in model answers anything, saved-answer picks included", async () => {
+  store.settings = { provider: "anthropic", keys: {}, autoSubmit: true };
+  store.profile = { firstName: "Jo", resumeText: "## Experience\n- Built things" };
+  store.queue = { items: [{ url: "https://boards.greenhouse.io/acme/jobs/1", status: "pending" }], running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const run = { tab: { id: q.tabId }, url: "https://boards.greenhouse.io/acme/jobs/1" };
+  assert.equal(await send({ type: "queueHold" }, run), false);
+  fakeLocal('{"answers":[{"id":"q1","value":"Yes"}]}');
+  await send({ type: "answerQuestions", url: run.url, job: { title: "", company: "Acme" }, questions: [{ id: "q1", label: "Are you authorized to work?", options: ["Yes", "No"], savedAnswer: "Yes, I am authorized" }] }, run);
+  assert.equal(await send({ type: "queueHold" }, run), true, "held, whatever the job's title turns out to be");
+  assert.equal(await send({ type: "queueHold" }, { tab: { id: 999 }, url: run.url }), false, "only the run's own tab");
+  delete globalThis.LanguageModel;
+});
+
+test("a cover letter the built-in model wrote holds the run's job when it's used", async () => {
+  store.settings = { provider: "anthropic", keys: {}, autoSubmit: true };
+  store.profile = { firstName: "Jo", lastName: "R" };
+  const url = "https://boards.greenhouse.io/acme/jobs/2";
+  store["job:boards.greenhouse.io/acme/jobs/2"] = { coverLetter: "Dear team,\n\nHi.\n\nBest,\nJo", coverLetterPdf: "QUJD", coverLetterMadeBy: "chrome" };
+  store.queue = { items: [{ url, status: "pending" }], running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const run = { tab: { id: q.tabId }, url };
+  const cl = await send({ type: "getCoverLetterFile", url }, run);
+  assert.equal(cl.madeBy, "chrome");
+  assert.equal(await send({ type: "queueHold" }, run), true);
+});
+
+test("a hold counts as needing you: with Move on, the job is left open and the run goes on", async () => {
+  store.settings = { ...SETTINGS, queueMoveOn: true };
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1", "https://b.myworkdayjobs.com/job/2"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  await send({ type: "filled", url: "https://a.myworkdayjobs.com/job/1", job: {}, summary: { missing: ["Check the AI answers: made without an API key"], localHold: true }, fieldsMissing: 0 }, { tab: { id: q.tabId } });
+  assert.ok(await until(async () => (await send({ type: "getQueue" })).currentIndex === 1), "the run went on");
+  assert.ok((await send({ type: "getQueue" })).items[0].parked);
+});
+
+test("a draft rewritten with a key loses the built-in label", async () => {
+  const url = "https://jobs.lever.co/acme/11";
+  store.profile = { firstName: "Ay", resumeText: "Ay\n## Skills\nPython" };
+  store.tracker = [{ url, title: "ML Intern", company: "Acme", status: "Applied", history: [], contacts: [
+    { id: "c1", name: "Priya", source: "https://acme.com/team", status: "Found", history: [], draft: { subject: "Old", body: "Old", madeBy: "chrome" } },
+  ] }];
+  store.settings = SETTINGS;
+  reply(JSON.stringify({ subject: "Hi Priya", body: "Hello!" }));
+  const app = await send({ type: "outreachDraft", url, contactId: "c1" });
+  assert.deepEqual(app.contacts[0].draft, { subject: "Hi Priya", body: "Hello!" });
+});
+
+test("Test with no key says so, even when the built-in model would answer", async () => {
+  store.settings = { provider: "anthropic", keys: {} };
+  fakeLocal("ok");
+  await assert.rejects(send({ type: "testKey" }, extSender), /Add a key first/);
+  delete globalThis.LanguageModel;
+});
+
 test("a web page's settings say whether there's a key, never the key itself", async () => {
   store.settings = { provider: "anthropic", keys: { anthropic: "sk-secret" } };
   const s = await send({ type: "getSettings" }, { tab: { id: 3 }, url: "https://boards.greenhouse.io/acme/jobs/1" });
