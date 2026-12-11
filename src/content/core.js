@@ -1325,6 +1325,102 @@
     }
   };
 
+  // ---------------- Site report ("Didn't work on this page?") ----------------
+  // A form outline the user can attach to a Feedback email: each field's shape and what OpenApply did
+  // to it, never a value. Values are only compared through a salted fingerprint kept in memory.
+
+  // Emails, phone numbers, and long numbers out of labels, options, and the path.
+  OA.scrubReportText = (s) =>
+    String(s || "")
+      .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
+      .replace(/\+?\d[\d\s().-]{7,}\d/g, (m) => (m.replace(/\D/g, "").length >= 9 ? "[phone]" : m))
+      .replace(/\d{6,}/g, "[number]");
+
+  // 8 hex chars, FNV-1a over the salt and the normalized value: equal values match, nothing reads back.
+  OA.reportFingerprint = (value, salt) => {
+    const s = `${salt}\u0000${String(value || "").trim().replace(/\s+/g, " ").toLowerCase()}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+  };
+
+  // What a widget shows as its answer (ARIA radios and listboxes, Workday buttons and prompts,
+  // react-select, date groups), where el.value says nothing. "" when it shows none.
+  const shownAnswer = (field) => {
+    const hook = field.answerText?.() || field.shownText?.();
+    if (hook) return String(hook);
+    const el = field.el;
+    if (!el || (field.hasValue && !field.hasValue())) return "";
+    if (field.kind === "combobox") return OA.comboText(el) || "";
+    if (field.kind === "select" && !el.options) return OA.text(el); // a listbox button shows its pick
+    return "";
+  };
+
+  // The field's current value as text, only ever fingerprinted.
+  OA.fieldValueText = (field) => {
+    const el = field.el;
+    // Uploaders often empty the input once they take the file, so only "has one" counts.
+    if (field.kind === "file") return OA.hasValue(field) ? "file" : "";
+    const shown = shownAnswer(field);
+    if (shown) return shown;
+    if (field.kind === "radio" || field.kind === "checkbox") return (field.els || [el]).filter((e) => e?.checked).map((e) => e.value).join("|");
+    if (field.kind === "select" && el?.options) return el.options[el.selectedIndex]?.text || "";
+    return el?.value || el?.getAttribute?.("aria-valuenow") || "";
+  };
+
+  const REPORT_TYPES = new Set(["textarea", "select", "combobox", "radio", "checkbox", "file"]);
+  const REPORT_INPUTS = new Set(["email", "tel", "date", "number", "url"]);
+  // A label can hold the field's own answer (Workday's aria-label "Degree Bachelor of Science Required",
+  // an aria-labelledby that names the button itself), so what the field shows is taken out first.
+  const reportLabel = (field) => {
+    let s = String(field.label || field.name || "");
+    const shown = (() => {
+      try {
+        return shownAnswer(field) || (field.kind === "text" || field.kind === "textarea" ? field.el?.value || "" : "");
+      } catch {
+        return "";
+      }
+    })().trim();
+    // Whole words only: a "No" answer leaves "Notice period" alone.
+    if (shown.length >= 2) s = s.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=[^\\p{L}\\p{N}]|$)`, "giu"), "$1 ");
+    return OA.scrubReportText(s.replace(/\s*\*\s*$/, "").replace(/\s+/g, " ").trim()).slice(0, 160);
+  };
+
+  // fields: collectFields' shape; track: el -> { how, fp } from the last fill; meta: where it is.
+  OA.formOutline = (fields, { track, salt, meta = {} }) => {
+    const out = [];
+    for (const f of fields) {
+      if (f.inputType === "password" || OA.HONEYPOT_RE.test(`${f.label || ""} ${f.name || ""}`)) continue;
+      const type = f.kind === "text" ? (REPORT_INPUTS.has(f.inputType) ? f.inputType : "text") : REPORT_TYPES.has(f.kind) ? f.kind : "other";
+      const has = OA.hasValue(f);
+      const t = track?.get(f.el);
+      let status;
+      if (t && ["filled", "ai", "section"].includes(t.how)) status = !has || OA.reportFingerprint(OA.fieldValueText(f), salt) !== t.fp ? "changed" : t.how;
+      else status = has ? "prefilled" : OA.needsUser(f) ? "missing" : "empty";
+      const item = { label: reportLabel(f), type, required: !!f.required, section: f.el?.closest?.("[data-oa-section]")?.dataset?.oaSection || "", status };
+      if (type === "combobox") item.search = true;
+      else if (Array.isArray(f.options) && (type === "select" || type === "radio" || (type === "checkbox" && !f.single))) {
+        item.options = f.options.slice(0, 60).map((o) => OA.scrubReportText(o).slice(0, 160));
+      }
+      out.push(item);
+    }
+    return {
+      v: 1,
+      openapply: meta.version || "",
+      host: OA.scrubReportText(meta.host),
+      path: OA.scrubReportText(meta.path),
+      adapter: meta.adapter || "",
+      generic: !!meta.generic,
+      step: OA.scrubReportText(meta.step),
+      multiStep: !!meta.multiStep,
+      reviewStep: !!meta.reviewStep,
+      fields: out,
+    };
+  };
+
   // ---------------- Rule-based mapping from profile ----------------
 
   const AUTH_RE = /authori[sz]ed|authori[sz]ation to work|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i;

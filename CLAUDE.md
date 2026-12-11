@@ -68,7 +68,13 @@ tests/dashboard.test.mjs   keywords, resume sections, job source parsing, releva
 src/lib/inbox.js            Inbox check parsing: Gmail Atom feed, print view to text, matchEntry, decideMove, aiMovePatch/undoPatch (regex only)
 src/lib/inbox-run.js        runInboxCheck(): feed -> local match -> print view for matches -> AI -> tracker move; findAccounts()
 src/lib/feedback.js        Feedback email (FEEDBACK_TO, feedbackDetails: version, browser, page host+path, last error; feedbackEmail; feedbackLinks: Gmail draft + mailto). Sent by the user from their own email, never by OpenApply
-src/app/feedback-form.js   the Feedback pop-up (openFeedbackDialog), side panel header + Settings -> Data; styles in letter-form.css
+src/app/feedback-form.js   the Feedback pop-up (openFeedbackDialog), side panel header + Settings -> Data; styles in letter-form.css.
+                           Report mode (outline given): the side panel's "Didn't work on this page?" previews a form
+                           outline and downloads it as a file the user attaches (outlineFileName, outlinePreview in feedback.js).
+                           The outline is OA.formOutline (core.js; labels, types, fixed options, status, scrubbed of
+                           emails/phones/long numbers, never a value), sent by content.js for `oa:outline`. "changed"
+                           comes from fillTrack: how each field was filled + a salted fingerprint of the value, in memory only
+tests/report.test.mjs      the form outline: scrubbing, fingerprints, statuses, no values, file name and email line
 src/app/autopilot-start.js startAutopilot(send): Start's click makes the run's tab and opens its side panel, then queueStart { tabId }
 src/lib/csv.js             tracker CSV export (shared by dashboard + side panel; guards against formula injection)
 src/lib/answers.js         Common questions (profile.answers): built-in list, question matching, merging answers learned on submit

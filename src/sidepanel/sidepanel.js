@@ -68,6 +68,12 @@ const openApp = (route = "home") => chrome.tabs.create({ url: chrome.runtime.get
 $("open-settings").onclick = () => openApp("profile/settings");
 $("open-app").onclick = () => openApp("home");
 $("open-feedback").onclick = () => openFeedbackDialog({ pageUrl: current.url || "", lastError });
+// "Didn't work on this page?": the Feedback pop-up with a value-free outline of the form (oa:outline).
+$("report-page").onclick = async () => {
+  const outline = await chrome.tabs.sendMessage(current.tabId, { type: "oa:outline" }).catch(() => null);
+  if (!outline) return setStatus("No form found on this page to report.", "err");
+  openFeedbackDialog({ pageUrl: current.url || "", lastError, outline });
+};
 
 let lastError = ""; // the last problem the panel showed, offered in Feedback
 function setStatus(text, kind = "") {

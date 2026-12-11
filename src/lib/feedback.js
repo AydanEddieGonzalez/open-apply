@@ -21,9 +21,22 @@ export function feedbackDetails({ version = "", userAgent = "", pageUrl = "", la
   return lines;
 }
 
-export function feedbackEmail({ message = "", details = [] } = {}) {
-  const text = String(message).trim();
+// attachment: the form outline's file name ("Didn't work on this page?"), which the user attaches.
+export function feedbackEmail({ message = "", details = [], attachment = "" } = {}) {
+  let text = String(message).trim();
+  if (attachment) text += `\nForm outline attached: ${attachment}`;
   return { to: FEEDBACK_TO, subject: SUBJECT, body: details.length ? `${text}\n\n---\n${details.join("\n")}` : text };
+}
+
+// The downloaded outline's name: openapply-form-<host>-<yyyy-mm-dd>.json (local date).
+export function outlineFileName(host, date = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `openapply-form-${host}-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.json`;
+}
+
+// One readable line per field, shown in the pop-up before the user downloads the outline.
+export function outlinePreview(outline) {
+  return (outline?.fields || []).map((f) => `${f.label || "(no label)"} · ${f.type} · ${f.status}`);
 }
 
 // gmail: a Gmail draft (trimmed to a link that opens); mailto: any other email app.
