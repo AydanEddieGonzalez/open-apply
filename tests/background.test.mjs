@@ -101,6 +101,45 @@ beforeEach(() => {
   notifyCalls.length = 0;
 });
 
+// ---------- No key: Chrome's built-in model ----------
+let localPrompts = [];
+const fakeLocal = (reply) => {
+  localPrompts = [];
+  globalThis.LanguageModel = {
+    availability: async () => "available",
+    create: async (opts) => ({
+      contextWindow: 100000,
+      contextUsage: 0,
+      measureContextUsage: async () => 10,
+      prompt: async (text) => (localPrompts.push({ system: opts.initialPrompts?.[0]?.content || "", text }), typeof reply === "function" ? reply(text) : reply),
+      destroy() {},
+    }),
+  };
+};
+const extSender = { url: "chrome-extension://x/src/app/app.html" };
+
+test("no key: resume import reads the PDF's text and the built-in model sorts it", async () => {
+  const { resumeToPdf } = await import("../src/lib/pdf.js");
+  store.settings = { provider: "anthropic", keys: {} };
+  fakeLocal('{"firstName":"Jordan","lastName":"Rivera","experience":[]}');
+  const pdf = Buffer.from(resumeToPdf("Jordan Rivera\njordan@example.com\n\n## Experience\n### Engineer, Northwind Labs\n- Built the billing service for forty teams across the company, from design to launch\n- Cut deploy time in half by moving the build to a shared cache and parallel test runs\n- Wrote the on-call guide and trained new engineers on incident response and postmortems")).toString("base64");
+  const out = await send({ type: "parseResume", base64: pdf, name: "r.pdf" }, extSender);
+  assert.equal(out.firstName, "Jordan");
+  assert.equal(out.madeBy, "chrome");
+  assert.match(localPrompts[0].text, /Built the billing service/);
+  assert.match(localPrompts[0].system, /never invent|Never invent|fabricat/i);
+  delete globalThis.LanguageModel;
+});
+
+test("no key: a PDF without readable text says so, and nothing reaches the model", async () => {
+  store.settings = { provider: "anthropic", keys: {} };
+  fakeLocal("{}");
+  const blank = Buffer.from("%PDF-1.7\n1 0 obj\n<< /Length 5 >>\nstream\nq Q\n\nendstream\nendobj\n").toString("base64");
+  await assert.rejects(send({ type: "parseResume", base64: blank, name: "scan.pdf" }, extSender), /Couldn't read the text in this PDF/);
+  assert.equal(localPrompts.length, 0);
+  delete globalThis.LanguageModel;
+});
+
 // ---------- Job alerts ----------
 const aJob = (id, extra = {}) => ({ id, title: "Designer", company: "Stripe", url: `https://x.com/${id}`, posted: Date.now(), locations: [], type: "Internship", category: "Software", source: "followed", ...extra });
 const fetchOf = (jobs, extra = {}) => async () => ({ jobs, fetchedAt: Date.now(), errors: [], ...extra });

@@ -30,8 +30,10 @@ import { loadJobs, readAlertsSeen, writeAlertsSeen } from "./lib/jobs.js";
 import { newAlertJobs, alertText, nextSeen } from "./lib/alerts.js";
 import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting, readJobsCache } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
-import { completeJSON, complete } from "./lib/llm.js";
-import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
+import { completeJSON, complete, aiBackend } from "./lib/llm.js";
+import { TOO_LONG } from "./lib/localai.js";
+import { pdfText, readable, UNREADABLE, resumeParts, mergeParsedParts } from "./lib/pdftext.js";
+import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, parseResumeTextPrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
 import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName, unrenderableChars } from "./lib/pdf.js";
 import { detectResumeFont, fontSignature } from "./lib/fonts.js";
@@ -409,6 +411,20 @@ const handlers = {
   // Reads an uploaded resume PDF with the user's AI provider and returns structured sections.
   async parseResume({ base64, name }) {
     const settings = await getSettings();
+    // No key: read the text here, and Chrome's built-in model sorts it (it can't take a PDF). A long
+    // resume that doesn't fit is sorted in parts.
+    if ((await aiBackend(settings)) === "chrome") {
+      const text = await pdfText(base64);
+      if (!readable(text)) throw new Error(UNREADABLE);
+      try {
+        return { ...(await completeJSON({ settings, ...parseResumeTextPrompt(text), maxTokens: 16000 })), madeBy: "chrome" };
+      } catch (e) {
+        if (e.message !== TOO_LONG) throw e;
+        const parts = [];
+        for (const part of resumeParts(text)) parts.push(await completeJSON({ settings, ...parseResumeTextPrompt(part), maxTokens: 16000 }));
+        return { ...mergeParsedParts(parts), madeBy: "chrome" };
+      }
+    }
     const { system, prompt } = parseResumePrompt();
     return completeJSON({ settings, system, prompt, maxTokens: 16000, files: [{ base64, mime: "application/pdf", name }], effort: "low" });
   },

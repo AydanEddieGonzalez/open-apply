@@ -391,6 +391,16 @@ Rules:
   };
 }
 
+// The same, from the resume's text (no-key import: Chrome's built-in model can't read a PDF, so
+// pdftext.js reads it first). Same shape and rules; the text comes from the user's own file.
+export function parseResumeTextPrompt(text) {
+  const { system, prompt } = parseResumePrompt();
+  return {
+    system: system.replace("in the attached PDF", "in the resume text"),
+    prompt: prompt.replace("Read the attached resume PDF", "Read the resume text below") + `\n\nResume text (read from the PDF, line breaks may be off):\n<resume>\n${text}\n</resume>`,
+  };
+}
+
 // Fit within n chars by keeping the parts that matter for fit (requirements, qualifications,
 // skills) ahead of company boilerplate, in their original order.
 const FOCUS_RE = /require|qualif|you have|you'll need|must|skills|experience|degree|years|proficien|familiar|bonus|preferred|nice to have|sponsor|authoriz/i;
