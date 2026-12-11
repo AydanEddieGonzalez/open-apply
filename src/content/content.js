@@ -878,7 +878,8 @@
       await OA.uploadFile(f.el, file);
       OA.mark(f.el, "filled");
       // Lever, Ashby, and Workday read the new resume and may rewrite fields from it.
-      return { attached: true, field: "resume", reparse: !!adapter.afterResumeUploadDelay };
+      // note: the uploaded resume went instead of the tailored one (its PDF font couldn't draw it).
+      return { attached: true, field: "resume", reparse: !!adapter.afterResumeUploadDelay, tailored: !!file.tailored, ...(file.note ? { note: file.note } : {}) };
     }
     const cl = await OA.send("getCoverLetterFile", { url });
     if (!cl) return { attached: false };

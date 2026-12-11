@@ -913,6 +913,9 @@ test("eligibility rules follow the profile's authCountry; 'us' isn't the US", ()
   assert.equal(rule("Are you legally authorized to work in the United States?", ca), undefined);
   assert.equal(rule("Do you need visa sponsorship to work in the U.S.?", ca), undefined);
   assert.equal(rule("Are you legally authorized to work for us?", ca), "Yes", "no country named");
+  assert.equal(rule("Are you authorized to work in the u.s.?", ca), undefined);
+  assert.equal(rule("Are you authorized to work in the usa?", ca), undefined);
+  assert.equal(rule("Are you legally authorized to work for us?", P), "Yes");
   assert.equal(rule("Will you need us to sponsor you to work in Canada?", { ...P }), undefined, "a US profile, a Canadian question");
   assert.equal(rule("Are you authorized to work in Kenya?", { ...P, authCountry: "Kenya" }), "Yes");
   assert.equal(rule("Are you authorized to work in Ghana?", { ...P, authCountry: "Ghana" }), "Yes", "a country not in the list, by its name");

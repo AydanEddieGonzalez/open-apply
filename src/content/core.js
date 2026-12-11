@@ -1390,7 +1390,7 @@
   // not set). A question that names another country is left for the AI (which is told the same) or
   // the user. "US" is matched in capitals only: "Can you legally work for us?" names no country.
   const COUNTRIES = [
-    [/^(united states( of america)?|u\.?s\.?a?\.?|america)$/i, /[Uu]nited [Ss]tates|UNITED STATES|\bU\.?S\.?A?\b|\bAmerica|\bAMERICA/],
+    [/^(united states( of america)?|u\.?s\.?a?\.?|america)$/i, { test: (s) => /\bU\.?S\.?A?\b|\bAmerica|\bAMERICA/.test(s) || /united states|\bu\.s\.(a\.?)?|\busa\b/i.test(s) }],
     [/^canada$/i, /\bcanad/i],
     [/^(united kingdom|u\.?k\.?|great britain|britain|england|scotland|wales)$/i, /united kingdom|\bu\.?k\.?\b|britain|england|scotland|wales/i],
     [/^(european union|eu|europe)$/i, /europe|european union|\beu\b/i],
