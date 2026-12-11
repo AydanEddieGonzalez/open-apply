@@ -110,6 +110,25 @@
     return out;
   };
 
+  // A quick upper bound on how many fields a full collection could find: every box, dropdown, and
+  // widget an adapter collects (ARIA comboboxes, radio groups, checkboxes, switches, Workday's listbox
+  // buttons, Ashby's yes/no groups), shown or not. Waiting for a form polls this, and only runs the
+  // full collection (labels, shadow roots, iframes) once it could pass. Open shadow roots and
+  // same-origin iframes are only walked while the page itself has fewer than `enough`.
+  const FIELD_LIKE_SEL =
+    "input:not([type='hidden']), textarea, select, [role='combobox'], [role='radiogroup'], [role='radio'], [role='checkbox'], [role='switch'], [role='listbox'], button[aria-haspopup], [class*='yesno' i]";
+  OA.roughFieldCount = (root = document, enough = 2) => {
+    let n = root.querySelectorAll(FIELD_LIKE_SEL).length;
+    if (n >= enough) return n;
+    for (const r of OA.openRoots(root)) {
+      n += r.querySelectorAll(FIELD_LIKE_SEL).length;
+      if (n >= enough) break;
+    }
+    return n;
+  };
+  // collect() finds at least n fields, without running it while the page clearly has fewer.
+  OA.hasFields = (collect, n, root = document) => OA.roughFieldCount(root, n) >= n && collect().length >= n;
+
   // ---------------- Label detection ----------------
 
   // Text that says what a field is, not just that it's required.
@@ -330,12 +349,23 @@
       // Stand-ins a widget hides from everyone (react-select's "required" input next to each Greenhouse
       // dropdown): not a question of their own. Listing them doubled every dropdown in the checklist.
       if (el.getAttribute("aria-hidden") === "true" && el.tabIndex < 0 && type !== "file" && type !== "checkbox" && type !== "radio") continue;
-      if (el.disabled || el.readOnly) {
-        if (type !== "file") continue;
-      }
+      // A read-only box is never typed into. One kind is still collected: a date picker's box (the
+      // site fills it from its calendar), so a required one left empty is flagged for the user.
+      const readOnlyDate = !el.disabled && el.readOnly && type !== "file" && mayBeDatePicker(el, type);
+      if ((el.disabled || el.readOnly) && type !== "file" && !readOnlyDate) continue;
       if (!OA.isVisible(el)) continue;
+      if (readOnlyDate) {
+        const label = OA.labelFor(el);
+        if (OA.isRequired(el, label) && isDateLike(el, label)) {
+          fields.push({ id: tag(el), kind: "text", inputType: type || "text", label, name: el.name, required: true, el, readOnly: true });
+        }
+        continue;
+      }
 
       if (type === "radio" || type === "checkbox") {
+        // Another box of a named group already collected: skip it before looking the group up again
+        // (that lookup for every box made long radio lists slow). The name is that group's key.
+        if (el.name && seenGroups.has(`${type}:${el.name}`)) continue;
         // A group shares a name. When it doesn't (Ashby names each checkbox after its own option),
         // boxes inside the same small fieldset are one question ("Which terms are you available
         // for?"), not a yes/no each.
@@ -374,6 +404,19 @@
     }
     return fields;
   };
+
+  // A read-only input that may be a date picker's box: a plain input (not a dropdown, a choice, or a file).
+  const mayBeDatePicker = (el, type) =>
+    el.tagName === "INPUT" && ["", "text", "date", "month", "week", "datetime-local"].includes(type) && el.getAttribute("role") !== "combobox";
+  // Words that say date, in what people read, and in the box's own name, id, or class ("startDate",
+  // "react-datepicker", never the "date" in "candidate" or "update").
+  const DATE_WORDS_RE = /\bdates?\b|birth|\bdob\b|calendar|\b(mm|dd)\s*[-/.]\s*(dd|mm|yy)|\byyyy\b/i;
+  const DATE_ATTR_RE = /(^|[^a-zA-Z])date|Date|birth|Birth|\b[Dd]ob\b|[Cc]alendar|[Pp]icker/;
+  const isDateLike = (el, label) =>
+    ["date", "month", "week", "datetime-local"].includes((el.type || "").toLowerCase()) ||
+    /dialog|grid/i.test(el.getAttribute("aria-haspopup") || "") ||
+    DATE_WORDS_RE.test(`${label || ""} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`) ||
+    DATE_ATTR_RE.test(`${el.name || ""} ${el.id || ""} ${el.getAttribute("class") || ""}`);
 
   // The fieldset (or role=group) holding a checkbox / radio and its sibling options, when it holds
   // only choices: several of them, and no text boxes or dropdowns (that would be a whole form section).
@@ -1150,6 +1193,8 @@
 
   /** Apply a value to a collected field. Returns true if something was set. */
   OA.applyValue = async (field, value) => {
+    // A read-only date picker's box is the user's to fill from its calendar: never typed into.
+    if (field.readOnly) return false;
     if (value == null || value === "" || (Array.isArray(value) && !value.length)) return false;
     if (field.apply) return field.apply(value);
     const el = field.el;
@@ -1341,18 +1386,35 @@
     { re: /location|where (are you|do you) (located|live|based)|current(ly)? (located|based)/i, get: (p) => [p.city, p.state].filter(Boolean).join(", ") },
   ];
 
-  // The profile's eligibility answers are about the US. A question about another country is left
-  // for the AI (which is told the same) or the user.
-  const US_RE = /united states|\bu\.?s\.?a?\b|\bamerica/i;
-  const OTHER_COUNTRY_RE = /\b(canada|united kingdom|\bu\.?k\.?\b|britain|england|ireland|germany|france|netherlands|spain|italy|switzerland|sweden|denmark|norway|poland|portugal|europe|european union|\beu\b|india|singapore|australia|new zealand|japan|china|hong kong|korea|taiwan|israel|mexico|brazil|philippines|uae|dubai)\b/i;
-  const foreignCountry = (label) => OTHER_COUNTRY_RE.test(label) && !US_RE.test(label);
+  // The profile's eligibility answers are about one country (Personal info's authCountry, the US when
+  // not set). A question that names another country is left for the AI (which is told the same) or
+  // the user. "US" is matched in capitals only: "Can you legally work for us?" names no country.
+  const COUNTRIES = [
+    [/^(united states( of america)?|u\.?s\.?a?\.?|america)$/i, /[Uu]nited [Ss]tates|UNITED STATES|\bU\.?S\.?A?\b|\bAmerica|\bAMERICA/],
+    [/^canada$/i, /\bcanad/i],
+    [/^(united kingdom|u\.?k\.?|great britain|britain|england|scotland|wales)$/i, /united kingdom|\bu\.?k\.?\b|britain|england|scotland|wales/i],
+    [/^(european union|eu|europe)$/i, /europe|european union|\beu\b/i],
+    ...["ireland", "germany", "france", "netherlands", "belgium", "austria", "spain", "italy", "switzerland", "sweden", "denmark", "norway", "finland", "poland", "portugal", "greece", "czech", "romania", "ukraine", "turkey", "india", "pakistan", "bangladesh", "singapore", "malaysia", "indonesia", "vietnam", "thailand", "australia", "new zealand", "japan", "china", "hong kong", "korea", "taiwan", "israel", "saudi arabia", "mexico", "brazil", "argentina", "chile", "colombia", "philippines", "nigeria", "kenya", "egypt", "south africa"]
+      .map((c) => [new RegExp(`^${c}$`, "i"), new RegExp(`\\b${c}\\b`, "i")]),
+    [/^(uae|united arab emirates|dubai)$/i, /\buae\b|united arab emirates|dubai/i],
+  ];
+  // The profile's country as [name test, label test]. One not in the list is matched by its own name.
+  const homeCountry = (p) => {
+    const name = String(p?.authCountry || "").trim() || "United States";
+    return COUNTRIES.find(([is]) => is.test(name)) || [null, new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")];
+  };
+  const foreignCountry = (label, p) => {
+    const home = homeCountry(p);
+    if (home[1].test(label)) return false;
+    return COUNTRIES.some((c) => c !== home && c[1].test(label));
+  };
   const flip = (yn) => (yn === "Yes" ? "No" : yn === "No" ? "Yes" : undefined);
   // The question itself, without a note after it: "Will you need TI to sponsor you? Answer 'no' if you
   // can renew employment authorization without TI sponsorship" asks the plain sponsorship question.
   const question = (label) => (label.includes("?") ? label.slice(0, label.indexOf("?") + 1) : label);
 
   function sponsorshipAnswer(p, label) {
-    if (foreignCountry(label)) return undefined;
+    if (foreignCountry(label, p)) return undefined;
     // "Do you have authorization to work in the US? (e.g. US Citizen, Employer Sponsored Visa Holder)":
     // "sponsor" is only in the examples, so it's the authorization question.
     if (!/sponsor/i.test(question(label)) && AUTH_RE.test(question(label))) return authorizationAnswer(p, label);
@@ -1362,7 +1424,7 @@
   }
 
   function authorizationAnswer(p, label) {
-    if (foreignCountry(label)) return undefined;
+    if (foreignCountry(label, p)) return undefined;
     // "Will you require work authorization?" is a sponsorship question.
     if (/\b(require|need)\w*\b.{0,40}authori/i.test(question(label))) return p.needsSponsorship;
     return p.workAuthorized;

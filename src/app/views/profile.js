@@ -349,8 +349,10 @@ const PERSONAL = [
   ["zip", "ZIP"],
   ["country", "Country"],
   ["Eligibility"],
-  ["workAuthorized", "Authorized to work in the US?", ["Yes", "No"]],
-  ["needsSponsorship", "Need visa sponsorship?", ["No", "Yes"]],
+  // The country the two answers below are about. Questions about any other country are left for you.
+  ["authCountry", "Country these answers are for"],
+  ["workAuthorized", "Authorized to work there?", ["Yes", "No"]],
+  ["needsSponsorship", "Need visa sponsorship there?", ["No", "Yes"]],
   ["over18", "18 or older?", ["", "Yes", "No"]],
   ["willingToRelocate", "Willing to relocate?", ["Yes", "No"]],
   ["Voluntary self-identification"],

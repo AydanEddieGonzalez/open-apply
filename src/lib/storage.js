@@ -92,6 +92,7 @@ export const DEFAULT_PROFILE = {
   gpa: "",
   currentCompany: "",
   currentTitle: "",
+  authCountry: "United States", // the country workAuthorized and needsSponsorship are about
   workAuthorized: "Yes",
   over18: "", // "" = not set: an age question is left for the user
   needsSponsorship: "No",

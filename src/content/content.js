@@ -47,7 +47,7 @@
     if (adapter.needsSignIn?.()) {
       if (!auto) return { filled: 0, ai: 0, missing: [], files: [], notes: [SIGN_IN_FIRST] };
       if (!(await waitForSignIn("queue"))) return { signIn: true };
-      await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
+      await OA.waitFor(() => OA.hasFields(collect, 2), { timeout: 15000 });
       return fillPage({ auto: auto && !parkedTab });
     }
     running = true;
@@ -62,23 +62,47 @@
       const job = await currentJob();
       const url = location.href;
 
+      // Sites that read an uploaded resume into the form (afterResumeUploadDelay) get the files first,
+      // so their parser can't overwrite what's filled after it. On the others nothing reads it, so the
+      // slow AI work overlaps the filling: tailoring runs while the sections and profile rules fill,
+      // and a cover letter for an upload box is written while the AI answers questions. Unknown sites
+      // keep the files-first order (one of them may read resumes too).
+      const overlap = !adapter.afterResumeUploadDelay && !OA.generic;
+
       // 1. Tailor resume first if enabled and not done for this job yet.
-      let artifacts = await OA.send("getArtifacts", { url });
+      const artifacts = await OA.send("getArtifacts", { url });
       // Again when the profile's resume changed since (a skill or job added): the old PDF lacks it.
       // Never over a tailored resume the user edited by hand.
       const stale = artifacts.tailoredStale && !artifacts.tailoredEdited;
       const wantTailor = settings.autoTailor && (!artifacts.tailoredPdf || stale) && profile.resumeText;
+      // Settles (never rejects) once the tailored resume is saved, or tailoring failed. The AI answers
+      // and the cover letter read the tailored resume, so both wait for it.
+      let tailoring = Promise.resolve();
+      let tailorStarted = false;
       // Without the posting's description the AI has nothing to tailor to: use the base resume.
       if (wantTailor && !job?.description?.trim()) {
         progress("Couldn't read this job's description, so your base resume is used. Tailor it from the side panel once the posting loads.");
       } else if (wantTailor) {
         progress("Tailoring your resume to this job…");
-        try {
-          artifacts = await OA.send("tailor", { url, job });
-        } catch (e) {
-          progress("Tailoring failed, using your base resume: " + e.message);
-        }
+        tailorStarted = true;
+        tailoring = OA.send("tailor", { url, job }).then(
+          () => {},
+          (e) => progress("Tailoring failed, using your base resume: " + e.message)
+        );
       }
+      if (!overlap) await tailoring;
+
+      // The cover letter, found or written once for an upload box and a text box alike: { cl, error }.
+      let letter = null;
+      const coverLetter = () =>
+        (letter ||= (async () => {
+          await tailoring;
+          const cl = await OA.send("getCoverLetterFile", { url });
+          if (cl || !settings.autoCoverLetter) return { cl };
+          progress("Writing a cover letter…");
+          await OA.send("coverLetter", { url, job });
+          return { cl: await OA.send("getCoverLetterFile", { url }) };
+        })().catch((e) => ({ cl: null, error: e.message })));
 
       if (OA.stopRun) return pausedNow();
       let fields = collect();
@@ -91,37 +115,41 @@
         how.set(f.el, kind);
       };
 
-      // 2. Files first (uploads can trigger resume parsing that overwrites fields).
-      const fileFields = fields.filter((f) => f.kind === "file");
+      // 2. Files (first, unless overlap: uploads can trigger resume parsing that overwrites fields).
       let uploadedResume = false;
-      for (const f of fileFields) {
-        if (OA.hasValue(f)) continue;
-        if (OA.isResumeField(f) || (fileFields.length === 1 && !OA.isCoverLetterField(f) && !OA.isOtherDocField(f))) {
-          const file = await OA.send("getResumeFile", { url });
-          if (file) {
-            await OA.uploadFile(f.el, file);
-            markAs(f, "filled");
-            summary.files.push(file.tailored ? "Tailored resume" : "Resume");
-            uploadedResume = true;
-          }
-        } else if (OA.isCoverLetterField(f)) {
-          let cl = await OA.send("getCoverLetterFile", { url });
-          if (!cl && settings.autoCoverLetter) {
-            progress("Writing a cover letter…");
-            try {
-              await OA.send("coverLetter", { url, job });
-              cl = await OA.send("getCoverLetterFile", { url });
-            } catch (e) {
-              summary.missing.push("Cover letter (" + e.message + ")");
+      const letterBoxes = []; // overlap: cover letter upload boxes, filled once the letter is written
+      const uploadLetter = async (f) => {
+        const { cl, error } = await coverLetter();
+        if (error) summary.missing.push("Cover letter (" + error + ")");
+        if (cl) {
+          await OA.uploadFile(f.el, cl);
+          markAs(f, "filled");
+          summary.files.push("Cover letter");
+        }
+      };
+      const uploadFiles = async (all) => {
+        const fileFields = all.filter((f) => f.kind === "file");
+        for (const f of fileFields) {
+          if (OA.hasValue(f)) continue;
+          if (OA.isResumeField(f) || (fileFields.length === 1 && !OA.isCoverLetterField(f) && !OA.isOtherDocField(f))) {
+            const file = await OA.send("getResumeFile", { url });
+            if (file) {
+              await OA.uploadFile(f.el, file);
+              markAs(f, "filled");
+              summary.files.push(file.tailored ? "Tailored resume" : "Resume");
+              // e.g. the uploaded resume went instead of a tailored one its PDF font couldn't draw.
+              if (file.note) summary.notes.push(file.note);
+              uploadedResume = true;
             }
-          }
-          if (cl) {
-            await OA.uploadFile(f.el, cl);
-            markAs(f, "filled");
-            summary.files.push("Cover letter");
+          } else if (OA.isCoverLetterField(f)) {
+            if (overlap) {
+              coverLetter(); // started now, uploaded after the AI answers
+              letterBoxes.push(f);
+            } else await uploadLetter(f);
           }
         }
-      }
+      };
+      if (!overlap) await uploadFiles(fields);
       if (uploadedResume && adapter.afterResumeUploadDelay) {
         progress("Waiting for the site to read your resume…");
         await OA.sleep(adapter.afterResumeUploadDelay);
@@ -142,21 +170,23 @@
 
       if (OA.stopRun) return pausedNow(summary);
       // 4. Rule-based fill from profile.
-      progress("Filling in your info…");
+      progress(overlap && tailorStarted ? "Filling in your info while your resume is tailored…" : "Filling in your info…");
       const pending = [];
-      for (const f of fields) {
-        if (OA.stopRun) return pausedNow(summary);
-        if (f.kind === "file") continue;
+      const letterAreas = []; // overlap: cover letter text boxes, filled once tailoring is done
+      // One field from the profile rules; what they can't answer goes to pending (saved answers, AI).
+      const fillFromRules = async (f, { letterReady = true } = {}) => {
+        // A read-only date picker's box is the user's (flagged below when it's required and empty).
+        if (f.kind === "file" || f.readOnly) return;
         // A list field (Workday's skills) the site's resume parser started is still topped up from
         // the profile: one chip there must not leave out every other skill.
         const prefilled = OA.hasValue(f);
-        if (prefilled && !f.multi) continue;
+        if (prefilled && !f.multi) return;
         // Fields inside a filled section entry belong to that entry, not to the flat profile rules or the AI.
-        if (f.el.closest("[data-oa-section]")) continue;
+        if (f.el.closest("[data-oa-section]")) return;
         // Marketing sign-ups are never ticked; consent / legal attestations only when the user opts in.
-        if (OA.isOptInField(f)) continue;
+        if (OA.isOptInField(f)) return;
         if (OA.isConsentField(f)) {
-          if (!settings.autoConsent) continue; // left for the user
+          if (!settings.autoConsent) return; // left for the user
           // Turned on: agreed here (ticked, the agreeing option, or the name in a signature box). Never
           // passed on to the AI, which doesn't agree to anything for the user.
           if (!f.options && f.readOptions) f.options = await f.readOptions();
@@ -168,27 +198,23 @@
               markAs(f, "filled");
               summary.filled++;
             }
-            continue;
+            return;
           }
         }
         // Cover letter textareas
         if (f.kind === "textarea" && OA.isCoverLetterField(f)) {
-          let cl = await OA.send("getCoverLetterFile", { url });
-          if (!cl && settings.autoCoverLetter) {
-            try {
-              await OA.send("coverLetter", { url, job });
-              cl = await OA.send("getCoverLetterFile", { url });
-            } catch {}
-          }
+          // overlap: the letter waits for the tailored resume, so the box is filled after the rules.
+          if (!letterReady) return void letterAreas.push(f);
+          const { cl } = await coverLetter();
           if (cl?.text && (await OA.applyValue(f, cl.body || cl.text))) {
             markAs(f, "ai");
             summary.ai++;
-            continue;
+            return;
           }
         }
         const v = OA.ruleValue(f, profile);
-        if (v === OA.SKIP) continue; // e.g. Address Line 2: optional, and must not get Line 1
-        if (prefilled && !Array.isArray(v)) continue; // a one-answer prompt that's already answered
+        if (v === OA.SKIP) return; // e.g. Address Line 2: optional, and must not get Line 1
+        if (prefilled && !Array.isArray(v)) return; // a one-answer prompt that's already answered
         if (v !== undefined && (await OA.applyValue(f, v))) {
           markAs(f, "filled");
           summary.filled++;
@@ -199,6 +225,21 @@
           pending.push(f);
         }
         if (f.report) summary.notes.push(f.report);
+      };
+      for (const f of fields) {
+        if (OA.stopRun) return pausedNow(summary);
+        await fillFromRules(f, { letterReady: !overlap });
+      }
+      if (overlap) {
+        // Tailoring ran alongside the rules: now the files go in (the tailored resume, if it worked).
+        if (tailorStarted) progress("Finishing your tailored resume…");
+        await tailoring;
+        if (OA.stopRun) return pausedNow(summary);
+        await uploadFiles(collect());
+        for (const f of letterAreas) {
+          if (OA.stopRun) return pausedNow(summary);
+          await fillFromRules(f);
+        }
       }
 
       // 4b. The user's own saved answers (Career hub -> Common questions) before the AI. Text goes in as
@@ -275,6 +316,14 @@
         }
       }
 
+      // overlap: the cover letter was written while the AI answered; it goes into its upload box now.
+      for (const f of letterBoxes) {
+        if (OA.stopRun) return pausedNow(summary);
+        // Found again if the site redrew the box meanwhile.
+        const box = f.el.isConnected ? f : collect().find((x) => x.kind === "file" && OA.isCoverLetterField(x) && !OA.hasValue(x));
+        if (box && !OA.hasValue(box)) await uploadLetter(box);
+      }
+
       // 6. Highlight anything required that's still empty. Only these hold up an Autopilot run: a
       // failed AI call or cover letter is listed for the user (summary.missing) but isn't a field,
       // and a required field it left empty is counted here anyway.
@@ -320,7 +369,7 @@
             throw new Error("The site didn't move to the next step. Check the page for errors, fix them, then continue.");
           }
           await OA.sleep(1200); // let the new step render
-          await OA.waitFor(() => collect().length >= 1, { timeout: 8000 });
+          await OA.waitFor(() => OA.hasFields(collect, 1), { timeout: 8000 });
           return fillPage({ auto: true });
         }
         if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings)) {
@@ -476,6 +525,7 @@
   function learnable(f) {
     const label = (f.label || "").replace(/\s*\*\s*$/, "").trim();
     return (
+      !f.readOnly && // a date picker's read-only box: its date isn't a common answer
       f.el.type !== "password" && // never learn a password (the background also drops PIN / code / SSN-style questions)
       label.length >= 6 && label.length <= 200 &&
       !["textarea", "file"].includes(f.kind) &&
@@ -576,9 +626,15 @@
       OA.send("submitPending", { url: pending.url, job: pending.job }).catch(() => {});
       pollConfirmation();
     };
+    // Only a click on something button-like can be a Submit or Next: other clicks (typing into the
+    // form, opening dropdowns) skip looking the buttons up.
+    const BUTTONISH = "button, [role='button'], input[type='submit'], input[type='button'], input[type='image'], a, [data-automation-id='click_filter']";
+    const onButton = (e) =>
+      (e.composedPath?.() || [e.target]).some((n) => n?.nodeType === 1 && (n.matches?.(BUTTONISH) || n.tagName.includes("-")));
     document.addEventListener(
       "click",
       (e) => {
+        if (!onButton(e)) return;
         const btn = adapter.submitButton();
         if (btn && (e.target === btn || btn.contains(e.target))) onSubmitIntent();
         // Multi-step forms: this step's answers are kept when moving on (the step's fields go away).
@@ -658,7 +714,7 @@
     }
     if (r === true) return "here";
     if (r !== "navigating") return "missing";
-    const here = await OA.waitFor(() => adapter.isApplicationPage() && collect().length >= 2, { timeout: 20000, interval: 300 });
+    const here = await OA.waitFor(() => adapter.isApplicationPage() && OA.hasFields(collect, 2), { timeout: 20000, interval: 300 });
     if (here) return "here";
     return location.href === startUrl ? "missing" : "navigating";
   }
@@ -800,10 +856,10 @@
     }
     // Workday draws its sign-in panel well after the page loads, under /apply: wait for whichever
     // comes first, the sign-in panel or the form, so the account boxes are never filled as the form.
-    await OA.waitFor(() => adapter.needsSignIn?.() || collect().length >= 2, { timeout: 30000 });
+    await OA.waitFor(() => adapter.needsSignIn?.() || OA.hasFields(collect, 2), { timeout: 30000 });
     if (adapter.needsSignIn?.()) {
       if (!(await waitForSignIn(mode))) return;
-      await OA.waitFor(() => collect().length >= 2, { timeout: 15000 });
+      await OA.waitFor(() => OA.hasFields(collect, 2), { timeout: 15000 });
     }
     await fillPage({ auto: mode === "queue" && !parkedTab });
   }
@@ -961,7 +1017,7 @@
         const moved = await OA.waitFor(() => stepSignature() !== before, { timeout: 8000, interval: 250 });
         if (!moved) return sendResponse({ ok: false, error: "The site didn't move to the next step. Check the page for errors, fix them, then continue." });
         await OA.sleep(1200); // let the new step render
-        await OA.waitFor(() => collect().length >= 1, { timeout: 8000 });
+        await OA.waitFor(() => OA.hasFields(collect, 1), { timeout: 8000 });
         const summary = await fillPage({ auto: false });
         sendResponse({ ok: true, summary, step: adapter.stepName?.() || "", reviewStep: !!adapter.isReviewStep() });
       })().catch((e) => sendResponse({ ok: false, error: e.message }));
