@@ -569,11 +569,6 @@ export async function getHiddenJobs() {
   return hiddenJobs || [];
 }
 
-// Replaces the whole list. Prefer updateHiddenJobs for changes.
-export function setHiddenJobs(hiddenJobs) {
-  return withLock("hiddenJobs", () => chrome.storage.local.set({ hiddenJobs }));
-}
-
 // Changes the list as it is in storage right now: fn gets the latest list and returns the new one.
 export function updateHiddenJobs(fn) {
   return withLock("hiddenJobs", async () => {
@@ -581,4 +576,9 @@ export function updateHiddenJobs(fn) {
     await chrome.storage.local.set({ hiddenJobs: next });
     return next;
   });
+}
+
+// Replaces the whole list. Prefer updateHiddenJobs for changes.
+export function setHiddenJobs(hiddenJobs) {
+  return withLock("hiddenJobs", () => chrome.storage.local.set({ hiddenJobs }));
 }
