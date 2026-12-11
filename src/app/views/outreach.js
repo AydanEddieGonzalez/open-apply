@@ -7,6 +7,7 @@
 import { h, icon, send, toast, modal, field, pageTitle, timeAgo, busy, companyLogo } from "../ui.js";
 import { slug } from "./home.js";
 import { store } from "../app.js";
+import { localNote } from "../local-ai-ui.js";
 import { jobKey } from "../../lib/storage.js";
 import { groupContacts, gmailComposeUrl, settleNoReply, afterSave, jobLabel } from "../../lib/outreach.js";
 import { JOB_TYPES, typeFromTitle } from "../../lib/jobs.js";
@@ -259,6 +260,7 @@ function pane(app, c, due, ctx) {
     field("To", h("div", { class: "out-to" }, email, c.emailGuessed ? h("span", { class: "muted small" }, "unverified guess") : null)),
     field("Subject", subject),
     field("Email", body),
+    d.madeBy === "chrome" && d.body ? localNote() : null,
     h("div", { class: "out-actions" }, writeBtn || compose, writeBtn ? null : copy, writeBtn ? null : rewrite, main, replied, writeFollowUp, undo, h("span", { class: "grow" }), remove)
   );
 }

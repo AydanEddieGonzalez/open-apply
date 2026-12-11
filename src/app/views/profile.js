@@ -10,6 +10,7 @@ import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../l
 import { companyFromLink, followCompany, followedLabel, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
 import { startTour } from "../guide-ui.js";
+import { localAiBox } from "../local-ai-ui.js";
 import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
 import { modelChoices } from "../../lib/models.js";
 import { siteKey } from "../../lib/vault.js";
@@ -73,6 +74,7 @@ export async function render(ctx, params) {
 function aiCard(ctx) {
   const s = store.settings;
   const hasKey = !!s.keys[s.provider];
+  const local = !hasKey && store.aiLocal?.state === "available";
   const btn = h("button", { class: "btn block" }, "Test my key");
   btn.onclick = () =>
     busy(btn, "Testing…", async () => {
@@ -81,7 +83,7 @@ function aiCard(ctx) {
     });
   return h("div", { class: "card ai-card" },
     h("div", { class: "ai-card-head" }, h("div", {}, h("div", { class: "muted small" }, "Your AI"), h("h2", {}, providerName())), h("span", { class: "ai-badge" }, icon("sparkle"))),
-    h("p", { class: "muted small" }, hasKey ? `Using ${s.models[s.provider]}. Your key stays in this browser.` : "Add an API key to tailor resumes, write cover letters, and answer questions."),
+    h("p", { class: "muted small" }, hasKey ? `Using ${s.models[s.provider]}. Your key stays in this browser.` : local ? "Using Chrome's built-in AI on this computer. It's less accurate than an API key." : "Add an API key to tailor resumes, write cover letters, and answer questions."),
     h("ul", { class: "ai-feats" },
       [["Resume tailoring", s.autoTailor], ["AI response writer", s.answerCustomQuestions], ["Cover letters", true]].map(([t, on]) => h("li", { class: on ? "" : "off" }, icon(on ? "checkCircle" : "x", "sm"), t))
     ),
@@ -735,7 +737,17 @@ function aiSettingsCard(ctx) {
   return settingsCard("ai", "sparkle", "AI provider", "Bring your own key. You only need one. Requests go straight from your browser to the provider.",
     h("div", { class: "set-group" }, h("h3", {}, "Provider"), tiles),
     ...panes,
-    h("div", { class: "set-actions" }, status, h("div", { class: "row" }, testBtn, saveBtn))
+    h("div", { class: "set-actions" }, status, h("div", { class: "row" }, testBtn, saveBtn)),
+    // No key: Chrome's built-in AI instead (it runs on this computer and is less accurate).
+    s.keys[s.provider]
+      ? null
+      : localAiBox({
+          onChange: async (state) => {
+            if (state !== "available") return;
+            const pending = store.documents.find((d) => d.kind === "resume" && d.pendingImport);
+            if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
+          },
+        })
   );
 }
 

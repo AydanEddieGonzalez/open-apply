@@ -14,11 +14,11 @@ export const FOLLOW_UP_DAYS = 14;
 const STREAK_HOUR = 17; // the streak reminder shows from 5pm
 
 // The get-started checklist on Home. The tour walks through the first five.
-export function setupSteps({ settings, profile, documents = [], tracker = [], activity = {} }) {
+export function setupSteps({ settings, profile, documents = [], tracker = [], activity = {}, aiLocal = null }) {
   const p = profile || {};
   const prefs = p.preferences || {};
   return [
-    { id: "key", ic: "key", title: "Add your AI key", desc: "Bring your own Anthropic, OpenAI, or Gemini key. It stays in your browser.", done: !!settings?.keys?.[settings.provider], href: "#profile/settings" },
+    { id: "key", ic: "key", title: "Add your AI key", desc: "Bring your own Anthropic, OpenAI, or Gemini key. It stays in your browser.", done: !!settings?.keys?.[settings.provider] || aiLocal?.state === "available", href: "#profile/settings" },
     { id: "resume", ic: "documents", title: "Upload your resume", desc: "OpenApply reads it and fills your profile for you.", done: documents.some((d) => d.kind === "resume"), href: "#documents" },
     { id: "profile", ic: "user", title: "Complete your profile", desc: "Add details to autofill more of every application.", done: !!(p.firstName && p.email && p.phone && hasStructuredResume(p)), href: "#profile" },
     { id: "prefs", ic: "target", title: "Set job preferences", desc: "Roles, job types, and locations shape your matches.", done: !!(prefs.roles?.length || prefs.jobTypes?.length), href: "#profile/preferences" },
@@ -32,7 +32,7 @@ export function setupSteps({ settings, profile, documents = [], tracker = [], ac
 export const TOUR = [
   // Not auto: Save would move on before they could press Test right next to it.
   // side: the pop-over sits beside its target, so the fields under it stay visible.
-  { id: "key", route: "#profile/settings", anchor: "key", auto: false, side: true, title: "Add your AI key", body: "Pick a provider here and paste its key below, then click Save. Test checks that it works. The key stays in this browser." },
+  { id: "key", route: "#profile/settings", anchor: "key", auto: false, side: true, title: "Add your AI key", body: "Pick a provider here and paste its key below, then click Save. Test checks that it works. The key stays in this browser. No key? Turn on Chrome's built-in AI below instead." },
   { id: "resume", route: "#documents", anchor: "new-resume", auto: true, title: "Upload your resume", body: "Pick your resume PDF. OpenApply reads it and fills in your profile for you." },
   { id: "profile", route: "#profile", anchor: "profile", auto: false, title: "Check your details", body: "This is what goes into every application. Fix anything the resume import got wrong, then click Next." },
   { id: "prefs", route: "#profile/preferences", anchor: "prefs", auto: true, title: "Tell it what you want", body: "Add the roles, job types, and places you're after. Your matches are picked from these." },
@@ -66,7 +66,7 @@ const appliedSince = (a) => a.appliedAt || (a.history || []).find((h) => normali
 // that id for good; ids that should come back later carry a day or week), a title, a body, and an
 // action { label, href }.
 export function reminders(state, now = Date.now()) {
-  const { settings = {}, profile = {}, documents = [], tracker = [], activity = {}, guide = {}, jobErrors = [] } = state;
+  const { settings = {}, profile = {}, documents = [], tracker = [], activity = {}, guide = {}, jobErrors = [], aiLocal = null } = state;
   const out = [];
   const today = dayStr(now);
   const week = Math.floor(now / (7 * DAY));
@@ -76,7 +76,9 @@ export function reminders(state, now = Date.now()) {
   if (keySet && guide.keyError) {
     out.push({ id: `key-error:${guide.keyError.at}`, kind: "problem", title: "Your AI key isn't working", body: "The last AI request was refused. Check the key and the model in Settings.", action: { label: "Open Settings", href: "#profile/settings" } });
   }
-  if (!keySet && guide.tour === "done") {
+  if (!keySet && guide.tour === "done" && aiLocal?.state === "available") {
+    out.push({ id: "local-ai", kind: "feature", title: "Using Chrome's built-in AI", body: "Add a key for better results.", action: { label: "Add a key", href: "#profile/settings" } });
+  } else if (!keySet && guide.tour === "done") {
     out.push({ id: "no-key", kind: "problem", title: "Add your AI key", body: "Tailoring, answers, and fit scores need a key from Anthropic, OpenAI, or Google.", action: { label: "Add a key", href: "#profile/settings" } });
   }
   const resumes = documents.filter((d) => d.kind === "resume");
