@@ -423,19 +423,31 @@ export function decodeEntities(s) {
 
 // ---------- Fetching ----------
 
-// A stalled list mustn't hold up every other one: each request gives up after `timeout` ms (lists and
-// boards 30s, one posting 15s) unless the caller passes its own signal.
+// A stalled list mustn't hold up every other one: a site that doesn't answer within `timeout` ms
+// (lists and boards 30s, one posting 15s) is given up on, unless the caller passes its own signal.
+// Once it answers, the body gets longer (a community list is over 10 MB; a slow link needs time).
 const FEED_TIMEOUT = 30000;
 const POSTING_TIMEOUT = 15000;
+const BODY_TIMEOUT = 120000;
 export async function getJSON(url, { timeout = FEED_TIMEOUT, ...opts } = {}) {
   const host = new URL(url).host;
+  const own = opts.signal;
+  const ctrl = own ? null : new AbortController();
+  let wait = `${Math.round(timeout / 1000)}s`;
+  const arm = (ms) => ctrl && setTimeout(() => ctrl.abort(), ms);
+  let timer = arm(timeout);
   try {
-    const res = await fetch(url, { cache: "no-cache", ...opts, signal: opts.signal || AbortSignal.timeout(timeout) });
+    const res = await fetch(url, { cache: "no-cache", ...opts, signal: own || ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status} from ${host}`);
+    clearTimeout(timer);
+    timer = arm(BODY_TIMEOUT);
+    wait = `${Math.round(BODY_TIMEOUT / 60000)} minutes`;
     return await res.json();
   } catch (e) {
-    if (e?.name === "TimeoutError" || e?.name === "AbortError") throw new Error(`${host} didn't answer in ${opts.signal ? "time" : Math.round(timeout / 1000) + "s"}`);
+    if (e?.name === "TimeoutError" || e?.name === "AbortError") throw new Error(own ? `${host} didn't answer in time` : `${host} didn't answer in ${wait}`);
     throw e;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -493,9 +505,10 @@ export async function fetchCompanyJobs(c, fetchJSON = getJSON) {
   return [];
 }
 
-// Each row remembers where it came from (`src`), so a list or company that fails this time keeps
-// its jobs from the last load instead of dropping them for hours.
-const feedSrc = (f) => "feed:" + (f.url || f.id);
+// Each row remembers where it came from (`src`, short: it's on every cached row), so a list or
+// company that fails this time keeps its jobs from the last load instead of dropping them for hours.
+// The cache keeps each list's link (`feedUrls`): a list whose link changed starts fresh.
+const feedSrc = (f) => "f:" + (f.id || f.url);
 const companySrc = (c) => `co:${c.kind}:${c.board}`;
 
 // Loads every source, dedupes by job key, newest first, and caches the result.
@@ -509,21 +522,26 @@ export async function loadJobs({ settings, profile, force = false, fetchJSON = g
 
   const errors = [];
   const tag = (src) => (rows) => rows.map((j) => ({ ...j, src }));
-  // A failed source keeps its place in the order, with the rows it had last time.
-  const kept = (src, name) => (e) => {
+  // A failed source keeps its place in the order, with the rows it had last time. A list's old rows
+  // still age out (a list that moved answers 404 for good), and only come back under the same link.
+  const cutoff = Date.now() - MAX_AGE_DAYS * DAY;
+  const kept = (src, name, keep) => (e) => {
     errors.push(`${name}: ${e.message}`);
-    return (prev?.jobs || []).filter((j) => j.src === src);
+    return (prev?.jobs || []).filter((j) => j.src === src && keep(j));
   };
+  const feedUrls = {};
+  for (const f of feeds) feedUrls[feedSrc(f)] = f.url;
+  const sameLink = (f) => (j) => prev?.feedUrls?.[feedSrc(f)] === f.url && j.posted > cutoff;
   const results = await Promise.all([
-    ...feeds.map((f) => fetchFeed(f, fetchJSON).then(tag(feedSrc(f)), kept(feedSrc(f), f.name))),
-    ...companies.map((c) => fetchCompanyJobs(c, fetchJSON).then(tag(companySrc(c)), kept(companySrc(c), c.name))),
+    ...feeds.map((f) => fetchFeed(f, fetchJSON).then(tag(feedSrc(f)), kept(feedSrc(f), f.name, sameLink(f)))),
+    ...companies.map((c) => fetchCompanyJobs(c, fetchJSON).then(tag(companySrc(c)), kept(companySrc(c), c.name, () => true))),
   ]);
   // Lists in Settings order (Simplify's first), then followed companies: the first copy of a job wins.
   const jobs = dedupeAcrossFeeds(results);
   jobs.sort((a, b) => b.posted - a.posted);
   // Offline or rate-limited: keep showing the last good list.
   if (!jobs.length && prev?.jobs?.length) return { ...prev, errors };
-  const cache = { jobs, fetchedAt: Date.now(), sig, errors, ttl: errors.length ? RETRY_TTL : CACHE_TTL };
+  const cache = { jobs, fetchedAt: Date.now(), sig, errors, ttl: errors.length ? RETRY_TTL : CACHE_TTL, feedUrls };
   await writeJobsCache(cache);
   return cache;
 }

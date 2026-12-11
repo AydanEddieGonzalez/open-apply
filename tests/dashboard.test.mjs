@@ -452,6 +452,16 @@ test("a list that fails keeps its jobs from the last load, and the cache retries
     assert.equal(calls, 2);
     assert.deepEqual(third.errors, []);
 
+    // A list whose link changed doesn't bring back the old link's jobs when the new one fails.
+    const moved = [FEEDS[0], { ...FEEDS[1], url: "https://b.example/new.json" }];
+    const fifth = await jobs.loadJobs({ settings: { jobFeeds: moved }, profile: {}, force: true, fetchJSON: bDown });
+    assert.deepEqual(fifth.jobs.map((j) => j.company).sort(), ["Co1", "Co3"]);
+    // Kept rows still age out.
+    await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: {}, force: true, fetchJSON: ok });
+    data.jobsCache.jobs.forEach((j) => (j.posted = Date.now() - 200 * 86400000));
+    const aged = await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: {}, force: true, fetchJSON: bDown });
+    assert.ok(!aged.jobs.some((j) => j.company === "Co2"), "a list's old rows past 120 days are dropped");
+
     // A followed company that fails keeps its jobs too.
     const gh = { kind: "greenhouse", board: "acme", name: "Acme" };
     const ghJobs = { jobs: [{ id: 5, title: "ML Intern", absolute_url: "https://boards.greenhouse.io/acme/jobs/5", location: { name: "SF" }, first_published: recent }] };
@@ -479,6 +489,15 @@ test("a request that stalls gives up with a readable error", async () => {
     const p = jobs.getJSON("https://slow.example/x", { signal: own.signal });
     own.abort();
     await assert.rejects(p, /slow\.example didn't answer in time/);
+    // A site that answers quickly but sends a big list slowly isn't cut off at `timeout`.
+    globalThis.fetch = async (url, opts) => ({
+      ok: true,
+      json: () => new Promise((resolve, reject) => {
+        const t = setTimeout(() => resolve([1, 2]), 80);
+        opts.signal.addEventListener("abort", () => (clearTimeout(t), reject(opts.signal.reason)));
+      }),
+    });
+    assert.deepEqual(await jobs.getJSON("https://big.example/list.json", { timeout: 30 }), [1, 2]);
   } finally {
     globalThis.fetch = savedFetch;
   }
