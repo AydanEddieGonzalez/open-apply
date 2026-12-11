@@ -8,6 +8,8 @@ import { jobKey } from "./storage.js";
 
 const DAY = 86400 * 1000;
 const CACHE_TTL = 6 * 3600 * 1000;
+// A load where a list or company failed is tried again soon, not in 6 hours.
+const RETRY_TTL = 15 * 60 * 1000;
 const MAX_AGE_DAYS = 120;
 
 export const JOB_TYPES = ["Internship", "New grad", "Full-time"];
@@ -19,7 +21,8 @@ function normCategory(c, title = "") {
   const s = `${c || ""} ${title}`.toLowerCase();
   // Whole words: "ml" must not match "html", nor "quant" "quantum".
   if (/\bquant(itative)?\b|\btrad(er|ing)\b/.test(s)) return "Quant";
-  if (/\bai\b|\bml\b|machine learning|\bdata\b|analytics|scien/.test(s)) return "AI/ML/Data";
+  // Not "Computer Science" (a degree, not the field), "Data Center Technician" (a facilities job), or data entry.
+  if (/\bai\b|\bml\b|machine learning|\bdata\b(?!\s*(cent(er|re)s?|entry)\b)|analytics|(?<!computer )scien/.test(s)) return "AI/ML/Data";
   if (/hardware|electrical|embedded|fpga|asic|silicon|mechanical|firmware/.test(s)) return "Hardware";
   if (/product/.test(s)) return "Product";
   if (/software|engineer|developer|swe|frontend|backend|full.?stack|infra|platform/.test(s)) return "Software";
@@ -72,6 +75,12 @@ export function fromBoardsweep(x, type) {
   };
 }
 
+// A board whose list says "Full-time" for every job still has interns and new grads, named in the title.
+function boardType(title, type) {
+  const t = typeFromTitle(title);
+  return t !== "Full-time" ? t : type || t;
+}
+
 // Remotive's remote jobs. Its terms ask for credit, so the job page names it (via).
 export function fromRemotive(x, type) {
   return {
@@ -81,7 +90,7 @@ export function fromRemotive(x, type) {
     company: x.company_name || "",
     locations: [x.candidate_required_location].filter(Boolean),
     posted: Date.parse(x.publication_date) || 0,
-    type: /intern/i.test(x.job_type || "") ? "Internship" : type || typeFromTitle(x.title),
+    type: /intern/i.test(x.job_type || "") ? "Internship" : boardType(x.title, type),
     category: normCategory(x.category, x.title),
     remote: true,
     source: "list",
@@ -98,7 +107,7 @@ export function fromArbeitnow(x, type) {
     company: x.company_name || "",
     locations: [x.location].filter(Boolean),
     posted: (Number(x.created_at) || 0) * 1000,
-    type: /intern|werkstudent|praktik/i.test(`${x.title} ${(x.job_types || []).join(" ")}`) ? "Internship" : type || typeFromTitle(x.title),
+    type: /intern|werkstudent|praktik/i.test(`${x.title} ${(x.job_types || []).join(" ")}`) ? "Internship" : boardType(x.title, type),
     category: normCategory((x.tags || []).join(" "), x.title),
     remote: !!x.remote,
     source: "list",
@@ -414,14 +423,64 @@ export function decodeEntities(s) {
 
 // ---------- Fetching ----------
 
-async function getJSON(url, opts = {}) {
-  const res = await fetch(url, { cache: "no-cache", ...opts });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
-  return res.json();
+// A stalled list mustn't hold up every other one: a site that doesn't answer within `timeout` ms
+// (lists and boards 30s, one posting 15s) is given up on, unless the caller passes its own signal.
+// Once it answers, the body gets longer (a community list is over 10 MB; a slow link needs time).
+const FEED_TIMEOUT = 30000;
+const POSTING_TIMEOUT = 15000;
+const BODY_TIMEOUT = 120000;
+export async function getJSON(url, { timeout = FEED_TIMEOUT, ...opts } = {}) {
+  const host = new URL(url).host;
+  const own = opts.signal;
+  const ctrl = own ? null : new AbortController();
+  let wait = `${Math.round(timeout / 1000)}s`;
+  const arm = (ms) => ctrl && setTimeout(() => ctrl.abort(), ms);
+  let timer = arm(timeout);
+  try {
+    const res = await fetch(url, { cache: "no-cache", ...opts, signal: own || ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status} from ${host}`);
+    clearTimeout(timer);
+    timer = arm(BODY_TIMEOUT);
+    wait = `${Math.round(BODY_TIMEOUT / 60000)} minutes`;
+    return await res.json();
+  } catch (e) {
+    if (e?.name === "TimeoutError" || e?.name === "AbortError") throw new Error(own ? `${host} didn't answer in time` : `${host} didn't answer in ${wait}`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function fetchFeed(feed) {
-  return rowsFromFeed(await getJSON(feed.url), feed);
+// Arbeitnow sends its jobs a page at a time (links.next); a few pages are read. A page after the
+// first that fails keeps what came before.
+const ARBEITNOW_PAGES = 5;
+export async function fetchFeed(feed, fetchJSON = getJSON) {
+  if (feed.format !== "arbeitnow") return rowsFromFeed(await fetchJSON(feed.url), feed);
+  const data = [];
+  const seen = new Set();
+  let url = feed.url;
+  for (let page = 0; url && page < ARBEITNOW_PAGES && !seen.has(url); page++) {
+    seen.add(url);
+    let d;
+    try {
+      d = await fetchJSON(url);
+    } catch (e) {
+      if (!page) throw e;
+      break;
+    }
+    if (Array.isArray(d?.data)) data.push(...d.data);
+    const next = d?.links?.next;
+    url = typeof next === "string" && sameHost(next, feed.url) ? next : "";
+  }
+  return rowsFromFeed({ data }, feed);
+}
+
+function sameHost(a, b) {
+  try {
+    return new URL(a).host === new URL(b).host;
+  } catch {
+    return false;
+  }
 }
 
 export async function fetchCompanyJobs(c, fetchJSON = getJSON) {
@@ -432,42 +491,120 @@ export async function fetchCompanyJobs(c, fetchJSON = getJSON) {
     return (d?.jobs || []).map((j) => fromWorkable(j, c.board, c.name || d?.name));
   }
   if (c.kind === "greenhouse") {
-    const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(c.board)}/jobs`);
-    return (d.jobs || []).map((j) => fromGreenhouse(j, c.board, c.name));
+    const d = await fetchJSON(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(c.board)}/jobs`);
+    return (d?.jobs || []).map((j) => fromGreenhouse(j, c.board, c.name));
   }
   if (c.kind === "lever") {
-    const d = await getJSON(`https://api.lever.co/v0/postings/${encodeURIComponent(c.board)}?mode=json`);
+    const d = await fetchJSON(`https://api.lever.co/v0/postings/${encodeURIComponent(c.board)}?mode=json`);
     return (d || []).map((j) => fromLever(j, c.board, c.name));
   }
   if (c.kind === "ashby") {
-    const d = await getJSON(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(c.board)}?includeCompensation=true`);
-    return (d.jobs || []).filter((j) => j.isListed !== false).map((j) => fromAshby(j, c.board, c.name));
+    const d = await fetchJSON(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(c.board)}?includeCompensation=true`);
+    return (d?.jobs || []).filter((j) => j.isListed !== false).map((j) => fromAshby(j, c.board, c.name));
   }
   return [];
 }
 
+// Each row remembers where it came from (`src`, short: it's on every cached row), so a list or
+// company that fails this time keeps its jobs from the last load instead of dropping them for hours.
+// The cache keeps each list's link (`feedUrls`): a list whose link changed starts fresh.
+const feedSrc = (f) => "f:" + (f.id || f.url);
+const companySrc = (c) => `co:${c.kind}:${c.board}`;
+
 // Loads every source, dedupes by job key, newest first, and caches the result.
-// Returns { jobs, fetchedAt, errors }.
-export async function loadJobs({ settings, profile, force = false }) {
-  const { jobsCache } = await chrome.storage.local.get("jobsCache");
+// Returns { jobs, fetchedAt, errors, ttl }.
+export async function loadJobs({ settings, profile, force = false, fetchJSON = getJSON }) {
+  const prev = await readJobsCache();
   const companies = profile.preferences?.companies || [];
   const feeds = (settings.jobFeeds || []).filter((f) => f.enabled !== false);
   const sig = JSON.stringify([feeds.map((f) => f.url), companies.map((c) => c.kind + c.board)]);
-  if (!force && jobsCache && jobsCache.sig === sig && Date.now() - jobsCache.fetchedAt < CACHE_TTL) return jobsCache;
+  if (!force && prev && prev.sig === sig && Date.now() - prev.fetchedAt < (prev.ttl || CACHE_TTL)) return prev;
 
   const errors = [];
+  const tag = (src) => (rows) => rows.map((j) => ({ ...j, src }));
+  // A failed source keeps its place in the order, with the rows it had last time. A list's old rows
+  // still age out (a list that moved answers 404 for good), and only come back under the same link.
+  const cutoff = Date.now() - MAX_AGE_DAYS * DAY;
+  const kept = (src, name, keep) => (e) => {
+    errors.push(`${name}: ${e.message}`);
+    return (prev?.jobs || []).filter((j) => j.src === src && keep(j));
+  };
+  const feedUrls = {};
+  for (const f of feeds) feedUrls[feedSrc(f)] = f.url;
+  const sameLink = (f) => (j) => prev?.feedUrls?.[feedSrc(f)] === f.url && j.posted > cutoff;
   const results = await Promise.all([
-    ...feeds.map((f) => fetchFeed(f).catch((e) => (errors.push(`${f.name}: ${e.message}`), []))),
-    ...companies.map((c) => fetchCompanyJobs(c).catch((e) => (errors.push(`${c.name}: ${e.message}`), []))),
+    ...feeds.map((f) => fetchFeed(f, fetchJSON).then(tag(feedSrc(f)), kept(feedSrc(f), f.name, sameLink(f)))),
+    ...companies.map((c) => fetchCompanyJobs(c, fetchJSON).then(tag(companySrc(c)), kept(companySrc(c), c.name, () => true))),
   ]);
   // Lists in Settings order (Simplify's first), then followed companies: the first copy of a job wins.
   const jobs = dedupeAcrossFeeds(results);
   jobs.sort((a, b) => b.posted - a.posted);
   // Offline or rate-limited: keep showing the last good list.
-  if (!jobs.length && jobsCache?.jobs?.length) return { ...jobsCache, errors };
-  const cache = { jobs, fetchedAt: Date.now(), sig, errors };
-  await chrome.storage.local.set({ jobsCache: cache });
+  if (!jobs.length && prev?.jobs?.length) return { ...prev, errors };
+  const cache = { jobs, fetchedAt: Date.now(), sig, errors, ttl: errors.length ? RETRY_TTL : CACHE_TTL, feedUrls };
+  await writeJobsCache(cache);
   return cache;
+}
+
+// ---------- The jobs cache ----------
+// Tens of MB, so it lives in IndexedDB (the extension's own, shared by the service worker and its
+// pages) rather than chrome.storage.local, where every rewrite was copied into each open page's
+// storage.onChanged. Without IndexedDB (node tests) it falls back to chrome.storage.local.
+const JOBS_DB = "openapply-jobs";
+const JOBS_STORE = "cache";
+const JOBS_KEY = "jobsCache";
+let dbPromise = null;
+
+function jobsDb() {
+  if (typeof indexedDB === "undefined") return null;
+  dbPromise ||= new Promise((resolve, reject) => {
+    const open = indexedDB.open(JOBS_DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(JOBS_STORE);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  }).catch((e) => {
+    dbPromise = null;
+    throw e;
+  });
+  return dbPromise;
+}
+
+async function idbRun(mode, fn) {
+  const db = await jobsDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(JOBS_STORE, mode);
+    const req = fn(tx.objectStore(JOBS_STORE));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+// The cache, or null. The first read moves a cache left in chrome.storage.local by an older version.
+export async function readJobsCache() {
+  if (jobsDb()) {
+    try {
+      const cache = await idbRun("readonly", (s) => s.get(JOBS_KEY));
+      if (cache) return cache;
+      const { jobsCache: old } = await chrome.storage.local.get(JOBS_KEY);
+      if (!old) return null;
+      await idbRun("readwrite", (s) => s.put(old, JOBS_KEY));
+      await chrome.storage.local.remove?.(JOBS_KEY);
+      return old;
+    } catch {}
+  }
+  const { jobsCache } = await chrome.storage.local.get(JOBS_KEY);
+  return jobsCache || null;
+}
+
+export async function writeJobsCache(cache) {
+  if (jobsDb()) {
+    try {
+      await idbRun("readwrite", (s) => s.put(cache, JOBS_KEY));
+      return;
+    } catch {}
+  }
+  await chrome.storage.local.set({ [JOBS_KEY]: cache });
 }
 
 // One role a company posted several times (OCLC lists eight "Software Engineer Intern" jobs in
@@ -492,20 +629,33 @@ export function groupOpenings(list) {
 
 const detailCache = new Map();
 
+// Ashby has no one-posting endpoint, only the whole board: jobs from one board share one fetch for a
+// few minutes (the promise is kept, so jobs opened together wait on the same request).
+const ASHBY_TTL = 5 * 60 * 1000;
+const ashbyBoards = new Map();
+function ashbyBoard(board) {
+  const hit = ashbyBoards.get(board);
+  if (hit && Date.now() - hit.at < ASHBY_TTL) return hit.promise;
+  const promise = getJSON(`https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`);
+  ashbyBoards.set(board, { at: Date.now(), promise });
+  promise.catch(() => ashbyBoards.get(board)?.promise === promise && ashbyBoards.delete(board));
+  return promise;
+}
+
 // { html, salary?, locations? } or null when the posting isn't on a supported ATS.
 export async function fetchJobDetails(job) {
   if (detailCache.has(job.id)) return detailCache.get(job.id);
   const ats = job.ats?.id ? job.ats : atsFromUrl(job.url);
   let out = null;
   if (ats?.kind === "greenhouse" && ats.id) {
-    const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${ats.board}/jobs/${ats.id}?pay_transparency=true`);
+    const d = await getJSON(`https://boards-api.greenhouse.io/v1/boards/${ats.board}/jobs/${ats.id}?pay_transparency=true`, { timeout: POSTING_TIMEOUT });
     const pay = d.pay_input_ranges?.[0];
     out = {
       html: decodeEntities(d.content),
       salary: pay ? `${money(pay.min_cents / 100, pay.currency_type)} - ${money(pay.max_cents / 100, pay.currency_type)}` : "",
     };
   } else if (ats?.kind === "lever" && ats.id) {
-    const d = await getJSON(`https://api.lever.co/v0/postings/${ats.board}/${ats.id}`);
+    const d = await getJSON(`https://api.lever.co/v0/postings/${ats.board}/${ats.id}`, { timeout: POSTING_TIMEOUT });
     const lists = (d.lists || []).map((l) => `<h3>${l.text}</h3><ul>${l.content}</ul>`).join("");
     const r = d.salaryRange;
     out = {
@@ -513,17 +663,17 @@ export async function fetchJobDetails(job) {
       salary: r ? `${money(r.min, r.currency)} - ${money(r.max, r.currency)}${r.interval ? " " + r.interval.replace("per-", "/ ") : ""}` : "",
     };
   } else if (ats?.kind === "ashby" && ats.id) {
-    const d = await getJSON(`https://api.ashbyhq.com/posting-api/job-board/${ats.board}?includeCompensation=true`);
-    const j = (d.jobs || []).find((x) => x.id === ats.id);
+    const d = await ashbyBoard(ats.board);
+    const j = (d?.jobs || []).find((x) => x.id === ats.id);
     if (j) out = { html: j.descriptionHtml || "", salary: j.compensation?.compensationTierSummary || "" };
   } else if (job.descriptionHtml) {
     out = { html: job.descriptionHtml }; // Workable: the board already gave it
   } else if (ats?.kind === "smartrecruiters" && ats.id) {
-    const d = await getJSON(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(ats.board)}/postings/${encodeURIComponent(ats.id)}`);
+    const d = await getJSON(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(ats.board)}/postings/${encodeURIComponent(ats.id)}`, { timeout: POSTING_TIMEOUT });
     const sec = d?.jobAd?.sections || {};
     out = { html: ["companyDescription", "jobDescription", "qualifications", "additionalInformation"].map((k) => (sec[k]?.text ? `<h3>${sec[k].title || ""}</h3>${sec[k].text}` : "")).join("") };
   } else if (ats?.kind === "workday") {
-    const d = await getJSON(`https://${ats.host}/wday/cxs/${ats.tenant}/${ats.site}/job/${ats.path}`, { headers: { accept: "application/json" } });
+    const d = await getJSON(`https://${ats.host}/wday/cxs/${ats.tenant}/${ats.site}/job/${ats.path}`, { headers: { accept: "application/json" }, timeout: POSTING_TIMEOUT });
     const i = d.jobPostingInfo || {};
     out = { html: i.jobDescription || "", timeType: i.timeType || "" };
   }
@@ -634,15 +784,33 @@ function money(n, cur = "USD") {
 // ---------- Matching ----------
 
 // Cheap local relevance score (0-100) from title, type, category, location, and recency.
+// The role patterns are built once per preferences object (and again if its roles change), not once
+// per job: Matches and Add best matches score thousands of jobs in a row.
+const rolePatterns = new WeakMap();
+function roleMatchers(prefs) {
+  const roles = (prefs.roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
+  const sig = roles.join("\u0001");
+  const hit = rolePatterns.get(prefs);
+  if (hit && hit.sig === sig) return hit;
+  // Whole words, so the role "AI" doesn't match "Maintenance" or "ML" "HTML".
+  const word = (w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`);
+  const out = {
+    sig,
+    any: roles.length > 0,
+    whole: roles.map(word),
+    parts: roles.flatMap((r) => r.split(/\s+/).filter((w) => w.length > 2)).map(word),
+  };
+  rolePatterns.set(prefs, out);
+  return out;
+}
+
 export function relevance(job, prefs = {}) {
   let s = 0;
   const title = job.title.toLowerCase();
-  const roles = (prefs.roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
-  if (roles.length) {
-    // Whole words, so the role "AI" doesn't match "Maintenance" or "ML" "HTML".
-    const hasWord = (w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(title);
-    if (roles.some(hasWord)) s += 40;
-    else if (roles.some((r) => r.split(/\s+/).filter((w) => w.length > 2).some(hasWord))) s += 20;
+  const roles = roleMatchers(prefs);
+  if (roles.any) {
+    if (roles.whole.some((re) => re.test(title))) s += 40;
+    else if (roles.parts.some((re) => re.test(title))) s += 20;
   } else s += 15;
   const types = prefs.jobTypes || [];
   if (!types.length || types.includes(job.type)) s += 15;
