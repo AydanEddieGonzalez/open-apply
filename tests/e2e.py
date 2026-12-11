@@ -1047,6 +1047,34 @@ def main():
         check(att["cover"].get("ok") and not att["cover"].get("attached"), f"no cover letter here: nothing attached ({att['cover']})")
         page.screenshot(path="/tmp/oa-greenhouse.png", full_page=True)
 
+        # "Didn't work on this page?": the outline marks a field the user changed after the fill, and
+        # holds no value at all (profile, typed text, or the AI's essay).
+        why_text = v("#why")
+        page.fill("#first_name", "Changed")
+        gh_tab = sw.evaluate("""async () => (await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"}))[0].id""")
+        outline = sw.evaluate("async (id) => chrome.tabs.sendMessage(id, {type: 'oa:outline'})", gh_tab) or {}
+        by_label = {f["label"]: f for f in outline.get("fields", [])}
+        st = lambda prefix: next((f["status"] for l, f in by_label.items() if l.startswith(prefix)), None)
+        check(st("First Name") == "changed", f"report: a field changed after the fill reads changed ({st('First Name')})")
+        check(st("Email") == "filled", f"report: a field still as filled reads filled ({st('Email')})")
+        check(st("I certify") == "missing", f"report: the consent box left for the user reads missing ({st('I certify')})")
+        check(st("Why do you want") == "ai", f"report: the AI's answer reads ai ({st('Why do you want')})")
+        dumped = json.dumps(outline)
+        leaked = [s for s in ["Aydan", "Gonzalez", "aydan@example.com", "linkedin.com/in/aydan", "Changed", why_text[:40]] if s and s in dumped]
+        check(outline.get("v") == 1 and not leaked, f"report: the outline holds no values (leaked: {leaked})")
+        rp = ctx.new_page()
+        rp.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={gh_tab}")
+        try:
+            rp.wait_for_selector("#checklist:not([hidden])", timeout=5000)
+            rp.click("#report-page")
+            rp.wait_for_selector("#fb-outline", timeout=3000)
+            preview = rp.inner_text("#fb-outline")
+            check("First Name · text · changed" in preview and rp.is_enabled("#fb-download"), f"report: the side panel shows the outline with a download ({preview[:80]!r})")
+        except Exception as e:
+            check(False, f"report: the side panel's report link works ({e})")
+        rp.close()
+        page.fill("#first_name", "Aydan")
+
         # A search box elsewhere on the page isn't the application: submitting it arms nothing.
         page.evaluate("""() => {
             const f = document.createElement('form');
