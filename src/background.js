@@ -24,7 +24,7 @@ import {
   updateSettings,
   getJobArtifactsMany,
 } from "./lib/storage.js";
-import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting } from "./lib/jobs.js";
+import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting, readJobsCache } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete } from "./lib/llm.js";
 import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
@@ -1423,11 +1423,6 @@ async function nextMatch(currentUrl, tracker) {
     }
   }
   return best && { url: best.url, title: best.title || "", company: best.company || "" };
-}
-
-// The jobs list cache (replaced by jobs.js readJobsCache when merged).
-async function readJobsCache() {
-  return (await chrome.storage.local.get("jobsCache")).jobsCache || null;
 }
 
 // Workday's own job endpoint is the source of truth for its postings: the application steps have no

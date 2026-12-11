@@ -1731,7 +1731,9 @@ def main():
         # The job page shows them under People to reach, linked into Outreach. (Jobs page: Matches
         # leaves out tracked jobs, and a job with people is tracked.)
         made = sw.evaluate("""async () => {
-            const { jobsCache, tracker } = await chrome.storage.local.get(['jobsCache', 'tracker']);
+            // The jobs cache lives in IndexedDB (jobs.js readJobsCache), not chrome.storage.local.
+            const jobsCache = await new Promise((res, rej) => { const o = indexedDB.open('openapply-jobs', 1); o.onupgradeneeded = () => o.result.createObjectStore('cache'); o.onsuccess = () => { const r = o.result.transaction('cache').objectStore('cache').get('jobsCache'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }; o.onerror = () => rej(o.error); });
+            const { tracker } = await chrome.storage.local.get('tracker');
             const job = (jobsCache?.jobs || [])[0];
             const c = { id: 'jp1', name: 'Rita Gomez', title: 'Recruiter', kind: 'recruiter', source: 'https://x.example/r', email: '', status: 'Found', history: [{ status: 'Found', at: Date.now() }] };
             const key = (u) => u.replace(/^https?:\\/\\/(job-)?/, '').replace(/[?#].*$/, '').replace(/\\/$/, '');
