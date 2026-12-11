@@ -387,3 +387,209 @@ test("following a company keeps all its openings, even when a list has one of th
   const out = jobs.dedupeAcrossFeeds([[listed], followed]);
   assert.deepEqual(out.map((j) => j.id), ["c:1", "wd:2", "wd:3"], "the same link once; the other openings kept");
 });
+
+// ---------- Jobs cache, fetch timeouts, paging, and scoring ----------
+// An in-memory chrome.storage.local (node has no IndexedDB, so the cache falls back to it).
+function memoryStorage(data = {}) {
+  const local = {
+    get: async (k) => Object.fromEntries([k].flat().filter((x) => x in data).map((x) => [x, structuredClone(data[x])])),
+    set: async (o) => Object.assign(data, structuredClone(o)),
+    remove: async (k) => [k].flat().forEach((x) => delete data[x]),
+  };
+  return { data, local };
+}
+
+test("the jobs cache reads and writes chrome.storage.local when there's no IndexedDB", async () => {
+  const saved = globalThis.chrome;
+  const { data, local } = memoryStorage();
+  globalThis.chrome = { storage: { local } };
+  try {
+    assert.equal(await jobs.readJobsCache(), null);
+    await jobs.writeJobsCache({ jobs: [{ id: "a" }], fetchedAt: 1 });
+    assert.deepEqual(data.jobsCache, { jobs: [{ id: "a" }], fetchedAt: 1 });
+    assert.deepEqual(await jobs.readJobsCache(), { jobs: [{ id: "a" }], fetchedAt: 1 });
+  } finally {
+    globalThis.chrome = saved;
+  }
+});
+
+const recent = new Date().toISOString();
+const bsRow = (n, title = "SWE Intern") => ({ company: `Co${n}`, title, location: "NYC", url: `https://jobs.lever.co/co${n}/${n}`, date_posted: recent });
+const FEEDS = [
+  { id: "a", name: "List A", format: "boardsweep", type: "Internship", url: "https://a.example/list.json" },
+  { id: "b", name: "List B", format: "boardsweep", type: "Internship", url: "https://b.example/list.json" },
+];
+
+test("a list that fails keeps its jobs from the last load, and the cache retries soon", async () => {
+  const saved = globalThis.chrome;
+  const { data, local } = memoryStorage();
+  globalThis.chrome = { storage: { local } };
+  try {
+    const ok = async (url) => (url.includes("a.example") ? [bsRow(1)] : [bsRow(2)]);
+    const first = await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: {}, fetchJSON: ok });
+    assert.deepEqual(first.jobs.map((j) => j.company).sort(), ["Co1", "Co2"]);
+    assert.deepEqual(first.errors, []);
+    assert.equal(first.ttl, 6 * 3600 * 1000);
+    assert.ok(first.jobs.every((j) => j.src), "each row knows its source");
+
+    const bDown = async (url) => {
+      if (url.includes("b.example")) throw new Error("HTTP 503 from b.example");
+      return [bsRow(1), bsRow(3)];
+    };
+    const second = await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: {}, force: true, fetchJSON: bDown });
+    assert.deepEqual(second.jobs.map((j) => j.company).sort(), ["Co1", "Co2", "Co3"], "List B's job is still there");
+    assert.deepEqual(second.errors, ["List B: HTTP 503 from b.example"]);
+    assert.equal(second.ttl, 15 * 60 * 1000, "tried again in 15 minutes");
+    assert.equal(data.jobsCache.ttl, 15 * 60 * 1000);
+
+    // Not forced: within its 15 minutes the saved cache is used; after them it loads again.
+    let calls = 0;
+    const counting = async (url) => (calls++, ok(url));
+    await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: {}, fetchJSON: counting });
+    assert.equal(calls, 0);
+    data.jobsCache.fetchedAt -= 16 * 60 * 1000;
+    const third = await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: {}, fetchJSON: counting });
+    assert.equal(calls, 2);
+    assert.deepEqual(third.errors, []);
+
+    // A followed company that fails keeps its jobs too.
+    const gh = { kind: "greenhouse", board: "acme", name: "Acme" };
+    const ghJobs = { jobs: [{ id: 5, title: "ML Intern", absolute_url: "https://boards.greenhouse.io/acme/jobs/5", location: { name: "SF" }, first_published: recent }] };
+    const withGh = async (url) => (url.includes("greenhouse") ? ghJobs : ok(url));
+    await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: { preferences: { companies: [gh] } }, force: true, fetchJSON: withGh });
+    const ghDown = async (url) => {
+      if (url.includes("greenhouse")) throw new Error("offline");
+      return ok(url);
+    };
+    const fourth = await jobs.loadJobs({ settings: { jobFeeds: FEEDS }, profile: { preferences: { companies: [gh] } }, force: true, fetchJSON: ghDown });
+    assert.ok(fourth.jobs.some((j) => j.id === "gh:acme:5"), "the company's job is kept");
+    assert.deepEqual(fourth.errors, ["Acme: offline"]);
+  } finally {
+    globalThis.chrome = saved;
+  }
+});
+
+test("a request that stalls gives up with a readable error", async () => {
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = (url, opts) => new Promise((_, reject) => opts.signal.addEventListener("abort", () => reject(opts.signal.reason)));
+  try {
+    await assert.rejects(jobs.getJSON("https://slow.example/list.json", { timeout: 30 }), /slow\.example didn't answer in 0s/);
+    // A caller's own signal is kept.
+    const own = new AbortController();
+    const p = jobs.getJSON("https://slow.example/x", { signal: own.signal });
+    own.abort();
+    await assert.rejects(p, /slow\.example didn't answer in time/);
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
+});
+
+test("Arbeitnow's pages are followed (up to 5)", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const row = (n) => ({ slug: `j${n}`, url: `https://www.arbeitnow.com/jobs/companies/x/j${n}`, title: "Backend Developer", company_name: "Initech", location: "Berlin", created_at: now });
+  const asked = [];
+  const fake = async (url) => {
+    asked.push(url);
+    const page = Number(new URL(url).searchParams.get("page") || 1);
+    return { data: [row(page)], links: { next: `https://www.arbeitnow.com/api/job-board-api?page=${page + 1}` } };
+  };
+  const feed = { id: "arbeitnow", format: "arbeitnow", type: "Full-time", url: "https://www.arbeitnow.com/api/job-board-api" };
+  const out = await jobs.fetchFeed(feed, fake);
+  assert.equal(asked.length, 5);
+  assert.deepEqual(out.map((j) => j.id), ["an:j1", "an:j2", "an:j3", "an:j4", "an:j5"]);
+
+  // A later page that fails keeps the earlier ones; a link to another site isn't followed.
+  let n = 0;
+  const flaky = async () => {
+    if (++n === 3) throw new Error("HTTP 429");
+    return { data: [row(n)], links: { next: `https://www.arbeitnow.com/api/job-board-api?page=${n + 1}` } };
+  };
+  assert.equal((await jobs.fetchFeed(feed, flaky)).length, 2);
+  const away = async () => ({ data: [row(1)], links: { next: "https://evil.example/next" } });
+  assert.equal((await jobs.fetchFeed(feed, away)).length, 1);
+  await assert.rejects(jobs.fetchFeed(feed, async () => { throw new Error("down"); }), /down/);
+});
+
+test("job boards that say Full-time for everything still read interns and new grads from the title", () => {
+  const now = new Date().toISOString();
+  const rm = (title) => jobs.rowsFromFeed({ jobs: [{ id: 1, url: "https://remotive.com/x-1", title, company_name: "A", publication_date: now, job_type: "full_time" }] }, { format: "remotive", type: "Full-time" })[0].type;
+  assert.equal(rm("Software Engineering Intern"), "Internship");
+  assert.equal(rm("Junior Backend Developer"), "New grad");
+  assert.equal(rm("Senior Backend Developer"), "Full-time");
+  const an = (title) => jobs.rowsFromFeed({ data: [{ slug: "s", url: "https://www.arbeitnow.com/jobs/s", title, company_name: "A", created_at: Math.floor(Date.now() / 1000) }] }, { format: "arbeitnow", type: "Full-time" })[0].type;
+  assert.equal(an("Graduate Data Analyst"), "New grad");
+  assert.equal(an("Werkstudent Data"), "Internship");
+  assert.equal(an("Platform Engineer"), "Full-time");
+});
+
+test("categories: data science and analytics are AI/ML/Data; computer science and data centers aren't", () => {
+  const cat = (title, c) => jobs.fromCommunity({ id: 1, title, category: c }, "Full-time").category;
+  assert.equal(cat("Data Scientist Intern"), "AI/ML/Data");
+  assert.equal(cat("Data Science Intern"), "AI/ML/Data");
+  assert.equal(cat("Data Engineer"), "AI/ML/Data");
+  assert.equal(cat("Data Analyst"), "AI/ML/Data");
+  assert.equal(cat("Marketing Analytics Intern"), "AI/ML/Data");
+  assert.equal(cat("Research Scientist"), "AI/ML/Data");
+  assert.equal(cat("Intern", "Data Science, AI & Machine Learning"), "AI/ML/Data");
+  assert.equal(cat("Computer Science Intern"), "Other");
+  assert.equal(cat("Software Engineer Intern, Computer Science"), "Software");
+  assert.equal(cat("Data Center Technician"), "Other");
+  assert.equal(cat("Data Centre Hardware Engineer"), "Hardware");
+  assert.equal(cat("Data Entry Clerk"), "Other");
+});
+
+// The scoring as it was before the role patterns were built once per preferences.
+function oldRelevance(job, prefs = {}) {
+  let s = 0;
+  const title = job.title.toLowerCase();
+  const roles = (prefs.roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
+  if (roles.length) {
+    const hasWord = (w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9])`).test(title);
+    if (roles.some(hasWord)) s += 40;
+    else if (roles.some((r) => r.split(/\s+/).filter((w) => w.length > 2).some(hasWord))) s += 20;
+  } else s += 15;
+  const types = prefs.jobTypes || [];
+  if (!types.length || types.includes(job.type)) s += 15;
+  const cats = prefs.categories || [];
+  if (!cats.length || cats.includes(job.category)) s += 15;
+  const locs = (prefs.locations || []).map((l) => l.toLowerCase().trim()).filter(Boolean);
+  const jobLocs = job.locations.join(" ").toLowerCase();
+  if (!locs.length) s += 10;
+  else if (locs.some((l) => jobLocs.includes(l))) s += 15;
+  if (prefs.remote && (job.remote || /remote/.test(jobLocs))) s += 5;
+  const ageDays = (Date.now() - job.posted) / 86400000;
+  s += Math.max(0, 15 - ageDays / 2);
+  return Math.round(Math.min(100, s));
+}
+
+test("relevance scores the same with its patterns built once", () => {
+  const posted = Date.now() - 40 * 86400000; // past the recency bonus, so a tick can't change it
+  const titles = ["C++ Developer", "Senior C# Engineer", ".NET Developer", "Machine Learning Intern", "AI Engineer", "Maintenance Technician", "HTML Email Developer", "Data Scientist, ML", "Product Manager"];
+  const prefSets = [
+    {},
+    { roles: [] },
+    { roles: ["  ", ""] },
+    { roles: ["C++", "C#", ".NET"] },
+    { roles: ["Machine Learning Engineer", "AI"], jobTypes: ["Internship"], categories: ["AI/ML/Data"], locations: ["San Francisco"], remote: true },
+    { roles: ["data scientist"], locations: ["nyc", "remote"] },
+  ];
+  for (const prefs of prefSets) for (const title of titles) {
+    const job = { title, locations: ["San Francisco, CA", "Remote"], posted, type: "Internship", category: "Software", remote: false };
+    assert.equal(jobs.relevance(job, prefs), oldRelevance(job, prefs), `${title} / ${JSON.stringify(prefs)}`);
+  }
+  // Roles changed in place on the same object are picked up.
+  const prefs = { roles: ["AI"] };
+  const job = { title: "Product Manager", locations: [], posted, type: "", category: "" };
+  const before = jobs.relevance(job, prefs);
+  prefs.roles = ["Product Manager"];
+  assert.equal(jobs.relevance(job, prefs), before + 40);
+});
+
+test("CSV cells: a formula after spaces is caught too", async () => {
+  const { csvCell, CSV_BOM } = await import("../src/lib/csv.js");
+  assert.equal(csvCell("  =1+1"), `"'  =1+1"`);
+  assert.equal(csvCell("\n-2"), `"'\n-2"`);
+  assert.equal(csvCell("Café Müller"), `"Café Müller"`);
+  assert.equal(csvCell("a=b"), `"a=b"`);
+  assert.equal(CSV_BOM, "\uFEFF");
+});

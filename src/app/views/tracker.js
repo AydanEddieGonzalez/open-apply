@@ -2,7 +2,7 @@
 // and Flow: where applications went), a pipeline summary on top, and a drawer per job with notes.
 
 import { h, icon, companyLogo, fmtDate, timeAgo, send, toast, modal, field, tempObjectUrl, pageTitle, downloadBase64, checkEmailButton } from "../ui.js";
-import { trackerCsv } from "../../lib/csv.js";
+import { trackerCsv, CSV_BOM } from "../../lib/csv.js";
 import { store } from "../app.js";
 import { slug } from "./home.js";
 import { STAGES, pipelineStats, flowData } from "../../lib/tracker.js";
@@ -643,6 +643,6 @@ function addJob() {
 }
 
 function exportCsv() {
-  const blob = new Blob([trackerCsv(store.tracker)], { type: "text/csv" });
+  const blob = new Blob([CSV_BOM, trackerCsv(store.tracker)], { type: "text/csv;charset=utf-8" });
   h("a", { href: tempObjectUrl(blob), download: "openapply-tracker.csv" }).click();
 }

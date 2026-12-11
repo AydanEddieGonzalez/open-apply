@@ -2,11 +2,14 @@
 
 const COLS = ["company", "title", "status", "location", "url", "createdAt", "appliedAt", "notes"];
 
-// Job titles and company names come from web pages. A cell starting with = + - @ would run as a
-// formula when the file is opened in Excel or Sheets, so it gets a leading apostrophe.
+// The downloads start with a UTF-8 byte order mark, or Excel garbles accents and other non-ASCII.
+export const CSV_BOM = "\uFEFF";
+
+// Job titles and company names come from web pages. A cell starting with = + - @ (after any spaces)
+// would run as a formula when the file is opened in Excel or Sheets, so it gets a leading apostrophe.
 export function csvCell(v) {
   let s = String(v ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (/^(\s*[=+\-@]|[\t\r])/.test(s)) s = "'" + s;
   return `"${s.replace(/"/g, '""')}"`;
 }
 

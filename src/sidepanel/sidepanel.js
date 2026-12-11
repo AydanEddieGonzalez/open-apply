@@ -921,7 +921,7 @@ async function renderTracker() {
 
 $("tracker-csv").onclick = async () => {
   const list = await send("getTracker");
-  const blob = new Blob([trackerCsv(list)], { type: "text/csv" });
+  const blob = new Blob(["\uFEFF", trackerCsv(list)], { type: "text/csv;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = "openapply-tracker.csv";

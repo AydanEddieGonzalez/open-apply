@@ -16,6 +16,9 @@ const entryFor = (url) => store.tracker.find((a) => jobKey(a.url) === jobKey(url
 
 // ---------- HTML cleanup ----------
 const ALLOWED = new Set(["P", "UL", "OL", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "STRONG", "B", "EM", "I", "BR", "A", "SPAN", "DIV", "U"]);
+// Dropped with everything inside (the rest of the unknown tags keep their text). Compared upper-cased:
+// an <svg> or <math> in an HTML page has a lowercase tagName.
+const DROPPED = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "SVG", "MATH", "IMG", "FORM", "NOSCRIPT", "TEMPLATE", "BUTTON", "SELECT", "TEXTAREA", "INPUT", "CANVAS", "VIDEO", "AUDIO"]);
 
 // Third-party HTML: rebuild it with an allowlist of tags and only http(s) links.
 function sanitize(html) {
@@ -24,11 +27,12 @@ function sanitize(html) {
     for (const c of node.childNodes) {
       if (c.nodeType === 3) out.append(c.textContent);
       else if (c.nodeType === 1) {
-        if (!ALLOWED.has(c.tagName)) {
-          if (!["SCRIPT", "STYLE", "IFRAME", "OBJECT", "SVG", "IMG", "FORM"].includes(c.tagName)) walk(c, out);
+        const name = c.tagName.toUpperCase();
+        if (!ALLOWED.has(name)) {
+          if (!DROPPED.has(name)) walk(c, out);
           continue;
         }
-        const tag = /^H[1-2]$/.test(c.tagName) ? "h3" : /^H[3-6]$/.test(c.tagName) ? "h4" : c.tagName.toLowerCase();
+        const tag = /^H[1-2]$/.test(name) ? "h3" : /^H[3-6]$/.test(name) ? "h4" : name.toLowerCase();
         const el = document.createElement(tag);
         if (tag === "a") {
           const href = c.getAttribute("href") || "";
@@ -259,7 +263,10 @@ export function renderJobDetail(job, { onHide } = {}) {
 
 function sidebar(job, text) {
   const profile = store.profile;
-  const out = [fitSection(job, text)].filter(Boolean);
+  // One request for this job's saved resume, letter, and fit score, shared by the parts below.
+  const artifacts = send("getArtifacts", { url: job.url });
+  artifacts.catch(() => {});
+  const out = [fitSection(job, text, artifacts)].filter(Boolean);
 
   // Requirements at a Glance
   const level = experienceLevel(job);
@@ -314,7 +321,7 @@ function sidebar(job, text) {
       )
     )
   );
-  send("getArtifacts", { url: job.url }).then((art) => art.tailoredText && showTailored(tailorBox, art, job)).catch(() => {});
+  artifacts.then((art) => art.tailoredText && showTailored(tailorBox, art, job)).catch(() => {});
 
   // AI tools
   // The letter is saved for this job (Documents, and autofill uploads it), not downloaded: the
@@ -333,7 +340,7 @@ function sidebar(job, text) {
       },
     });
   out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn, coverBox)));
-  send("getArtifacts", { url: job.url }).then((art) => art.coverLetterPdf && showCover(coverBox, art, job)).catch(() => {});
+  artifacts.then((art) => art.coverLetterPdf && showCover(coverBox, art, job)).catch(() => {});
   return out;
 }
 
@@ -374,7 +381,7 @@ function showTailored(box, art, job) {
 // The AI call waits for a short dwell so flicking through Matches doesn't spend a call per job.
 const FIT_DWELL_MS = 900;
 
-function fitSection(job, text) {
+function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url })) {
   const profile = store.profile;
   const s = store.settings;
   const box = h("div", { class: "fit-box", "aria-live": "polite" });
@@ -399,7 +406,7 @@ function fitSection(job, text) {
         else box.replaceChildren(h("p", { class: "muted small" }, e.message));
       });
   // A saved AI score shows immediately; otherwise wait out the dwell, then score.
-  send("getArtifacts", { url: job.url })
+  artifacts
     .then((art) => {
       if (art.match?.score != null && box.isConnected) {
         showFit(box, art.match);
