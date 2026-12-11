@@ -29,7 +29,8 @@ import { completeJSON, complete } from "./lib/llm.js";
 import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
 import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName } from "./lib/pdf.js";
-import { detectResumeFont } from "./lib/fonts.js";
+import { detectResumeFont, fontSignature } from "./lib/fonts.js";
+import { pruneJobArtifacts } from "./lib/storage.js";
 import { resumeHash, resumeBodyHash } from "./lib/fit.js";
 import { cleanTailoredResume, resumeHead, withResumeHead, hasStructuredResume } from "./lib/resume.js";
 import { tailorEntries, lockedResume, cvEntries, cvResume, cvHash } from "./lib/tailor.js";
@@ -62,12 +63,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   await setupPanels();
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
   removeSensitiveAnswers();
+  pruneJobArtifacts().catch(() => {});
   backfillGuideUsage().catch(() => {});
   resumeInboxCheck();
 });
 chrome.runtime.onStartup.addListener(() => {
   setupPanels();
   removeSensitiveAnswers();
+  pruneJobArtifacts().catch(() => {});
   resumeInboxCheck();
 });
 
@@ -262,8 +265,14 @@ const handlers = {
     const settings = await getSettings();
     return isExtensionPage(sender) ? settings : { ...settings, keys: {} };
   },
-  async getProfile() {
-    return getProfile();
+  // Likewise the profile: a web page gets it without the resume PDF (megabytes of base64; the form's
+  // file comes through getResumeFile), the CV, and the saved answers (read through savedAnswers),
+  // none of which a content script reads.
+  async getProfile(_msg, sender) {
+    const profile = await getProfile();
+    if (isExtensionPage(sender)) return profile;
+    const { resumePdf, cv, answers, ...rest } = profile;
+    return rest;
   },
   async testKey() {
     const settings = await getSettings();
@@ -1501,13 +1510,23 @@ function jobNames(job) {
 }
 
 // The font family of the user's uploaded resume, so the PDFs OpenApply makes match it.
-// Cached for the current default resume (detection inflates the PDF's object streams).
+// Cached for the current default resume (detection inflates the PDF's object streams): in memory,
+// and in storage ("resumeFont": { family, sig }) since the service worker's memory goes after every
+// idle spell. sig is fontSignature(base64), so a new resume is detected again.
 let fontCache = { base64: null, family: "helvetica" };
-async function resumeFont(profile) {
+export async function resumeFont(profile) {
   const base64 = profile.resumePdf?.base64;
   if (!base64) return "helvetica";
-  if (fontCache.base64 !== base64) fontCache = { base64, family: (await detectResumeFont(base64)).family };
-  return fontCache.family;
+  if (fontCache.base64 === base64) return fontCache.family;
+  const sig = fontSignature(base64);
+  const { resumeFont: saved } = await chrome.storage.local.get("resumeFont");
+  let family = saved?.sig === sig ? saved.family : null;
+  if (!family) {
+    family = (await detectResumeFont(base64)).family;
+    await chrome.storage.local.set({ resumeFont: { family, sig } }).catch(() => {});
+  }
+  fontCache = { base64, family };
+  return family;
 }
 
 // The web page a content script is running on (its frame's URL), or "" for anything else.

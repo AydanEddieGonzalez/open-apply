@@ -93,6 +93,36 @@ beforeEach(() => {
 
 const items = (...urls) => urls.map((url) => ({ url, status: "pending" }));
 
+test("a web page gets the profile without the resume PDF, the CV, or saved answers; OpenApply's pages get it all", async () => {
+  store.profile = { firstName: "Jo", email: "jo@example.com", resumePdf: { name: "r.pdf", base64: "QUJD" }, cv: { experience: [{ title: "x" }] }, answers: [{ question: "q", answer: "a" }] };
+  const page = await send({ type: "getProfile" }, { tab: { id: 3 }, url: "https://boards.greenhouse.io/acme/jobs/1" });
+  assert.equal(page.firstName, "Jo");
+  assert.equal(page.email, "jo@example.com");
+  assert.ok(!("resumePdf" in page) && !("cv" in page) && !("answers" in page));
+  const panel = await send({ type: "getProfile" }, { url: "chrome-extension://x/src/sidepanel/sidepanel.html?tabId=3" });
+  assert.equal(panel.resumePdf.base64, "QUJD");
+  assert.equal(panel.cv.experience.length, 1);
+  assert.equal(panel.answers.length, 1);
+});
+
+test("the resume's font is saved with a signature of the PDF and read back after a restart", async () => {
+  const { resumeToPdf, bytesToBase64 } = await import("../src/lib/pdf.js");
+  const { fontSignature } = await import("../src/lib/fonts.js");
+  const times = bytesToBase64(resumeToPdf("Jo Doe\n## Experience\n- Did things", { font: "times" }));
+  assert.equal(await bg.resumeFont({ resumePdf: { base64: times } }), "times");
+  assert.deepEqual(store.resumeFont, { family: "times", sig: fontSignature(times) });
+  // A worker that just started has no memory of it: the saved family is used, no detection.
+  const courier = bytesToBase64(resumeToPdf("Jo Doe\n## Experience\n- Did other things", { font: "courier" }));
+  store.resumeFont = { family: "times", sig: fontSignature(courier) };
+  assert.equal(await bg.resumeFont({ resumePdf: { base64: courier } }), "times", "read from storage");
+  // A different resume (no matching signature) is detected again.
+  store.resumeFont = { family: "times", sig: "0:0" };
+  const helv = bytesToBase64(resumeToPdf("Jo Doe\n## Experience\n- Third", { font: "helvetica" }));
+  assert.equal(await bg.resumeFont({ resumePdf: { base64: helv } }), "helvetica");
+  assert.equal(store.resumeFont.sig, fontSignature(helv));
+  assert.equal(await bg.resumeFont({}), "helvetica", "no resume");
+});
+
 test("#11 removing a queue item keeps the current job pointer right", async () => {
   store.queue = { items: items("https://a.co/1", "https://a.co/2", "https://a.co/3"), running: false, currentIndex: -1, tabId: null };
   await send({ type: "queueStart" });

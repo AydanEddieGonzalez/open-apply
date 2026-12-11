@@ -4,7 +4,7 @@
 
 import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64, setChildren } from "../ui.js";
 import { store } from "../app.js";
-import { jobKey, setHiddenJobs } from "../../lib/storage.js";
+import { jobKey, updateHiddenJobs } from "../../lib/storage.js";
 import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
 import { quickFit, degreeOk } from "../../lib/fit.js";
@@ -156,8 +156,7 @@ export function renderJobDetail(job, { onHide } = {}) {
         onClick: async () => {
           // A role posted several times is hidden whole: every opening, not just the one showing.
           const ids = (job.openings || [job]).map((j) => j.id);
-          store.hidden = [...new Set([...store.hidden, ...ids])];
-          await setHiddenJobs(store.hidden);
+          store.hidden = await updateHiddenJobs((hidden) => [...new Set([...hidden, ...ids])]);
           toast(ids.length > 1 ? `Hidden, with its ${ids.length} openings. You won't see this job again.` : "Hidden. You won't see this job again.");
           onHide?.();
         },
