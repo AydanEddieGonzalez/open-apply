@@ -12,7 +12,7 @@ Open-source job application copilot: autofill, AI resume tailoring, cover letter
 
 ## Full description
 
-OpenApply fills in job applications for you, tailors your resume to each job, and keeps track of where you applied. It's free and open source, and the AI runs on your own Anthropic, OpenAI, or Google Gemini key, so there's no subscription and no account.
+OpenApply fills in job applications for you, tailors your resume to each job, and keeps track of where you applied. It's free and open source, and the AI runs on your own Anthropic, OpenAI, or Google Gemini key, so there's no subscription and no account. No key yet? On computers that support it, OpenApply can use the AI built into Chrome instead, for free and on your computer (less accurate than a key).
 
 What it does:
 • Autofill: name, contact details, links, education, work history, work authorization, and voluntary self-identification questions, filled from your profile.

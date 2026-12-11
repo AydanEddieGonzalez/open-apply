@@ -56,6 +56,11 @@ src/lib/keywords.js        skill dictionary + keywordMatch() for "X out of Y key
 src/lib/logos.js           company logo tiles: domain from the posting link or a name guess, DuckDuckGo icons, initials fallback
 src/lib/alerts.js          job alerts (pure): newAlertJobs (followed + role matches, unseen, not applied/hidden), alertText, nextSeen, forYouList (Matches' For you list)
 tests/alerts.test.mjs      job alert rules and notification text
+src/lib/localai.js         Chrome's built-in model (no key): localAvailability, localComplete, TOO_LONG, NOTE; llm.js aiBackend picks it
+src/lib/pdftext.js         a PDF's text without AI (no-key resume import): pdfText, readable, resumeParts, mergeParsedParts
+src/app/local-ai-ui.js     the "less accurate" note (localNote) and Settings' Turn on box (localAiBox), plain DOM for dashboard + side panel
+tests/localai.test.mjs     backend choice, the built-in backend (fake LanguageModel), too long, search/files need a key
+tests/pdftext.test.mjs     PDF text: our own PDFs, ToUnicode + compressed streams, spacing, image-only, resume parts
 src/lib/fit.js             quickFit(): instant local fit score (no AI); the AI score (matchScore, fast model, cached per job) replaces it
 src/lib/resume.js          structured resume sections -> resumeText (the ## / ### format pdf.js renders); syncDerived(); entryLines(); sectionsFromParsed()
 src/lib/tailor.js          tailoring (pure): structure-locked bullets (tailorEntries, applyBullets, lockedResume) and the CV build that fills exactly one page (cvEntries, cvResume, cvHash)
@@ -236,6 +241,40 @@ On by default (`settings.jobAlerts`, Settings → Behavior). Design: `docs/super
 - **One check at a time:** a module-level promise makes overlapping calls share one check.
 - **The notification:** one per check, id `jobAlerts` (`alertText`), with buttons See jobs (opens or focuses `#matches`) and Turn off (sets `jobAlerts: false` and clears `seen`).
 - **New in Matches:** alerted ids go to `jobAlerts.fresh`. Matches reads them once per visit, puts them first with a "New" tag (`forYouList`; they skip the job type / category filters, so a followed company's alert always leads to its job), and clears the stored list once For you has drawn.
+
+### No-key AI (Chrome's built-in model)
+Design: `docs/superpowers/specs/2026-12-11-no-key-ai-design.md`.
+
+**Backend choice.** Without a key for the chosen provider, `complete()` (llm.js) uses Chrome's built-in model, Gemini Nano via the Prompt API's `LanguageModel` (`localai.js`).
+- `aiBackend(settings)` returns "key", "chrome" (no key and `availability()` is "available"), or null (today's "No API key set" error). A keyed call never touches `LanguageModel`.
+- The background service worker calls it directly: `LanguageModel` is defined there (spike, Chromium 159). Chrome's docs say "not in Web Workers", so an offscreen document is the fallback if a real Chrome differs.
+- One session per call, destroyed after. The system prompt goes in as `initialPrompts`, and JSON calls pass `responseConstraint: { type: "object" }`.
+- `measureContextUsage` past the room left fails with `TOO_LONG`.
+- `webSearch` and `files` fail with "needs an API key".
+
+**The download** needs a click on a page (Chrome's rule): Settings → AI provider shows `localAiBox` (local-ai-ui.js) when there's no key, with Turn on and download progress. Pages record the state as `aiLocal` in chrome.storage.local (`getAiLocal` / `setAiLocal`); the dashboard and the side panel read it to treat "available" like a key (import gates, the setup warning, the `local-ai` reminder, the setup checklist).
+
+**Labeling.** Results record `madeBy: "chrome"`:
+- `tailoredMadeBy` and `coverLetterMadeBy` on artifacts;
+- `match.madeBy`, which is redone once a key exists;
+- outreach drafts;
+- `answerQuestions`' reply.
+
+Views show `localNote()`: "Made with Chrome's built-in AI, which is less accurate than an API key." plus Add a key.
+
+**Owner's rules:**
+- Automatic AI stays key-only. Web pages' `getSettings` carries `hasKey` (never the key), and autofill's auto-tailor needs it. `autoFitScore`'s gates check the key.
+- Autopilot never auto-submits a job whose answers came from the built-in model. `OA.markLocalAI(job)` sets a flag in the tab's sessionStorage, which outlives a multi-step form's steps. `localHold` in fillPage adds "Check the AI answers: made without an API key" and skips the Submit click.
+- Inbox check's job moves stay key-only.
+
+**Resume import without a key:** `pdftext.js` reads the PDF's text, then `parseResumeTextPrompt` runs on the built-in model.
+- `pdfText` handles FlateDecode and object streams, Tj/TJ/'/", and ToUnicode bfchar/bfrange, with WinAnsi otherwise.
+- Fewer than 200 letters gives `UNREADABLE`.
+- A resume too long for the model is sorted in parts (`resumeParts`, then `mergeParsedParts`).
+
+e2e fakes `LanguageModel` in the service worker: a no-key queue run with auto-submit on answers the question, stops for review, doesn't tailor, and the panel shows the note.
+
+**Not verified yet:** a real download and prompt on a real Chrome. Check by hand once.
 
 ### Inbox check
 Opt-in (Settings -> Inbox check, `settings.inboxCheck`). It reads Gmail through the browser's own login: `fetch` with `credentials: "include"` from the service worker to `mail.google.com/mail/u/N/feed/atom` (unread list) and, only for entries matched to a tracked company, the print view (`?ui=2&view=pt&th=ID`). It needs the optional host permission `https://mail.google.com/*`; `checkInbox()` in `background.js` verifies it before every run (no permission means `lastCheck` says "Allow Gmail access in Settings."). An hourly `inboxCheck` alarm runs it, with a catch-up on startup. Home and Tracker have a **Check email** button (`checkEmailButton` in ui.js) that runs it now (`inboxCheckNow`) and toasts what it found. With Inbox check off, the button goes to `#profile/settings/inbox` instead, since the Gmail permission can only be granted from Settings' toggle. Only matched emails reach the AI: an ATS sender plus the company name, or a sender on the company's domain plus a hiring signal in the subject, snippet, or sender address (`hasHiringSignal`). The print view must name the entry's subject or sender (else it's a sign-in page and is skipped); the newest 4000 chars plus the feed snippet go via `inboxReplyPrompt` (fast model; the email is untrusted data). The AI must name the job's exact url. The move is decided again on the fresh entry inside the tracker lock (`applyTrackerChange`). Network/HTTP AI errors leave the email unprocessed for the next check; a bad answer marks it processed. Moves are only forward or to Rejected, only on `confidence: "high"`, never from Accepted, Archived, or Rejected. Each move adds an `aiChecks` entry and an `ai: true` history entry; `inboxUndo` pops it and marks that history entry `undone: true`, which `jobPath` skips. These Gmail endpoints are unofficial and for personal accounts, so every failure is soft (a `lastCheck` message, never a crash). Read-only: nothing is written to Gmail and no email bodies are stored. Gmail uses Trusted Types, so never parse its HTML with `DOMParser` or `innerHTML`. e2e loads a temp copy of the extension with the permission in `host_permissions`, since a headless run can't click the grant.
