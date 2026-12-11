@@ -831,3 +831,94 @@ test("Workday skills: a Pause stops the list between skills", async () => {
   assert.equal(res.added, 2);
   assert.match(res.report, /paused/i);
 });
+
+// A minimal input for collectFields: no label DOM (OA.labelFor is stubbed), always shown.
+const fakeInput = (o = {}) => ({
+  tagName: "INPUT", type: "text", name: "", id: "", value: "", dataset: {}, disabled: false, readOnly: false, required: false,
+  tabIndex: 0, isConnected: true, checked: false, closest: () => null, getAttribute: (k) => o.attrs?.[k] ?? null, ...o,
+});
+const withFakeLabels = (labels, fn) => {
+  const { labelFor, isVisible } = OA;
+  globalThis.CSS ||= { escape: (s) => s };
+  OA.labelFor = (el) => labels.get(el) || "";
+  OA.isVisible = () => true;
+  try {
+    return fn();
+  } finally {
+    Object.assign(OA, { labelFor, isVisible });
+  }
+};
+
+test("radio groups: one field per name, and the group is looked up once per name", () => {
+  const box = { contains: () => true, querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null, previousElementSibling: null, parentElement: null };
+  const radios = (name, n) => Array.from({ length: n }, (_, i) => fakeInput({ type: "radio", name, value: `${name}${i}`, parentElement: box }));
+  const a = radios("a", 30);
+  const b = radios("b", 2);
+  const all = [...a, ...b];
+  let lookups = 0;
+  const root = {
+    querySelectorAll: (sel) => {
+      if (sel === "input, textarea, select") return all;
+      lookups++;
+      const name = sel.match(/name="([^"]+)"/)?.[1];
+      return all.filter((e) => e.name === name);
+    },
+  };
+  const fields = withFakeLabels(new Map(), () => OA.collectFields(root));
+  assert.equal(fields.length, 2);
+  assert.deepEqual(fields.map((f) => f.options.length), [30, 2]);
+  assert.equal(fields[0].els.length, 30);
+  assert.equal(lookups, 2, "not once per radio");
+});
+
+test("a required read-only date picker box is collected and flagged, never typed into", async () => {
+  const date = fakeInput({ readOnly: true, required: true, name: "start_date", placeholder: "MM/DD/YYYY" });
+  const optional = fakeInput({ readOnly: true, name: "birthDate" });
+  const plain = fakeInput({ readOnly: true, required: true, name: "candidate_code" });
+  const combo = fakeInput({ readOnly: true, required: true, name: "date_pick", attrs: { role: "combobox" } });
+  const root = { querySelectorAll: () => [date, optional, plain, combo] };
+  const labels = new Map([[date, "Start date *"], [optional, "Date of birth"], [plain, "Reference code *"], [combo, "Date *"]]);
+  const fields = withFakeLabels(labels, () => OA.collectFields(root));
+  assert.equal(fields.length, 1, "only the required date box; other read-only boxes stay out");
+  const f = fields[0];
+  assert.equal(f.el, date);
+  assert.equal(f.readOnly, true);
+  assert.equal(OA.needsUser(f), true, "flagged for the user while empty");
+  assert.equal(await OA.applyValue(f, "01/02/2027"), false);
+  assert.equal(date.value, "", "nothing typed into it");
+  date.value = "01/02/2027"; // the user picked it from the calendar
+  assert.equal(OA.needsUser(f), false);
+});
+
+test("roughFieldCount counts fields and widgets, and walks shadow roots only when the page has too few", () => {
+  let walked = 0;
+  const shadow = { querySelectorAll: (sel) => (sel === "*" ? [] : [{}, {}]) };
+  const host = { shadowRoot: shadow, tagName: "X-FORM" };
+  const page = (n) => ({ querySelectorAll: (sel) => (sel === "*" ? (walked++, [host]) : Array.from({ length: n }, () => ({}))) });
+  assert.equal(OA.roughFieldCount(page(3), 2), 3);
+  assert.equal(walked, 0, "enough on the page: no walk");
+  assert.equal(OA.roughFieldCount(page(0), 2), 2);
+  assert.equal(walked, 1);
+  let collected = 0;
+  assert.equal(OA.hasFields(() => (collected++, [1, 2]), 2, { querySelectorAll: () => [] }), false);
+  assert.equal(collected, 0, "the full collection never runs on a page with no fields");
+  assert.equal(OA.hasFields(() => (collected++, [1, 2]), 2, page(2)), true);
+  assert.equal(collected, 1);
+});
+
+test("eligibility rules follow the profile's authCountry; 'us' isn't the US", () => {
+  const ca = { ...P, authCountry: "Canada" };
+  assert.equal(rule("Are you legally authorized to work in Canada?", ca), "Yes");
+  assert.equal(rule("Will you require sponsorship to work in Canada?", ca), "No");
+  assert.equal(rule("Are you legally authorized to work in the United States?", ca), undefined);
+  assert.equal(rule("Do you need visa sponsorship to work in the U.S.?", ca), undefined);
+  assert.equal(rule("Are you legally authorized to work for us?", ca), "Yes", "no country named");
+  assert.equal(rule("Are you authorized to work in the u.s.?", ca), undefined);
+  assert.equal(rule("Are you authorized to work in the usa?", ca), undefined);
+  assert.equal(rule("Are you legally authorized to work for us?", P), "Yes");
+  assert.equal(rule("Will you need us to sponsor you to work in Canada?", { ...P }), undefined, "a US profile, a Canadian question");
+  assert.equal(rule("Are you authorized to work in Kenya?", { ...P, authCountry: "Kenya" }), "Yes");
+  assert.equal(rule("Are you authorized to work in Ghana?", { ...P, authCountry: "Ghana" }), "Yes", "a country not in the list, by its name");
+  assert.equal(rule("Are you authorized to work in the United States?", { ...P, authCountry: "Ghana" }), undefined);
+  assert.equal(rule("Are you authorized to work in the USA?", { ...P, authCountry: "USA" }), "Yes");
+});

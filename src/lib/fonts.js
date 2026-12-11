@@ -112,3 +112,16 @@ function flagsFamily(text, raw) {
   if (f & 2) return "times";
   return "helvetica";
 }
+
+// A cheap stand-in for "the same PDF" (the detected family is saved with it): the base64's length
+// plus an FNV-1a hash of its first and last 4 KB. Hashing all of it would cost about what detection saves.
+export function fontSignature(base64 = "") {
+  const s = String(base64);
+  const part = s.length > 8192 ? s.slice(0, 4096) + s.slice(-4096) : s;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < part.length; i++) {
+    h ^= part.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return s.length + ":" + h.toString(16);
+}

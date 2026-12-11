@@ -214,6 +214,9 @@ test("a sign-in page instead of the email never reaches the AI", async () => {
 });
 
 test("an AI provider error leaves the email for the next check", async () => {
+  const { retryConfig } = await import("../src/lib/llm.js");
+  const delays = retryConfig.delays;
+  retryConfig.delays = [1, 1];
   aiResponse = () => ({ ok: false, status: 401, json: async () => ({ error: { message: "invalid x-api-key" } }) });
   let last = await run();
   assert.equal(last.error, "Couldn't sort a reply with AI this time.");
@@ -229,8 +232,9 @@ test("an AI provider error leaves the email for the next check", async () => {
   aiResponse = null;
   last = await run();
   assert.equal(last.moved, 1);
-  assert.equal(aiCalls, 3);
+  assert.equal(aiCalls, 5, "the dropped connection was tried 3 times");
   assert.ok((await getInboxState()).processed.includes(ACME_ID));
+  retryConfig.delays = delays;
 });
 
 test("an answer in the wrong shape is marked processed", async () => {

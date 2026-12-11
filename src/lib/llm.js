@@ -266,27 +266,51 @@ export function geminiFastThinking(model) {
 }
 
 // fetch with a time limit (a hung request would leave autofill stuck on "filling…") and a couple
-// of retries when the provider is rate limited or overloaded.
-const TIMEOUT_MS = 120000;
+// of retries when the provider is rate limited or overloaded, or the network dropped the request.
+// The time limit covers reading the answer too: a body that stops arriving times out the same way.
 const RETRY_STATUS = new Set([429, 500, 502, 503, 529]);
-export const retryConfig = { delays: [2000, 5000] }; // ms; exported so tests can shorten them
+export const retryConfig = { delays: [2000, 5000], timeoutMs: 120000 }; // ms; exported so tests can shorten them
+const timedOut = () => new LLMError(`The AI didn't answer within ${retryConfig.timeoutMs / 1000} seconds. Try again.`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Returns the response with its JSON body already read (res.json() gives it, or the read's error).
 async function fetchWithRetry(url, init) {
   for (let attempt = 0; ; attempt++) {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-    let res;
+    const timer = setTimeout(() => ctl.abort(), retryConfig.timeoutMs);
+    let wait = 0;
     try {
-      res = await fetch(url, { ...init, signal: ctl.signal });
-    } catch (e) {
-      if (e.name === "AbortError") throw new LLMError(`The AI didn't answer within ${TIMEOUT_MS / 1000} seconds. Try again.`);
-      throw e;
+      let res;
+      try {
+        res = await fetch(url, { ...init, signal: ctl.signal });
+      } catch (e) {
+        if (e?.name === "AbortError") throw timedOut();
+        // "Failed to fetch": the connection dropped or never opened. Worth the same retries.
+        if (!(e instanceof TypeError) || attempt >= retryConfig.delays.length) throw e;
+        wait = retryConfig.delays[attempt];
+      }
+      if (res) {
+        if (!RETRY_STATUS.has(res.status) || attempt >= retryConfig.delays.length) {
+          let body;
+          let failed = null;
+          try {
+            body = await res.json();
+          } catch (e) {
+            if (e?.name === "AbortError") throw timedOut();
+            failed = e;
+          }
+          return { ok: res.ok, status: res.status, headers: res.headers, json: async () => { if (failed) throw failed; return body; } };
+        }
+        const after = Number(res.headers?.get?.("retry-after")) * 1000;
+        wait = Math.min(after || retryConfig.delays[attempt], 10000);
+        try {
+          res.body?.cancel?.()?.catch?.(() => {});
+        } catch {}
+      }
     } finally {
       clearTimeout(timer);
     }
-    if (!RETRY_STATUS.has(res.status) || attempt >= retryConfig.delays.length) return res;
-    const after = Number(res.headers?.get?.("retry-after")) * 1000;
-    await new Promise((r) => setTimeout(r, Math.min(after || retryConfig.delays[attempt], 10000)));
+    await sleep(wait);
   }
 }
 

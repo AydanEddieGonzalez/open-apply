@@ -104,25 +104,33 @@ const CJK_RANGES = [
 ];
 export const isCJK = (code) => CJK_RANGES.some(([a, b]) => code >= a && code <= b);
 
-// Text for the page: WinAnsi bytes as single characters, CJK characters kept as themselves (above 0xFF).
+// One character for the page: WinAnsi bytes as single characters, CJK characters kept as themselves
+// (above 0xFF). null when the standard fonts can't draw it (Cyrillic, Greek, Arabic, Hebrew...).
+function winAnsiChar(ch) {
+  const code = ch.codePointAt(0);
+  if (WIN_ANSI[ch] !== undefined) return String.fromCharCode(WIN_ANSI[ch]);
+  if (code >= 32 && code <= 126) return ch;
+  if (code >= 0xa0 && code <= 0xff) return ch; // Latin-1 (é, ñ, á...) maps 1:1 in WinAnsi
+  if (code === 9) return " ";
+  if (isCJK(code)) return ch;
+  if (TRANSLIT[ch] !== undefined) return TRANSLIT[ch];
+  if (code < 32) return ""; // other control characters (e.g. form feeds from PDF text)
+  // Strip accents from anything else; what's left over can't be drawn.
+  const base = ch.normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return base.length === 1 && base.charCodeAt(0) < 127 ? base : null;
+}
+
 function toWinAnsi(str) {
   let out = "";
-  for (const ch of str.normalize("NFC")) {
-    const code = ch.codePointAt(0);
-    if (WIN_ANSI[ch] !== undefined) out += String.fromCharCode(WIN_ANSI[ch]);
-    else if (code >= 32 && code <= 126) out += ch;
-    else if (code >= 0xa0 && code <= 0xff) out += ch; // Latin-1 (é, ñ, á...) maps 1:1 in WinAnsi
-    else if (code === 9) out += " ";
-    else if (isCJK(code)) out += ch;
-    else if (TRANSLIT[ch] !== undefined) out += TRANSLIT[ch];
-    else if (code < 32) continue; // other control characters (e.g. form feeds from PDF text)
-    else {
-      // Strip accents from anything else, then fall back to "?"
-      const base = ch.normalize("NFD").replace(/[̀-ͯ]/g, "");
-      out += base.length === 1 && base.charCodeAt(0) < 127 ? base : "?";
-    }
-  }
+  for (const ch of str.normalize("NFC")) out += winAnsiChar(ch) ?? "?";
   return out;
+}
+
+// How many characters of text would print as "?" (a name in Cyrillic or Greek, say).
+export function unrenderableChars(text) {
+  let n = 0;
+  for (const ch of String(text || "").normalize("NFC")) if (winAnsiChar(ch) === null) n++;
+  return n;
 }
 
 function charWidth(c, bold, font) {

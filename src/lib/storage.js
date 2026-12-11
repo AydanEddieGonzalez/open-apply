@@ -92,6 +92,7 @@ export const DEFAULT_PROFILE = {
   gpa: "",
   currentCompany: "",
   currentTitle: "",
+  authCountry: "United States", // the country workAuthorized and needsSponsorship are about
   workAuthorized: "Yes",
   over18: "", // "" = not set: an age question is left for the user
   needsSponsorship: "No",
@@ -190,11 +191,27 @@ export function updateProfile(fn) {
   return withLock("profile", async () => {
     // Nothing is written when nothing changed: a write of an older copy could undo a change made meanwhile.
     const current = await getProfile();
-    const before = JSON.stringify(current);
+    const before = profileState(current);
     const next = await fn(current);
-    if (JSON.stringify(next) !== before) await chrome.storage.local.set({ profile: next });
+    if (!sameProfileState(profileState(next), before)) await chrome.storage.local.set({ profile: next });
     return next;
   });
+}
+
+// The change check, without stringifying the resume PDF (megabytes of base64) twice per update:
+// the rest of the profile as text, and the PDF's own fields kept aside, compared one by one (the
+// same base64 string is the same reference, so an unchanged PDF costs nothing). Same answer as
+// comparing the whole profile's JSON.
+function profileState(p) {
+  const { resumePdf, ...rest } = p || {};
+  return { rest: JSON.stringify(rest), pdf: resumePdf && typeof resumePdf === "object" ? { ...resumePdf } : resumePdf };
+}
+function sameProfileState(a, b) {
+  if (a.rest !== b.rest) return false;
+  if (!a.pdf || !b.pdf || typeof a.pdf !== "object" || typeof b.pdf !== "object") return JSON.stringify(a.pdf) === JSON.stringify(b.pdf);
+  const ka = Object.keys(a.pdf);
+  const kb = Object.keys(b.pdf);
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && (a.pdf[k] === b.pdf[k] || JSON.stringify(a.pdf[k]) === JSON.stringify(b.pdf[k])));
 }
 
 // ---- Per-job artifacts (tailored resume, cover letter), keyed by job key ----
@@ -299,6 +316,49 @@ export async function getAllJobArtifacts() {
   return out;
 }
 
+// Per-job records pile up (one per posting opened, tailored, or scored), so old ones go: a record
+// is removed when its job is neither tracked nor in the queue and it hasn't changed in 45 days.
+// A record with no updatedAt is kept (every save sets one). Returns the removed keys.
+export const JOB_RECORD_DAYS = 45;
+export async function pruneJobArtifacts({ now = Date.now() } = {}) {
+  const area = chrome.storage.local;
+  let keys;
+  let records = null;
+  if (typeof area.getKeys === "function") keys = (await area.getKeys()).filter((k) => k.startsWith("job:"));
+  else {
+    const all = await area.get(null);
+    records = Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("job:")));
+    keys = Object.keys(records);
+  }
+  if (!keys.length) return [];
+  const [tracker, queue] = await Promise.all([getTracker(), getQueue()]);
+  const keep = new Set();
+  for (const url of [...tracker.map((a) => a.url), ...(queue.items || []).map((i) => i.url)]) {
+    if (!url) continue;
+    keep.add("job:" + jobKey(url));
+    keep.add("job:" + legacyJobKey(url));
+  }
+  records = records || (await area.get(keys));
+  const cutoff = now - JOB_RECORD_DAYS * 86400000;
+  const stale = keys.filter((k) => {
+    if (keep.has(k) || keep.has("job:" + jobKey("https://" + k.slice(4)))) return false;
+    const at = records[k]?.updatedAt;
+    return typeof at === "number" && at < cutoff;
+  });
+  // Each removal takes the record's own lock, so a save under way finishes first and a record saved
+  // meanwhile (newer updatedAt) stays.
+  const removed = [];
+  for (const k of stale) {
+    await withLock(k, async () => {
+      const { [k]: rec } = await area.get(k);
+      if (!rec || !(typeof rec.updatedAt === "number" && rec.updatedAt < cutoff)) return;
+      await area.remove(k);
+      removed.push(k);
+    });
+  }
+  return removed;
+}
+
 // ---- Tracker ----
 
 // Older entries may carry statuses from before the Simplify-style stages; read them as the new ones.
@@ -309,11 +369,14 @@ export async function getTracker() {
 
 // userMove: the change comes from the user (a stage they set, their own submit), so a stage change
 // clears the "Checked by AI" flag. AI moves and undo leave it to their own aiChecks.
-export function upsertApplication(app, { userMove = false } = {}) {
+// dateApplied: a move to "Applied" gets today's date unless the entry already has one. Decided here,
+// inside the tracker lock, so a submit or another move landing meanwhile can't be read stale.
+export function upsertApplication(app, { userMove = false, dateApplied = false, now = Date.now() } = {}) {
   return withLock("tracker", async () => {
     const tracker = await getTracker();
     const key = jobKey(app.url);
     const i = tracker.findIndex((a) => jobKey(a.url) === key);
+    if (dateApplied && app.status === "Applied" && !app.appliedAt && !tracker[i]?.appliedAt) app = { ...app, appliedAt: now };
     if (userMove && i >= 0 && app.status && normalizeStatus(app.status) !== tracker[i].status) app = { ...app, aiChecks: [] };
     // Status changes are recorded (app.history), which the tracker's flow chart reads.
     if (i >= 0) tracker[i] = { ...tracker[i], ...withHistory(tracker[i], app), updatedAt: Date.now() };
@@ -427,23 +490,33 @@ function deepMerge(target, src) {
 // ---- Documents (uploaded resumes and cover letters) ----
 // [{ id, kind: "resume" | "cover", name, base64, createdAt, isDefault }]
 
+// Writes take the "documents" lock (its own: saveDocuments then takes the "profile" lock for the
+// mirror, never the other way round), so two saves land in order and the profile's resumePdf is the
+// last save's default resume.
 export async function getDocuments() {
   const { documents } = await chrome.storage.local.get("documents");
   if (documents) return documents;
-  // First run after upgrading: adopt the old single resume PDF.
-  const profile = await getProfile();
-  const docs = profile.resumePdf?.base64
-    ? [{ id: "doc-legacy", kind: "resume", name: profile.resumePdf.name, base64: profile.resumePdf.base64, createdAt: Date.now(), isDefault: true }]
-    : [];
-  await chrome.storage.local.set({ documents: docs });
-  return docs;
+  // First run after upgrading: adopt the old single resume PDF. Checked again inside the lock, so a
+  // save made meanwhile is never overwritten by the migration.
+  return withLock("documents", async () => {
+    const { documents: saved } = await chrome.storage.local.get("documents");
+    if (saved) return saved;
+    const profile = await getProfile();
+    const docs = profile.resumePdf?.base64
+      ? [{ id: "doc-legacy", kind: "resume", name: profile.resumePdf.name, base64: profile.resumePdf.base64, createdAt: Date.now(), isDefault: true }]
+      : [];
+    await chrome.storage.local.set({ documents: docs });
+    return docs;
+  });
 }
 
-export async function saveDocuments(documents) {
-  await chrome.storage.local.set({ documents });
-  // Autofill uploads the default resume, so mirror it onto the profile.
-  const def = documents.find((d) => d.kind === "resume" && d.isDefault) || documents.find((d) => d.kind === "resume");
-  await updateProfile((p) => ({ ...p, resumePdf: def ? { name: def.name, base64: def.base64 } : null }));
+export function saveDocuments(documents) {
+  return withLock("documents", async () => {
+    await chrome.storage.local.set({ documents });
+    // Autofill uploads the default resume, so mirror it onto the profile.
+    const def = documents.find((d) => d.kind === "resume" && d.isDefault) || documents.find((d) => d.kind === "resume");
+    await updateProfile((p) => ({ ...p, resumePdf: def ? { name: def.name, base64: def.base64 } : null }));
+  });
 }
 
 // ---- Activity (for the daily streak) ----
@@ -459,15 +532,18 @@ export async function getActivity() {
 }
 
 // Records that a match was viewed today. Keeps 60 days.
-export async function logMatchView(jobId) {
-  const activity = await getActivity();
-  const today = dayStr();
-  const views = new Set(activity[today] || []);
-  views.add(jobId);
-  activity[today] = [...views];
-  for (const k of Object.keys(activity).sort().slice(0, -60)) delete activity[k];
-  await chrome.storage.local.set({ activity });
-  return activity;
+// Locked: two match views a moment apart (two dashboard tabs) would each drop the other's.
+export function logMatchView(jobId) {
+  return withLock("activity", async () => {
+    const activity = await getActivity();
+    const today = dayStr();
+    const views = new Set(activity[today] || []);
+    views.add(jobId);
+    activity[today] = [...views];
+    for (const k of Object.keys(activity).sort().slice(0, -60)) delete activity[k];
+    await chrome.storage.local.set({ activity });
+    return activity;
+  });
 }
 
 export const STREAK_VIEWS = 5;
@@ -497,6 +573,30 @@ export async function getHiddenJobs() {
   return hiddenJobs || [];
 }
 
-export async function setHiddenJobs(hiddenJobs) {
-  await chrome.storage.local.set({ hiddenJobs });
+// Changes the list as it is in storage right now: fn gets the latest list and returns the new one.
+export function updateHiddenJobs(fn) {
+  return withLock("hiddenJobs", async () => {
+    const next = (await fn(await getHiddenJobs())) || [];
+    await chrome.storage.local.set({ hiddenJobs: next });
+    return next;
+  });
+}
+
+// Replaces the whole list. Prefer updateHiddenJobs for changes.
+export function setHiddenJobs(hiddenJobs) {
+  return withLock("hiddenJobs", () => chrome.storage.local.set({ hiddenJobs }));
+}
+
+// ---- Batched reads and the tracker's "Applied" date ----
+
+// The per-job records of several jobs in one storage read, as { url: artifacts } (an empty object
+// for a job with none). Like getJobArtifacts: the record under the current key first, else the one
+// saved under the old key.
+export async function getJobArtifactsMany(urls = []) {
+  const keys = new Map(urls.map((url) => [url, ["job:" + jobKey(url), "job:" + legacyJobKey(url)]]));
+  const wanted = [...new Set([...keys.values()].flat())];
+  const res = wanted.length ? await chrome.storage.local.get(wanted) : {};
+  const out = {};
+  for (const [url, [key, old]] of keys) out[url] = res[key] || res[old] || {};
+  return out;
 }

@@ -22,11 +22,12 @@
     <p class="lead">OpenApply is a Chrome extension that helps you fill in and keep track of your own job applications. It has no server and no account. Your data stays in your browser, and AI requests go straight from your browser to the AI provider you pick, using your own key.</p>
 
     <h2>What's stored, and where</h2>
-    <p>Everything OpenApply keeps is stored in your browser, in the extension's local storage on your computer:</p>
+    <p>Everything OpenApply keeps is stored in your browser, in the extension's own storage on your computer (its local storage, and its IndexedDB database for the job lists and the password key):</p>
     <ul>
       <li>Your profile: contact details, links, education, work history, skills, and the answers you give to common application questions (including optional demographic answers, which default to "decline to self-identify").</li>
-      <li>Resumes, cover letters, and CVs you upload, and the resumes and cover letters OpenApply makes for each job. Your CV is also kept as sections (experience, projects, education, skills) so tailored resumes can be built from it.</li>
+      <li>Resumes, cover letters, and CVs you upload, and the resumes and cover letters OpenApply makes for each job. What OpenApply saved for a job that isn't in your tracker or Autopilot queue (its posting, fit score, tailored resume, and cover letter) is deleted after 45 days without a change. Your CV is also kept as sections (experience, projects, education, skills) so tailored resumes can be built from it.</li>
       <li>Your job tracker, job preferences, saved jobs, and settings.</li>
+      <li>A copy of the public job lists and followed companies' openings, refreshed every few hours.</li>
       <li>People you find or add in Outreach, on the job they're for: their name and title, the page they were found on, an email address or a best guess at one, the emails you draft, and where each one stands.</li>
       <li>For up to 3 minutes after you click Submit on an application, that job's link, for that tab only. If the tab then goes to a thank-you or confirmation page on the company's own site, OpenApply marks the job Applied. It only looks at that tab's web address, never the page itself. This is forgotten when the tab closes, when it goes to another site without a confirmation, or when the browser restarts.</li>
       <li>Your AI provider key.</li>

@@ -17,7 +17,18 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight") nav.next();
 });
 
+// Filtering and ranking the whole cache is slow, so Next / Previous reuse the last list. It's built
+// again when the jobs, tracker, hidden jobs, preferences, or mode change (the store replaces those
+// objects when they change) and on every visit to the page.
+let memo = null;
 function list() {
+  const deps = [store.jobsCache, store.tracker, store.hidden, store.profile, store.profile.preferences, state.mode];
+  if (memo && memo.deps.every((d, i) => d === deps[i])) return memo.items;
+  memo = { deps, items: buildList() };
+  return memo.items;
+}
+
+function buildList() {
   const prefs = store.profile.preferences || {};
   const tracked = new Map(store.tracker.map((a) => [jobKey(a.url), a]));
   const hidden = new Set(store.hidden);
@@ -50,6 +61,7 @@ function matchCard(job, onHide) {
 
 export async function render() {
   await jobs();
+  memo = null;
   const page = h("div", { class: "page" });
   const draw = () => {
     const items = list();
