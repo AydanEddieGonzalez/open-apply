@@ -922,3 +922,14 @@ test("eligibility rules follow the profile's authCountry; 'us' isn't the US", ()
   assert.equal(rule("Are you authorized to work in the United States?", { ...P, authCountry: "Ghana" }), undefined);
   assert.equal(rule("Are you authorized to work in the USA?", { ...P, authCountry: "USA" }), "Yes");
 });
+
+test("no-key AI: a job whose answers came from Chrome's built-in model is never auto-submitted, across steps", () => {
+  const mem = new Map();
+  globalThis.sessionStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  const job = { title: "Engineer", company: "Acme" };
+  assert.equal(OA.usedLocalAI(job), false);
+  OA.markLocalAI(job);
+  assert.equal(OA.usedLocalAI({ ...job }), true, "a later step of the same job");
+  assert.equal(OA.usedLocalAI({ title: "Designer", company: "Acme" }), false, "the next job in the queue tab");
+  assert.equal(OA.LOCAL_AI_REVIEW, "Check the AI answers: made without an API key");
+});

@@ -299,7 +299,7 @@
           ...(f.savedAnswer ? { savedAnswer: f.savedAnswer } : {}),
         }));
         try {
-          const { answers } = await OA.send("answerQuestions", { url, job, questions });
+          const { answers, madeBy } = await OA.send("answerQuestions", { url, job, questions });
           if (OA.stopRun) return pausedNow(summary);
           const byId = new Map(answers.map((a) => [a.id, a.value]));
           for (const f of pending) {
@@ -307,7 +307,13 @@
             if (v !== undefined && v !== "" && (await OA.applyValue(f, v))) {
               markAs(f, f.savedAnswer ? "filled" : "ai"); // from the user's own answer, the AI only picked the option
               if (f.savedAnswer) summary.filled++;
-              else summary.ai++;
+              else {
+                summary.ai++;
+                if (madeBy === "chrome") {
+                  summary.localAI = true;
+                  OA.markLocalAI(job);
+                }
+              }
             }
           }
         } catch (e) {
@@ -360,6 +366,9 @@
       // Never on a form handled the generic way (unknown sites, and generic: true adapters): there a
       // "Continue" may be the real submit, so the user presses each step's button.
       const next = ready && adapter.multiStep && !OA.generic && !adapter.isReviewStep() ? adapter.nextButton() : null;
+      // Answers from Chrome's built-in model (no key): the run stops at Submit for the user to check.
+      const localHold = ready && !next && OA.mayAutoSubmit(adapter.name, settings) && OA.usedLocalAI(job);
+      if (localHold) summary.missing.push(OA.LOCAL_AI_REVIEW);
       // continuing: the run moves on to the next step by itself, so the queue keeps the job running
       // (a page load between steps then picks it up again) instead of waiting for the user.
       await OA.send("filled", { url, job, summary, continuing: !!next, fieldsMissing }).catch(() => {});
@@ -384,7 +393,7 @@
           await OA.waitFor(() => OA.hasFields(collect, 1), { timeout: 8000 });
           return fillPage({ auto: true });
         }
-        if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings)) {
+        if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings) && !localHold) {
           const btn = adapter.submitButton();
           if (btn) await OA.clickInRun(btn, 1500); // not if the user paused meanwhile
         }
