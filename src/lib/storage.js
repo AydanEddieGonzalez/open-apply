@@ -417,6 +417,20 @@ export function removeApplication(url) {
 
 // ---- Inbox check state ----
 
+// Chrome's built-in AI as last seen by an OpenApply page ({ state, checkedAt }; state is
+// LanguageModel.availability()'s answer). Pages read it to know whether AI works without a key.
+export async function getAiLocal() {
+  const { aiLocal } = await chrome.storage.local.get("aiLocal");
+  return { state: "unavailable", checkedAt: 0, ...(aiLocal || {}) };
+}
+export async function setAiLocal(state) {
+  const prev = await getAiLocal();
+  if (prev.state === state && Date.now() - prev.checkedAt < 60000) return prev;
+  const next = { state, checkedAt: Date.now() };
+  await chrome.storage.local.set({ aiLocal: next });
+  return next;
+}
+
 // Job alerts: fresh (alerted ids, shown as New in Matches until it's opened), lastCheck { at, found }.
 // The seen list is kept apart, with the jobs cache (readAlertsSeen in jobs.js): it's large.
 export async function getJobAlerts() {
