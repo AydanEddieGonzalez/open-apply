@@ -78,7 +78,9 @@
       // Again when the profile's resume changed since (a skill or job added): the old PDF lacks it.
       // Never over a tailored resume the user edited by hand.
       const stale = artifacts.tailoredStale && !artifacts.tailoredEdited;
-      const wantTailor = settings.autoTailor && (!artifacts.tailoredPdf || stale) && profile.resumeText;
+      // Automatic tailoring needs a key: without one it would run on Chrome's slower built-in model
+      // unasked (the side panel's Tailor button still uses it).
+      const wantTailor = settings.autoTailor && settings.hasKey && (!artifacts.tailoredPdf || stale) && profile.resumeText;
       // Settles (never rejects) once the tailored resume is saved, or tailoring failed. The AI answers
       // and the cover letter read the tailored resume, so both wait for it.
       let tailoring = Promise.resolve();
@@ -102,7 +104,9 @@
         (letter ||= (async () => {
           await tailoring;
           const cl = await OA.send("getCoverLetterFile", { url });
-          if (cl || !settings.autoCoverLetter) return { cl };
+          if (cl?.madeBy === "chrome") OA.markLocalAI(job);
+          // Writing one by itself needs a key (Chrome's built-in model only runs on a click).
+          if (cl || !settings.autoCoverLetter || !settings.hasKey) return { cl };
           progress("Writing a cover letter…");
           await OA.send("coverLetter", { url, job });
           return { cl: await OA.send("getCoverLetterFile", { url }) };
@@ -297,7 +301,7 @@
           ...(f.savedAnswer ? { savedAnswer: f.savedAnswer } : {}),
         }));
         try {
-          const { answers } = await OA.send("answerQuestions", { url, job, questions });
+          const { answers, madeBy } = await OA.send("answerQuestions", { url, job, questions });
           if (OA.stopRun) return pausedNow(summary);
           const byId = new Map(answers.map((a) => [a.id, a.value]));
           for (const f of pending) {
@@ -306,6 +310,11 @@
               markAs(f, f.savedAnswer ? "filled" : "ai"); // from the user's own answer, the AI only picked the option
               if (f.savedAnswer) summary.filled++;
               else summary.ai++;
+              // Chrome's built-in model picked or wrote it (a saved answer's option included): hold.
+              if (madeBy === "chrome") {
+                summary.localAI = true;
+                OA.markLocalAI(job);
+              }
             }
           }
         } catch (e) {
@@ -358,6 +367,13 @@
       // Never on a form handled the generic way (unknown sites, and generic: true adapters): there a
       // "Continue" may be the real submit, so the user presses each step's button.
       const next = ready && adapter.multiStep && !OA.generic && !adapter.isReviewStep() ? adapter.nextButton() : null;
+      // Answers from Chrome's built-in model (no key): the run stops at Submit for the user to check.
+      // The background's record (queueHold) is the sturdy one: this page's job title can change between steps.
+      const localHold = ready && !next && OA.mayAutoSubmit(adapter.name, settings) && (OA.usedLocalAI(job) || !!(await OA.send("queueHold").catch(() => false)));
+      if (localHold) {
+        summary.missing.push(OA.LOCAL_AI_REVIEW);
+        summary.localHold = true;
+      }
       // continuing: the run moves on to the next step by itself, so the queue keeps the job running
       // (a page load between steps then picks it up again) instead of waiting for the user.
       await OA.send("filled", { url, job, summary, continuing: !!next, fieldsMissing }).catch(() => {});
@@ -382,7 +398,7 @@
           await OA.waitFor(() => OA.hasFields(collect, 1), { timeout: 8000 });
           return fillPage({ auto: true });
         }
-        if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings)) {
+        if ((!adapter.multiStep || adapter.isReviewStep()) && OA.mayAutoSubmit(adapter.name, settings) && !localHold) {
           const btn = adapter.submitButton();
           if (btn) await OA.clickInRun(btn, 1500); // not if the user paused meanwhile
         }

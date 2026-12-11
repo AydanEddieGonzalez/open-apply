@@ -424,3 +424,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
 .list li.go:hover { border-color: var(--brand); background: var(--brand-soft); }
 .list li.go:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .list .title { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; }
+
+/* Chrome's built-in AI (no key): the "less accurate" note and Settings' box */
+.local-note { margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: #fff8e6; color: #6b4e00; font-size: 0.75rem; line-height: 1.4; }
+.local-note a { color: inherit; font-weight: 600; }
+.local-ai-box { margin-top: 16px; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 10px; }
+.local-ai-box h4 { margin: 0 0 4px; font-size: 0.875rem; }
+.local-ai-box .btn { margin-top: 8px; }

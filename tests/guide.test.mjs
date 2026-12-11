@@ -76,6 +76,21 @@ test("no key is only a reminder after the tour", () => {
   assert.ok(ids(s).includes("no-key"));
 });
 
+test("no key but Chrome's built-in AI is on: a softer reminder, and setup counts the step done", () => {
+  const s = fresh();
+  s.guide.tour = "done";
+  s.aiLocal = { state: "available" };
+  assert.ok(ids(s).includes("local-ai"));
+  assert.ok(!ids(s).includes("no-key"));
+  const r = reminders(s).find((x) => x.id === "local-ai");
+  assert.equal(r.title, "Using Chrome's built-in AI");
+  assert.equal(r.body, "Add a key for better results.");
+  assert.equal(setupSteps(s).find((x) => x.id === "key").done, true);
+  s.aiLocal = { state: "downloadable" };
+  assert.ok(ids(s).includes("no-key"));
+  assert.equal(setupSteps(s).find((x) => x.id === "key").done, false);
+});
+
 test("follow-ups group stale applications into one reminder that comes back weekly", () => {
   const s = fresh();
   const old = NOW - 20 * DAY;

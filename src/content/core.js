@@ -1712,6 +1712,24 @@
     btn.click();
     return true;
   };
+  // Answers written by Chrome's built-in model (no API key) are weaker, so a queue run never submits a
+  // job that has them: it stops for the user like a missing field. Kept in the tab's sessionStorage per
+  // job, since a multi-step form submits on a later step (sometimes after a page load).
+  OA.LOCAL_AI_REVIEW = "Check the AI answers: made without an API key";
+  const localAIKey = (job) => "oa-local-ai:" + String(job?.title || "").trim().toLowerCase() + "|" + String(job?.company || "").trim().toLowerCase();
+  OA.markLocalAI = (job) => {
+    try {
+      sessionStorage.setItem(localAIKey(job), "1");
+    } catch {}
+  };
+  OA.usedLocalAI = (job) => {
+    try {
+      return sessionStorage.getItem(localAIKey(job)) === "1";
+    } catch {
+      return false;
+    }
+  };
+
   OA.mayAutoSubmit = (adapterName, settings) => !!settings?.autoSubmit && adapterName !== "generic" && !OA.adapters.find((a) => a.name === adapterName)?.generic;
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");
 })();

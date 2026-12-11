@@ -4,6 +4,7 @@
 
 import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64, setChildren } from "../ui.js";
 import { store } from "../app.js";
+import { localNote } from "../local-ai-ui.js";
 import { jobKey, updateHiddenJobs } from "../../lib/storage.js";
 import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
@@ -350,7 +351,8 @@ function showCover(box, art, job) {
       h("span", {}, "Cover letter ready", art.coverLetterTemplate ? h("span", { class: "muted" }, ` · ${templateOf(art.coverLetterTemplate).name}`) : null),
       h("a", { class: "link", href: "#documents/cover" }, "View"),
       h("button", { class: "link", onclick: () => downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
-    )
+    ),
+    art.coverLetterMadeBy === "chrome" ? localNote() : null
   );
 }
 
@@ -372,6 +374,7 @@ function showTailored(box, art, job) {
       h("span", {}, "Tailored resume ready"),
       h("button", { class: "link", onclick: () => downloadBase64(art.tailoredPdf, `Resume_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
     ),
+    art.tailoredMadeBy === "chrome" ? localNote() : null,
     art.tailoredNotes ? h("p", { class: "muted small pre" }, art.tailoredNotes) : null
   );
 }
@@ -422,7 +425,7 @@ function showFit(box, m, { note = "" } = {}) {
   const score = Number(m.score);
   const ok = Number.isFinite(score);
   const cls = !ok ? "" : score >= 75 ? "" : score >= 50 ? "mid" : "low";
-  const label = m.source === "quick" ? "Quick estimate from your resume" : "AI fit score out of 100";
+  const label = m.source === "quick" ? "Quick estimate from your resume" : m.madeBy === "chrome" ? "Fit score from Chrome's built-in AI (less accurate)" : "AI fit score out of 100";
   const info = h("div", {},
     h("strong", {}, { apply: "Good fit, apply", stretch: "Stretch", skip: "Probably skip" }[m.verdict] || "Fit score"),
     h("div", { class: "muted small" }, label),

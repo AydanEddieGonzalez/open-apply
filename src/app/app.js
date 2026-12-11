@@ -1,7 +1,8 @@
 // OpenApply dashboard: Home, Matches, Jobs, Autopilot, Tracker, Documents, Profile.
 // Hash router; each view module exports render(ctx, params) -> Node.
 
-import { getSettings, getProfile, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, getGuide, computeStreak } from "../lib/storage.js";
+import { getSettings, getProfile, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, getGuide, getAiLocal, computeStreak } from "../lib/storage.js";
+import { refreshAiLocal } from "./local-ai-ui.js";
 import { loadJobs } from "../lib/jobs.js";
 import { h, icon, logoMark, initials, menu, send } from "./ui.js";
 
@@ -35,12 +36,13 @@ export const store = {
   activity: {},
   hidden: [],
   guide: null,
+  aiLocal: null, // Chrome's built-in AI as last checked ({ state }): AI works without a key when "available"
   jobsCache: null,
   jobsPromise: null,
 };
 
 async function loadAll() {
-  [store.settings, store.profile, store.tracker, store.queue, store.documents, store.activity, store.hidden, store.guide] = await Promise.all([
+  [store.settings, store.profile, store.tracker, store.queue, store.documents, store.activity, store.hidden, store.guide, store.aiLocal] = await Promise.all([
     getSettings(),
     getProfile(),
     getTracker(),
@@ -49,6 +51,7 @@ async function loadAll() {
     getActivity(),
     getHiddenJobs(),
     getGuide(),
+    getAiLocal(),
   ]);
 }
 
@@ -178,6 +181,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (keys.includes("activity")) store.activity = await getActivity();
   if (keys.includes("hiddenJobs")) store.hidden = await getHiddenJobs();
   if (keys.includes("guide")) store.guide = await getGuide();
+  if (keys.includes("aiLocal")) store.aiLocal = await getAiLocal();
   const view = (location.hash.slice(1) || "home").split("/")[0];
   // The nav shows the streak (activity, tracker) and the avatar (profile). Per-job saves, logo
   // misses, and the jobs cache write often and don't change it.
@@ -211,6 +215,8 @@ function refreshAroundTyping() {
 
 window.addEventListener("hashchange", route);
 loadAll().then(async () => {
+  // The built-in model's state can change by itself (downloaded, or removed when the disk fills).
+  refreshAiLocal().catch(() => {});
   await route();
   (await import("./guide-ui.js")).startGuide();
 });

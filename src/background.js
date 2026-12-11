@@ -30,8 +30,10 @@ import { loadJobs, readAlertsSeen, writeAlertsSeen } from "./lib/jobs.js";
 import { newAlertJobs, alertText, nextSeen } from "./lib/alerts.js";
 import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting, readJobsCache } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
-import { completeJSON, complete } from "./lib/llm.js";
-import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
+import { completeJSON, complete, aiBackend } from "./lib/llm.js";
+import { TOO_LONG } from "./lib/localai.js";
+import { pdfText, readable, UNREADABLE, resumeParts, mergeParsedParts } from "./lib/pdftext.js";
+import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answerQuestionsPrompt, matchScorePrompt, parseResumePrompt, parseResumeTextPrompt, tailorBulletsPrompt, tailorFromCvPrompt, findPeoplePrompt, lookupPersonPrompt, outreachEmailPrompt } from "./lib/prompts.js";
 import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName, unrenderableChars } from "./lib/pdf.js";
 import { detectResumeFont, fontSignature } from "./lib/fonts.js";
@@ -387,7 +389,7 @@ const handlers = {
   // (Settings and the profile are saved by the dashboard itself, through storage.js, never by message.)
   async getSettings(_msg, sender) {
     const settings = await getSettings();
-    return isExtensionPage(sender) ? settings : { ...settings, keys: {} };
+    return isExtensionPage(sender) ? settings : { ...settings, keys: {}, hasKey: !!settings.keys?.[settings.provider] };
   },
   // Likewise the profile: a web page gets it without the resume PDF (megabytes of base64; the form's
   // file comes through getResumeFile), the CV, and the saved answers (read through savedAnswers),
@@ -400,6 +402,8 @@ const handlers = {
   },
   async testKey() {
     const settings = await getSettings();
+    // Chrome's built-in model would answer the ping, so "your key works" would be false.
+    if (!settings.keys?.[settings.provider]) throw new Error("Add a key first, then test it.");
     const text = (await complete({ settings, system: "Reply with exactly: ok", prompt: "ping", maxTokens: 200, effort: "low" })).trim();
     // An empty answer isn't a working setup: autofill and tailoring would come back empty too.
     if (!text) throw new Error(`Your key connected, but ${settings.models?.[settings.provider]} returned an empty answer. Check the model name in Settings.`);
@@ -409,6 +413,20 @@ const handlers = {
   // Reads an uploaded resume PDF with the user's AI provider and returns structured sections.
   async parseResume({ base64, name }) {
     const settings = await getSettings();
+    // No key: read the text here, and Chrome's built-in model sorts it (it can't take a PDF). A long
+    // resume that doesn't fit is sorted in parts.
+    if ((await aiBackend(settings)) === "chrome") {
+      const text = await pdfText(base64);
+      if (!readable(text)) throw new Error(UNREADABLE);
+      try {
+        return { ...(await completeJSON({ settings, ...parseResumeTextPrompt(text), maxTokens: 16000 })), madeBy: "chrome" };
+      } catch (e) {
+        if (e.message !== TOO_LONG) throw e;
+        const parts = [];
+        for (const part of resumeParts(text)) parts.push(await completeJSON({ settings, ...parseResumeTextPrompt(part), maxTokens: 16000 }));
+        return { ...mergeParsedParts(parts), madeBy: "chrome" };
+      }
+    }
     const { system, prompt } = parseResumePrompt();
     return completeJSON({ settings, system, prompt, maxTokens: 16000, files: [{ base64, mime: "application/pdf", name }], effort: "low" });
   },
@@ -493,7 +511,7 @@ const handlers = {
     if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
     const { text } = assembleLetter({ profile, job, contacts, out, options: opts });
     if (options) await updateSettings((s) => ({ ...s, letter: savedLetterOptions(opts) }));
-    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template });
+    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template, coverLetterMadeBy: madeBy(settings) });
   },
 
   // AI fit score. Runs automatically when a job is opened, so: one call per job (cached until the
@@ -504,7 +522,9 @@ const handlers = {
     const run = (async () => {
       const [settings, profile, art] = await Promise.all([getSettings(), getProfile(), getJobArtifacts(url)]);
       const hash = resumeHash(profile);
-      if (!force && art.match?.score != null && art.match.resumeHash === hash) return art.match;
+      // A score Chrome's built-in model made is redone once there's a key.
+      const redo = art.match?.madeBy === "chrome" && !!settings.keys?.[settings.provider];
+      if (!force && !redo && art.match?.score != null && art.match.resumeHash === hash) return art.match;
       job = await mergeJob(url, job);
       const raw = (await completeJSON({ settings, ...matchScorePrompt({ profile, job }), maxTokens: 800, fast: true })) || {};
       // Models sometimes return a single string instead of a list; never slice a string into characters.
@@ -515,6 +535,7 @@ const handlers = {
         strengths: list(raw.strengths),
         gaps: list(raw.gaps),
         source: "ai",
+        ...(madeBy(settings) ? { madeBy: madeBy(settings) } : {}),
         resumeHash: hash,
       };
       if (!Number.isFinite(match.score)) throw new Error("The AI didn't return a score.");
@@ -529,14 +550,17 @@ const handlers = {
     }
   },
 
-  async answerQuestions({ url, job, questions }) {
+  async answerQuestions({ url, job, questions }, sender) {
     const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
     if (!questions?.length) return { answers: [] };
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
     const res = await completeJSON({ settings, ...answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText }), maxTokens: 4000, effort: "low" });
     // Eligibility answers the AI made up are dropped: those are left for the user (prompts.js).
-    return { answers: withoutGuessedEligibility(Array.isArray(res?.answers) ? res.answers : [], questions) };
+    const answers = withoutGuessedEligibility(Array.isArray(res?.answers) ? res.answers : [], questions);
+    // Any answer from the built-in model, a pick for a saved answer included, holds the run's job.
+    if (madeBy(settings) && answers.some((a) => a?.value !== undefined && a.value !== "")) await holdForLocalAI(sender);
+    return { answers, madeBy: madeBy(settings) };
   },
 
   // Common questions: the user's saved answer for each form question, by field id.
@@ -583,14 +607,17 @@ const handlers = {
     }
     return null;
   },
-  async getCoverLetterFile({ url }) {
+  async getCoverLetterFile({ url }, sender) {
     const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
     if (!art.coverLetterPdf) return null;
+    // A letter Chrome's built-in model wrote, about to go into the run's form: hold the job for review.
+    if (art.coverLetterMadeBy === "chrome") await holdForLocalAI(sender);
     return {
       name: pdfFileName(profile.firstName, profile.lastName, "Cover_Letter"),
       base64: art.coverLetterPdf,
       text: art.coverLetter,
       body: letterBody(art.coverLetter), // for a cover letter text box: no header
+      ...(art.coverLetterMadeBy === "chrome" ? { madeBy: "chrome" } : {}),
     };
   },
 
@@ -692,9 +719,11 @@ const handlers = {
     if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
     const saved = (await getJobArtifacts(url)).job || {};
     const out = await completeJSON({ settings, ...outreachEmailPrompt({ job: { ...app, ...saved }, profile, contact, followUp }), maxTokens: 2000, effort: "low" });
-    const text = { subject: String(out?.subject || "").trim(), body: String(out?.body || "").trim() };
+    const text = { subject: String(out?.subject || "").trim(), body: String(out?.body || "").trim(), ...(madeBy(settings) ? { madeBy: "chrome" } : {}) };
+    // A keyed rewrite drops an older draft's built-in label.
+    const unlabeled = ({ madeBy: _m, ...d } = {}) => d;
     if (!text.body) throw new Error("The AI didn't write an email. Try Rewrite.");
-    return updateContact(url, contactId, (c) => ({ ...c, draft: followUp ? { ...(c.draft || {}), followUp: text } : { ...(c.draft || {}), ...text } }));
+    return updateContact(url, contactId, (c) => ({ ...c, draft: followUp ? { ...(c.draft || {}), followUp: text } : { ...unlabeled(c.draft), ...text } }));
   },
   // action: "edit" (patch: email, name, title, draft) | "composed" | "emailed" | "followedUp" |
   // "status" (patch.status) | "delete" | "undoReply".
@@ -780,6 +809,14 @@ const handlers = {
     const q = await getQueue();
     const item = q.running && isQueueTab(q, sender) && q.items[q.currentIndex];
     return !!item && (item.status === "running" || item.status === "review");
+  },
+  // Chrome's built-in model (no key) answered something or wrote the cover letter for this tab's
+  // queue job: the run never submits it by itself (content.js asks right before Submit). Recorded on
+  // the queue item, so it holds whatever the page's job title turns out to be.
+  async queueHold(_msg, sender) {
+    const q = await getQueue();
+    const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
+    return !!item?.localAI;
   },
   // The user (or Autopilot) clicked Submit in this tab. Kept per tab so a confirmation on another
   // domain, where the form's page can't see its own note, still counts (see watchSubmitRedirect).
@@ -884,7 +921,8 @@ const handlers = {
     await upsertApplication({ url, ...jobNames(job), filledAt: Date.now() }, { userMove: true });
     // "Move on when a job needs me": a job left with required fields empty stays in its tab, and the
     // run goes on in a new one. Never one the run goes on with: it may still submit it.
-    const blocked = fieldsMissing ?? summary?.missing?.length ?? 0;
+    // A job held for the user because Chrome's built-in model answered (localHold) needs them too.
+    const blocked = (fieldsMissing ?? summary?.missing?.length ?? 0) + (summary?.localHold ? 1 : 0);
     const moveOn = !continuing && blocked > 0 && (await getSettings()).queueMoveOn;
     let parked = false;
     const queue = await updateQueue((q) => {
@@ -1218,6 +1256,7 @@ export const CONTENT_MESSAGES = new Set([
   "tailor",
   "coverLetter",
   "answerQuestions",
+  "queueHold",
   "savedAnswers",
   "rememberAnswers",
   "contentReady",
@@ -1422,6 +1461,14 @@ function sameJob(url, refs) {
   });
 }
 // A job left open in its own tab ("move on when a job needs me") that this tab belongs to.
+// The queue job in this tab used Chrome's built-in model: hold it for review (queueHold).
+async function holdForLocalAI(sender) {
+  if (sender?.tab?.id == null) return;
+  await updateQueue((q) => {
+    const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
+    if (item) item.localAI = true;
+  });
+}
 const parkedItem = (queue, sender) => (sender?.tab?.id == null ? null : queue.items.find((i) => i.parked?.tabId === sender.tab.id && i.status !== "applied") || null);
 // Leaves the current job in its tab and frees the run to open the next job in a new one. Called
 // inside updateQueue; the caller runs advanceQueue after.
@@ -1635,11 +1682,15 @@ async function tailorJob(url, job) {
     tailoredMode: mode,
     tailoredCvHash: extra.tailoredCvHash || null,
     tailoredEdited: false,
+    tailoredMadeBy: madeBy(settings),
   });
 }
 const hasCv = (profile) => !!(profile.cv && (profile.cv.experience?.length || profile.cv.projects?.length || profile.cv.other?.length));
 // Which way a resume is tailored now: from the CV when the setting is on and there is one.
 const tailorMode = (settings, profile) => (settings.tailorFromCv && hasCv(profile) ? "cv" : "resume");
+// What made an AI result that just came back: "chrome" without a key (complete() used Chrome's
+// built-in model; without it the call would have failed), else null. Shown as the "less accurate" note.
+const madeBy = (settings) => (settings.keys?.[settings.provider] ? null : "chrome");
 const noteLines = (notes) => (Array.isArray(notes) ? notes.map((n) => String(n || "").trim()).filter(Boolean).map((n) => "- " + n.replace(/^[-•]\s*/, "")).join("\n") : "");
 
 // ---------- Outreach helpers ----------

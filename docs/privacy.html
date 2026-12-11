@@ -18,7 +18,7 @@
     </header>
 
     <h1>Privacy Policy</h1>
-    <p class="muted">Last updated: December 3, 2026</p>
+    <p class="muted">Last updated: December 11, 2026</p>
     <p class="lead">OpenApply is a Chrome extension that helps you fill in and keep track of your own job applications. It has no server and no account. Your data stays in your browser, and AI requests go straight from your browser to the AI provider you pick, using your own key.</p>
 
     <h2>What's stored, and where</h2>
@@ -46,6 +46,9 @@
       <li>for Inbox check, the matched emails described below.</li>
     </ul>
     <p>That provider handles the request under its own terms: see the privacy policies of <a href="https://www.anthropic.com/legal/privacy">Anthropic</a>, <a href="https://openai.com/policies/privacy-policy">OpenAI</a>, and <a href="https://policies.google.com/privacy">Google</a>. Nothing is sent to a provider until you add a key.</p>
+
+    <h2>Without a key: Chrome's built-in AI</h2>
+    <p>If you don't add a key, OpenApply can use the AI model built into Chrome instead, on computers that support it. It runs on your computer, so nothing is sent anywhere. It's less accurate than the providers above, and what it makes says so. OpenApply uses it when Chrome already has the model on your computer, or once you click Turn on in Settings, which has Chrome download the model from Google. That download is covered by <a href="https://policies.google.com/privacy">Google's privacy policy</a>. To import your resume without a key, OpenApply reads the PDF's text on your computer and gives that text to Chrome's model. Inbox check never moves a job using it, and Outreach's people search still needs a key.</p>
 
     <h2>Inbox check (Gmail)</h2>
     <p>Inbox check is off by default. Turning it on asks Chrome for a separate permission to read Gmail. When it's on, once an hour OpenApply:</p>

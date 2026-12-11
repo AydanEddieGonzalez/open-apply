@@ -32,11 +32,11 @@ async function tailoredJobs() {
 // Ask the AI to read a resume PDF and fill the profile's resume sections.
 export async function importResume(doc) {
   const s = store.settings;
-  if (!s.keys[s.provider]) {
+  if (!s.keys[s.provider] && store.aiLocal?.state !== "available") {
     // Remember it: saving a key in Settings finishes the import.
     store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, pendingImport: true } : d));
     await saveDocuments(store.documents);
-    toast("Resume saved. Add your AI key in Settings and OpenApply will fill your profile from it.", "", 6000);
+    toast("Resume saved. Add your AI key, or turn on Chrome's built-in AI, in Settings and OpenApply will fill your profile from it.", "", 6000);
     return false;
   }
   toast("Reading your resume and filling your profile…", "", 60000);
@@ -47,7 +47,8 @@ export async function importResume(doc) {
   store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, text: profile.resumeText, pendingImport: false } : d));
   await saveDocuments(store.documents);
   const n = (k) => profile[k]?.length || 0;
-  toast(`Profile filled from your resume: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("education")} school${n("education") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}.`, "ok", 5000);
+  const local = parsed?.madeBy === "chrome" ? " Read with Chrome's built-in AI, which is less accurate than an API key: check your profile." : "";
+  toast(`Profile filled from your resume: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("education")} school${n("education") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}.${local}`, "ok", local ? 9000 : 5000);
   return true;
 }
 
@@ -96,8 +97,8 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
 // Reads a CV PDF with the user's AI provider into profile.cv (the resume's sections are untouched).
 export async function importCv(doc) {
   const s = store.settings;
-  if (!s.keys[s.provider]) {
-    toast("CV saved. Add your AI key in Settings, then use Use this CV to read it.", "", 6000);
+  if (!s.keys[s.provider] && store.aiLocal?.state !== "available") {
+    toast("CV saved. Add your AI key, or turn on Chrome's built-in AI, in Settings, then use Use this CV to read it.", "", 6000);
     return false;
   }
   toast("Reading your CV…", "", 60000);

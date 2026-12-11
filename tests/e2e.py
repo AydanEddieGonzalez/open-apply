@@ -812,6 +812,10 @@ PAGES = {
     # A posting whose text thanks you for applying: still a posting, not a confirmation.
     "/acme/thx-1": LEVER_JOB.replace("abc-123", "thx-1").replace("</body>", "<p>Thank you for applying to Acme!</p></body>"),
     "/acme/thx-1/apply": LEVER_APPLY.replace("abc-123", "thx-1"),
+    # No key: a question only the AI answers (Chrome's built-in model, faked in the service worker).
+    "/acme/nokey-1": LEVER_JOB.replace("abc-123", "nokey-1"),
+    "/acme/nokey-1/apply": LEVER_APPLY.replace("abc-123", "nokey-1").replace(
+        '<button id="btn-submit"', '<label>Why do you want to join Acme?<textarea name="why"></textarea></label>\n  <button id="btn-submit"'),
     "/acme/pnl-1": LEVER_JOB.replace("abc-123", "pnl-1"),
     "/acme/pnl-1/apply": LEVER_APPLY.replace("abc-123", "pnl-1"),
 }
@@ -1302,6 +1306,55 @@ def main():
             check(False, f"Settings has Send feedback ({e})")
         feedback_check(fbd, "settings")
         fbd.close()
+
+        # ---------- No key: Chrome's built-in AI answers, and Autopilot holds the submit ----------
+        # Playwright's Chromium has no model, so LanguageModel is faked in the service worker. Auto-submit
+        # and auto-tailor are on: the run must neither submit the built-in answers nor tailor without a key.
+        sw.evaluate("""async () => { const { settings } = await chrome.storage.local.get('settings');
+            await chrome.storage.local.set({ settings: { ...settings, keys: {}, autoSubmit: true, autoTailor: true },
+              queue: {items: [{url: "https://jobs.lever.co/acme/nokey-1", status: "pending"}], running: false, currentIndex: -1, tabId: null} });
+            globalThis.__nativeLM = globalThis.LanguageModel;
+            globalThis.LanguageModel = { availability: async () => 'available', create: async () => ({ contextWindow: 100000, contextUsage: 0,
+              measureContextUsage: async () => 10, destroy() {},
+              prompt: async (text) => JSON.stringify({ answers: [...text.matchAll(/"id":\\s*"([^"]+)"/g)].map((m) => ({ id: m[1], value: 'I like building data tools.' })) }) }) }; }""")
+        ext.evaluate("() => chrome.runtime.sendMessage({type: 'queueStart'})")
+        nk = None
+        for _ in range(120):
+            nk = next((pg for pg in ctx.pages if "/acme/nokey-1/apply" in pg.url), None)
+            if nk: break
+            ext.wait_for_timeout(250)
+        check(nk is not None, "no key: Autopilot opened the form")
+        if nk:
+            try:
+                nk.wait_for_function("() => document.querySelector('textarea[name=why]').value !== ''", timeout=20000)
+                answered = nk.eval_on_selector("textarea[name=why]", "e => e.value")
+            except Exception:
+                answered = ""
+            check(answered == "I like building data tools.", f"no key: Chrome's built-in AI answered the question ({answered!r})")
+            nk.wait_for_timeout(3000)
+            item = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue.items[0]")
+            missing = (item.get("summary") or {}).get("missing") or []
+            check("/nokey-1/apply" in nk.url and item.get("status") == "review" and "Check the AI answers: made without an API key" in missing,
+                  f"no key: auto-submit on, but Autopilot stops for review on built-in answers ({nk.url}, {item.get('status')}, {missing})")
+            art = sw.evaluate("async () => (await chrome.storage.local.get('job:jobs.lever.co/acme/nokey-1'))['job:jobs.lever.co/acme/nokey-1'] || {}")
+            check(not art.get("tailoredText"), "no key: auto-tailor doesn't run on the built-in model")
+            nk_tab = sw.evaluate("async () => (await chrome.tabs.query({url: 'https://jobs.lever.co/acme/nokey-1/*'}))[0].id")
+            nkp = ctx.new_page()
+            nkp.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={nk_tab}")
+            try:
+                # The run's panel opens on its Autopilot tab, so the Apply tab's checklist is there but hidden.
+                nkp.wait_for_selector("#checklist .local-note", state="attached", timeout=8000)
+                note = nkp.text_content("#checklist .local-note") or ""
+            except Exception:
+                note = ""
+            check("less accurate than an API key" in note and "Add a key" in note, f"no key: the side panel says the answers are less accurate ({note!r})")
+            nkp.close()
+            nk.close()
+        # Same title as the Lever job the tracker checks below look up by title; take it back out.
+        sw.evaluate("""async ([s]) => { globalThis.LanguageModel = globalThis.__nativeLM;
+            const { tracker = [] } = await chrome.storage.local.get('tracker');
+            await chrome.storage.local.set({ settings: s, queue: {items: [], running: false, currentIndex: -1, tabId: null},
+              tracker: tracker.filter((t) => !t.url.includes('/nokey-1')) }); }""", [SETTINGS])
 
         # ---------- Dashboard Apply: opens the posting, goes to the form, fills it, never submits ----------
         # autoSubmit is on here on purpose: only Autopilot may submit, never Apply.

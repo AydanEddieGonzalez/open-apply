@@ -1,7 +1,16 @@
 // Provider-agnostic LLM client. Calls go straight from the extension to the provider
 // with the user's own key. Nothing is proxied through a third-party server.
 
+import { localAvailability, localComplete } from "./localai.js";
+
 export class LLMError extends Error {}
+
+// Which AI answers: "key" (the chosen provider, with its key), "chrome" (no key, and Chrome's
+// built-in model is downloaded), or null (neither). A keyed call never touches the built-in model.
+export async function aiBackend(settings) {
+  if (settings?.keys?.[settings.provider]) return "key";
+  return (await localAvailability()) === "available" ? "chrome" : null;
+}
 
 const CUT_OFF = "The AI's answer was cut off before it finished. Try again, or pick a model with a larger output limit.";
 const REASONING_HEADROOM = 6000;
@@ -20,7 +29,13 @@ export async function complete({ settings, system, prompt, stable = "", maxToken
   const provider = settings.provider;
   const key = settings.keys?.[provider];
   const model = (fast && settings.fastModels?.[provider]) || settings.models?.[provider];
-  if (!key) throw new LLMError(`No API key set for ${provider}. Add one in OpenApply settings.`);
+  if (!key) {
+    // No key: Chrome's built-in model, when it's downloaded (localai.js). It can't search or read files.
+    if ((await aiBackend(settings)) !== "chrome") throw new LLMError(`No API key set for ${provider}. Add one in OpenApply settings.`);
+    if (webSearch) throw new LLMError("This needs an API key (it searches the web).");
+    if (files?.length) throw new LLMError("This needs an API key (it reads a file).");
+    return localComplete({ system, prompt: stable ? `${stable}\n\n${prompt}` : prompt, json });
+  }
   if (!model) throw new LLMError(`No model set for ${provider}.`);
 
   const search = webSearch ? { maxSearches } : null;

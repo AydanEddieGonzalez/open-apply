@@ -9,6 +9,7 @@ import { openLetterDialog } from "../app/letter-form.js";
 import { startAutopilot } from "../app/autopilot-start.js";
 import { statusLabel } from "../lib/queue-labels.js";
 import { openFeedbackDialog } from "../app/feedback-form.js";
+import { localNote, refreshAiLocal } from "../app/local-ai-ui.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -157,6 +158,7 @@ function renderChecklist(s) {
   }
   sub.append(bar, legend);
   if (s.files?.length) sub.append(Object.assign(document.createElement("div"), { className: "check-files", textContent: "Uploaded: " + s.files.join(", ") }));
+  if (s.localAI) sub.append(localNote({ newTab: true }));
 
   const body = $("check-body");
   body.replaceChildren();
@@ -250,7 +252,9 @@ const afterFill = (res) => setMode(current.info?.multiStep && !res.reviewStep ? 
 async function checkSetup() {
   const [settings, profile] = await Promise.all([send("getSettings"), send("getProfile")]);
   const problems = [];
-  if (!settings.keys[settings.provider]) problems.push(`Add your ${settings.provider} API key`);
+  // No key is fine when Chrome's built-in AI is on (less accurate, and the results say so).
+  const noAI = !settings.keys[settings.provider] && (await refreshAiLocal().catch(() => "unavailable")) !== "available";
+  if (noAI) problems.push(`Add your ${settings.provider} API key, or turn on Chrome's built-in AI`);
   if (!profile.firstName || !profile.email) problems.push("Fill in your profile");
   if (!profile.resumeText) problems.push("Upload your resume");
   const w = $("setup-warning");
@@ -264,7 +268,7 @@ async function checkSetup() {
     const b = document.createElement("button");
     b.className = "btn small";
     b.textContent = "Finish setup";
-    b.onclick = () => openApp(!settings.keys[settings.provider] ? "profile/settings" : !profile.resumeText ? "documents" : "profile");
+    b.onclick = () => openApp(noAI ? "profile/settings" : !profile.resumeText ? "documents" : "profile");
     w.append(p, ul, b);
   } else w.hidden = true;
 }
@@ -390,10 +394,12 @@ async function loadArtifacts() {
     $("tailored-text").value = art.tailoredText;
     const outdated = art.tailoredStale ? "Made from an older version of your resume. Tailor again to include your latest profile." : "";
     $("tailored-notes").textContent = [outdated, art.tailoredNotes].filter(Boolean).join("\n\n");
+    $("tailored-local").replaceChildren(...(art.tailoredMadeBy === "chrome" ? [localNote({ newTab: true })] : []));
   } else $("tailored").hidden = true;
   if (art.coverLetter) {
     $("cover").hidden = false;
     $("cover-text").value = art.coverLetter;
+    $("cover-local").replaceChildren(...(art.coverLetterMadeBy === "chrome" ? [localNote({ newTab: true })] : []));
   } else $("cover").hidden = true;
   if (art.match) renderMatch(art.match);
   renderJobMeta(art.job || {});
