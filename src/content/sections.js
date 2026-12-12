@@ -8,7 +8,7 @@
 //   items: (profile) => [...],                 entries built from other profile fields instead (websites)
 //   label: "Work experience",                 shown in the side panel's checklist
 //   heading: /work experience|employment/i,   finds the section by its heading when `container` misses
-//   container: "css, css",                    section root (optional)
+//   container: "css, css" | (root) => el,     section root (optional)
 //   entry: "css",                             one element per entry, or:
 //   anchor: "css",                            a field that appears once per entry (e.g. the job title input);
 //                                             each entry is the largest ancestor holding just one anchor
@@ -100,7 +100,7 @@
   }
 
   function findContainer(cfg, root) {
-    const direct = cfg.container && query(root, cfg.container);
+    const direct = typeof cfg.container === "function" ? cfg.container(root) : cfg.container && query(root, cfg.container);
     if (direct) return direct;
     const c = findByHeading(cfg, root);
     // The label-only fallback must land on a small section, never the whole form.
@@ -151,6 +151,10 @@
   // ---------- Setting values ----------
   async function apply(el, method, value) {
     const candidates = Array.isArray(value) ? value : [value];
+    // A site's own pickers: one call with every candidate (SuccessFactors opens its long list once),
+    // and its own date widget.
+    if (method === "listbox" && siteAdapter?.pickListbox && siteAdapter.pickAll) return siteAdapter.pickListbox(el, candidates.filter((v) => v != null && v !== ""));
+    if (method === "date" && siteAdapter?.setDate) return siteAdapter.setDate(el, String(candidates[0] ?? ""));
     if (method === "check") {
       const want = !!value;
       if (el.type === "checkbox") OA.setChecked(el, want);

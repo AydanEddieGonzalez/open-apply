@@ -6,3 +6,4 @@ Thumbs.db
 *.tgz
 .superpowers/
 dist/
+careers/*

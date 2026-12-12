@@ -30,7 +30,7 @@ Found a problem? Send feedback from the side panel or Settings: it opens an emai
 
 Private by design: no server and no account. Your profile, resumes, and tracker stay in your browser, and AI requests go straight from your browser to the provider you pick.
 
-Works on Greenhouse, Lever, Ashby, Workday, SmartRecruiters, and Oracle job pages, plus Amazon, Google, and Microsoft careers (beta), and on other sites when you choose "Try it anyway".
+Works on Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Oracle, and SAP SuccessFactors job pages, plus Amazon, Google, and Microsoft careers (beta), and on other sites when you choose "Try it anyway".
 
 Open source (MIT): https://github.com/AydanEddieGonzalez/open-apply
 
@@ -124,6 +124,42 @@ Fills in job applications on SmartRecruiters.
 
 ### https://*.oraclecloud.com/hcmUI/CandidateExperience/*
 Fills in job applications on Oracle Recruiting Cloud career sites (only their application pages).
+
+### https://*.successfactors.com/career*
+Fills in job applications on SAP SuccessFactors career sites (only their career pages).
+
+### https://*.successfactors.com/portalcareer*
+Fills in job applications on SAP SuccessFactors career sites (only their career pages).
+
+### https://*.successfactors.com/sfcareer*
+Fills in job applications on SAP SuccessFactors career sites (only their career pages).
+
+### https://*.successfactors.eu/career*
+Fills in job applications on SAP SuccessFactors career sites (EU) (only their career pages).
+
+### https://*.successfactors.eu/portalcareer*
+Fills in job applications on SAP SuccessFactors career sites (EU) (only their career pages).
+
+### https://*.successfactors.eu/sfcareer*
+Fills in job applications on SAP SuccessFactors career sites (EU) (only their career pages).
+
+### https://*.sapsf.com/career*
+Fills in job applications on SAP SuccessFactors career sites on this domain (only their career pages).
+
+### https://*.sapsf.com/portalcareer*
+Fills in job applications on SAP SuccessFactors career sites on this domain (only their career pages).
+
+### https://*.sapsf.com/sfcareer*
+Fills in job applications on SAP SuccessFactors career sites on this domain (only their career pages).
+
+### https://*.sapsf.eu/career*
+Fills in job applications on SAP SuccessFactors career sites on this domain (EU) (only their career pages).
+
+### https://*.sapsf.eu/portalcareer*
+Fills in job applications on SAP SuccessFactors career sites on this domain (EU) (only their career pages).
+
+### https://*.sapsf.eu/sfcareer*
+Fills in job applications on SAP SuccessFactors career sites on this domain (EU) (only their career pages).
 
 ### https://www.amazon.jobs/*
 Fills in job applications on Amazon's career site, and reads the job's description from its posting.

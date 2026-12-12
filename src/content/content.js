@@ -21,13 +21,16 @@
   // Queue runs advance multi-step forms on their own; these stop a run that isn't getting anywhere.
   const MAX_AUTO_STEPS = 15;
   let autoSteps = 0;
+  // The address a job is kept under: the page's own, unless the adapter knows a steadier one
+  // (SuccessFactors' address holds a session token that changes per visit).
+  const jobUrl = () => adapter.jobUrl?.() || location.href;
   const stepSignature = () => `${location.pathname}|${adapter.stepName?.() || ""}`;
 
   async function currentJob() {
     // An adapter can add what only its site's own API has (Oracle's form page shows no description).
     const scraped = { ...adapter.getJob(), ...((await adapter.jobDetails?.().catch(() => null)) || {}) };
     try {
-      lastJob = await OA.send("saveJob", { url: location.href, job: scraped });
+      lastJob = await OA.send("saveJob", { url: jobUrl(), job: scraped });
     } catch {
       lastJob = scraped;
     }
@@ -64,7 +67,7 @@
     try {
       const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile")]);
       const job = await currentJob();
-      const url = location.href;
+      const url = jobUrl();
 
       // Sites that read an uploaded resume into the form (afterResumeUploadDelay) get the files first,
       // so their parser can't overwrite what's filled after it. On the others nothing reads it, so the
@@ -130,9 +133,10 @@
         const { cl, error } = await coverLetter();
         if (error) summary.missing.push("Cover letter (" + error + ")");
         if (cl) {
-          await OA.uploadFile(f.el, cl);
-          markAs(f, "filled");
-          summary.files.push("Cover letter");
+          if (await OA.putFile(f, cl)) {
+            markAs(f, "filled");
+            summary.files.push("Cover letter");
+          }
         }
       };
       const uploadFiles = async (all) => {
@@ -141,8 +145,7 @@
           if (OA.hasValue(f)) continue;
           if (OA.isResumeField(f) || (fileFields.length === 1 && !OA.isCoverLetterField(f) && !OA.isOtherDocField(f))) {
             const file = await OA.send("getResumeFile", { url });
-            if (file) {
-              await OA.uploadFile(f.el, file);
+            if (file && (await OA.putFile(f, file))) {
               markAs(f, "filled");
               summary.files.push(file.tailored ? "Tailored resume" : "Resume");
               // e.g. the uploaded resume went instead of a tailored one its PDF font couldn't draw.
@@ -166,7 +169,7 @@
         // box, after its Easy Apply box read the file): put the resume back where it's still missing.
         for (const f of fields.filter((x) => x.kind === "file" && OA.isResumeField(x) && !OA.hasValue(x))) {
           const file = await OA.send("getResumeFile", { url });
-          if (file && (await OA.uploadFile(f.el, file))) markAs(f, "filled");
+          if (file && (await OA.putFile(f, file))) markAs(f, "filled");
         }
       }
 
@@ -220,6 +223,27 @@
             return;
           }
         }
+        // Self-identification answers are picked from the options ("Race/Ethnicity" may list "Hispanic or Latino").
+        if (!f.options && OA.isEeoField(f)) {
+          if (f.readOptions) f.options = await f.readOptions();
+          else if (f.kind === "combobox") {
+            // One open: the answer is picked from the menu as it shows.
+            let cv;
+            const ok = await OA.fillCombobox(f.el, (texts) => {
+              f.options = texts.length ? texts : null;
+              cv = OA.ruleValue(f, profile);
+              return cv;
+            });
+            if (ok) {
+              markAs(f, "filled");
+              summary.filled++;
+            } else {
+              if (typeof cv === "string" && cv.trim()) f.savedAnswer = cv;
+              pending.push(f);
+            }
+            return;
+          }
+        }
         const v = OA.ruleValue(f, profile);
         if (v === OA.SKIP) return; // e.g. Address Line 2: optional, and must not get Line 1
         if (prefilled && !Array.isArray(v)) return; // a one-answer prompt that's already answered
@@ -237,6 +261,18 @@
       for (const f of fields) {
         if (OA.stopRun) return pausedNow(summary);
         await fillFromRules(f, { letterReady: !overlap });
+      }
+      // Questions an answer just revealed (Greenhouse shows Race only after "Hispanic or Latino?" = No): one more pass.
+      {
+        // New by element and by question: a field the site only redrew isn't asked twice.
+        const seen = new Set(fields.map((f) => f.el));
+        const asked = new Set(fields.map((f) => `${f.kind}|${f.label || f.name || ""}`));
+        const revealed = collect().filter((f) => !seen.has(f.el) && !asked.has(`${f.kind}|${f.label || f.name || ""}`));
+        for (const f of revealed) {
+          if (OA.stopRun) return pausedNow(summary);
+          await fillFromRules(f, { letterReady: !overlap });
+        }
+        if (revealed.length) fields = collect();
       }
       if (overlap) {
         // Tailoring ran alongside the rules: now the files go in (the tailored resume, if it worked).
@@ -643,7 +679,7 @@
         if (root !== document && !root.contains(e.target)) return;
       }
       rememberAnswers(); // before the page navigates away
-      const pending = { url: location.href, job: lastJob || job, t: Date.now() };
+      const pending = { url: jobUrl(), job: lastJob || job, t: Date.now() };
       try {
         sessionStorage.setItem("oaPendingSubmit", JSON.stringify(pending));
       } catch {}
@@ -894,14 +930,13 @@
   // replacing whatever is there. Returns { attached, field, reparse }.
   async function attachDocument(what) {
     if (!adapter.isApplicationPage()) return { attached: false };
-    const url = location.href;
+    const url = jobUrl();
     const fileFields = collect().filter((f) => f.kind === "file");
     const only = fileFields.length === 1 && !OA.isCoverLetterField(fileFields[0]) && !OA.isOtherDocField(fileFields[0]) ? fileFields[0] : null;
     if (what === "resume") {
       const f = fileFields.find((x) => OA.isResumeField(x)) || only;
       const file = f && (await OA.send("getResumeFile", { url }));
-      if (!file) return { attached: false };
-      await OA.uploadFile(f.el, file);
+      if (!file || !(await OA.putFile(f, file))) return { attached: false };
       OA.mark(f.el, "filled");
       // Lever, Ashby, and Workday read the new resume and may rewrite fields from it.
       // note: the uploaded resume went instead of the tailored one (its PDF font couldn't draw it).
@@ -911,7 +946,7 @@
     if (!cl) return { attached: false };
     const box = fileFields.find((x) => OA.isCoverLetterField(x));
     if (box) {
-      await OA.uploadFile(box.el, cl);
+      if (!(await OA.putFile(box, cl))) return { attached: false };
       OA.mark(box.el, "filled");
       return { attached: true, field: "cover" };
     }
@@ -950,7 +985,7 @@
         isApplicationPage: adapter.isApplicationPage(),
         fieldCount: adapter.isApplicationPage() ? collect().length : 0,
         job,
-        url: location.href,
+        url: jobUrl(),
         frame: isTop ? "top" : "iframe",
         multiStep: !!adapter.multiStep,
         step: adapter.stepName?.() || "",

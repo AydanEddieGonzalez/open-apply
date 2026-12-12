@@ -211,6 +211,7 @@ Return JSON: {"answers": [{"id": "<question id>", "value": "<answer>"}]}
 - Leave value "" if you genuinely can't answer from the materials.
 - A question with "savedAnswer" is one the candidate answered before, in their own words. Pick the option that means the same thing as that answer (e.g. savedAnswer "Yes, I'm a US citizen" -> "U.S. citizen or permanent resident"). If no option means the same thing, leave value "".
 - Eligibility questions (work authorization, visa sponsorship, age, criminal history, background or drug checks, security clearance, citizenship): answer only from a "savedAnswer", picking the option that means the same thing. Without a savedAnswer, leave value "". Never default to "No" or "Yes". Read the question itself: a note like "answering No won't bar you" doesn't change what's asked.
+- Demographic questions (race, ethnicity, Hispanic or Latino, gender, sex, sexual orientation, transgender status, veteran status, disability): answer only from a "savedAnswer", picking the option that means the same thing. Without a savedAnswer, leave value "". Never infer them from the candidate's name, school, languages, or resume.
 - A question with "optionsNote" shows only some of its options. If the right answer isn't among them, leave value "".
 
 QUESTIONS
@@ -226,12 +227,20 @@ ${jobBlock(job, trimPosting(job.description, 5000))}`,
 // own answer (profile rule or Common questions, sent as savedAnswer) to map onto the options.
 export const ELIGIBILITY_RE = /authori[sz]ed|authori[sz]ation|eligib\w* to work|right to work|legally (able|eligible|permitted)|sponsor|\bvisa\b|\b18\b|eighteen|years (of age|old)|legal age|age of majority|minimum age|criminal|convicted|conviction|felony|misdemeanou?r|background (check|screen)|drug (test|screen)|security clearance|\bclearance\b|citizen|export control|itar\b/i;
 
-// The AI's answers with any eligibility answer it made up removed (left for the user).
+// Demographic questions: the AI never guesses them (from a name, a school, a language) either. Only a
+// short question or one with options counts, so an essay that mentions diversity is still answered.
+export const DEMOGRAPHIC_RE = /\brace\b|ethnic|hispanic|latin[oax]|\bgender\b|\bsex\b|sexual orientation|transgender|\blgbt|veteran|disabilit/i;
+const isDemographic = (q) => {
+  const text = String(q.question || q.label || "");
+  return DEMOGRAPHIC_RE.test(text) && ((Array.isArray(q.options) && q.options.length > 0) || ["select", "radio", "checkbox", "combobox"].includes(q.type) || text.length <= 120);
+};
+
+// The AI's answers with any eligibility or demographic answer it made up removed (left for the user).
 export function withoutGuessedEligibility(answers = [], questions = []) {
   const byId = new Map(questions.map((q) => [q.id, q]));
   return answers.map((a) => {
     const q = byId.get(a?.id);
-    return q && !q.savedAnswer && ELIGIBILITY_RE.test(String(q.question || q.label || "")) ? { ...a, value: "" } : a;
+    return q && !q.savedAnswer && (ELIGIBILITY_RE.test(String(q.question || q.label || "")) || isDemographic(q)) ? { ...a, value: "" } : a;
   });
 }
 

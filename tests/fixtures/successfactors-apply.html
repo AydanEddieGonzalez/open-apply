@@ -1,0 +1,325 @@
+<!doctype html>
+<!-- A look-alike of SAP SuccessFactors' classic career portal application form (/portalcareer,
+     career_ns=job_application), structure copied from a live form in Dec 2026. Made-up company
+     ("Northwind Robotics", tenant NorthwindLive) and job. What it reproduces:
+     - widget-numbered ids ("12:_input"), collapsible sections, closed ones display:none, "Expand all";
+     - dropdowns: input.rcmpaginatedselectinput[role=combobox] + "N:_selectButton"; the list opens in an
+       overlay at the end of <body>, 100 options per page, the next page loaded on scroll, every page a
+       <ul> with the same id; typing filters (keyup); a pick fills the box; "No Selection" first;
+     - dropdowns disabled until the one before them is answered (Race after Ethnicity; School after State);
+     - Gender as role=radio spans named by aria-labelledby, "No Selection" ticked to start;
+     - dates: a UI5 web component with the real <input> two shadow roots deep;
+     - attachments: "+" opens a dialog holding the file input;
+     - Work Experience / Education rows added by "Add";
+     - footer: Save (a draft; must never be pressed) and Apply. -->
+<html><head><title>Career Opportunities: Apply for Robotics Intern (4021)</title>
+<style>
+  .displayNone, .sectionContentClosed { display: none; }
+  .sf-overlay { position: absolute; left: 10px; top: 10px; background: #fff; border: 1px solid #888; z-index: 10; }
+  .sf-combo-listselect { height: 220px; width: 300px; overflow-y: auto; }
+  .sf-combo-listselect li { height: 20px; list-style: none; }
+  [role=dialog] { position: fixed; top: 40px; left: 40px; background: #fff; border: 1px solid #000; padding: 10px; z-index: 20; }
+  .RCMFormField { margin: 6px 0; }
+</style>
+</head><body>
+<div id="rmkContent">
+<form id="careerform" onsubmit="return false">
+<input type="hidden" id="career_company" value="NorthwindLive">
+<input type="hidden" id="career_job_req_id" value="4021">
+<input type="hidden" id="career_ns" value="job_application">
+<div id="rcmJobApplicationCtr" aria-label="Job Application Form">
+  <div id="pageTitle_"><h1>Robotics Intern (4021)</h1></div>
+  <a role="button" tabindex="0" id="30:_expandAllSections" class="expandCollapseTxt">Expand all sections</a>
+  <div id="sections"></div>
+  <div class="footer">
+    <button type="button" id="349:_backToListing">View Profile</button>
+    <button type="button" id="349:_saveBtn">Save</button>
+    <button type="button" id="349:_submitBtn" class="rcmSaveButton">Apply</button>
+  </div>
+</div>
+</form>
+<h2>About Northwind</h2><p>Northwind Robotics builds warehouse robots.</p>
+</div>
+<script>
+(() => {
+  let next = 40;
+  const nid = () => String(next++);
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const STATES = ["Alabama", "Alaska", "Arizona", "California", "Colorado", "New York", "Pennsylvania", "Texas", "Washington"];
+  const COUNTRIES = ["Afghanistan", "Albania"].concat(Array.from({ length: 150 }, (_, i) => "Country " + (i + 1)), ["Canada", "Mexico", "United States"]);
+  // Degree: the right answer sits on the second page (after 110 others).
+  const DEGREES = Array.from({ length: 110 }, (_, i) => "Certificate " + (i + 1)).concat(["Associate's Degree", "Bachelor's Degree", "Master's Degree"]);
+  const AREAS = ["Computer Science", "Electrical Engineering", "Mechanical Engineering", "Other"];
+  const SCHOOLS = { California: ["Stanford University", "University of California, Berkeley", "Other"] };
+  const lists = {}; // input id -> function () => options
+
+  // ---- Dropdown (rcmpaginatedselect) ----
+  let open = null; // { input, overlay, scroller, items, page }
+  function closeList() {
+    if (!open) return;
+    open.overlay.remove();
+    open.input.setAttribute("aria-expanded", "false");
+    open = null;
+  }
+  function renderPage(o) {
+    const start = o.page * 100;
+    const chunk = o.items.slice(start, start + 100);
+    if (!chunk.length) return false;
+    const page = document.createElement("div");
+    page.className = "scrolling-page";
+    page.innerHTML = `<ul id="${o.listId}" class="sf-list-select" role="listbox" aria-expanded="true">` +
+      chunk.map((t, i) => `<li role="option" class="sf-list-item" aria-posinset="${start + i + 1}" aria-setsize="${o.items.length}" aria-selected="false" tabindex="-1"><a title="${esc(t)}">${esc(t)}</a></li>`).join("") + "</ul>";
+    o.scroller.querySelector(".scrollPage").appendChild(page);
+    o.page++;
+    return true;
+  }
+  function openList(input, filter) {
+    closeList();
+    const base = input.id.replace(/:_input$/, "");
+    const listNum = String(Number(base) + 1);
+    let items = ["No Selection"].concat(lists[input.id]());
+    if (filter) items = items.filter((t) => t.toLowerCase().includes(filter.toLowerCase()));
+    const overlay = document.createElement("div");
+    overlay.className = "sf-overlay documentOverlay";
+    overlay.innerHTML = `<div id="${listNum}:" class="globalMenu sf-combo-listselect"><div class="scrollPage"></div></div>`;
+    document.body.appendChild(overlay);
+    const r = input.getBoundingClientRect();
+    overlay.style.top = window.scrollY + r.bottom + "px";
+    overlay.style.left = window.scrollX + r.left + "px";
+    open = { input, overlay, scroller: overlay.firstChild, items, page: 0, listId: listNum + ":_listSelect" };
+    renderPage(open);
+    input.setAttribute("aria-expanded", "true");
+    const o = open;
+    o.scroller.addEventListener("scroll", () => {
+      if (o.scroller.scrollTop + o.scroller.clientHeight >= o.scroller.scrollHeight - 30) setTimeout(() => renderPage(o), 150);
+    });
+    o.scroller.addEventListener("click", (e) => {
+      const li = e.target.closest("li[role=option]");
+      if (!li) return;
+      const text = li.querySelector("a").getAttribute("title");
+      choose(o.input, text === "No Selection" ? "" : text);
+      closeList();
+    });
+  }
+  function choose(input, text) {
+    input.value = text;
+    input.title = text || input.getAttribute("aria-label");
+    input.dispatchEvent(new CustomEvent("sf-change", { detail: text }));
+  }
+  function combo(label, options, { required = false, disabled = false, value = "" } = {}) {
+    const n = nid();
+    nid(); // the list's number
+    const id = n + ":_input";
+    lists[id] = options;
+    return `<div class="RCMFormField"><label for="${id}" class="rcmFormFieldLabel">${required ? '<span class="requiredField" aria-hidden="true">*</span>&nbsp;' : ""}${esc(label)}</label>
+      <span class="sfCascadingPicklist"><div class="paginatedPicklistContainer">
+      <input id="${id}" type="text" class="rcmpaginatedselectinput" aria-label="${esc(label)}" title="${esc(value || label)}" placeholder="No Selection" value="${esc(value)}"
+        aria-controls="${Number(n) + 1}:_listSelect" autocomplete="off" ${disabled ? "disabled" : 'role="combobox"'} ${required ? 'aria-required="true"' : ""} aria-expanded="false">
+      <button type="button" id="${n}:_selectButton" aria-label="Open list">v</button></div></span></div>`;
+  }
+  function text(label, name, { required = false } = {}) {
+    const id = nid() + ":_txtFld";
+    return `<div class="RCMFormField"><label for="${id}" class="rcmFormFieldLabel">${required ? '<span class="requiredField">*</span>&nbsp;' : ""}${esc(label)}</label>
+      <input id="${id}" name="${name}" type="text" class="fd-input" data-testid="sfTextField" aria-required="${required}"></div>`;
+  }
+  function datePicker(label, { required = false } = {}) {
+    const id = nid() + ":_datepicker";
+    return `<div class="RCMFormField"><label for="${id}" class="rcmFormFieldLabel">${esc(label)}</label><div id="${id}" class="datePicker">
+      <ui5-date-picker-xweb-calendar-widget title="${esc(label)}" accessible-name="${esc(label)}" value="" format-pattern="MM/dd/yyyy" placeholder="MM/DD/YYYY" ${required ? "required" : ""}></ui5-date-picker-xweb-calendar-widget></div></div>`;
+  }
+  function attachment(label, { required = false } = {}) {
+    const lab = nid();
+    const n = nid();
+    return `<label id="${lab}:" for="" class="rcmFormFieldLabel">${required ? '<span class="requiredField">*</span>&nbsp;' : ""}${esc(label)}</label>
+      <div class="attachmentComponentInput"><div id="${n}:_attachWrapper">
+      <div id="${n}:_attachSuccess" class="attachSuccessIcon displayNone">File is uploaded successfully</div>
+      <span id="${n}:_ariaAttachLabel" class="hiddenAriaContent" style="position:absolute;left:-9999px">Upload a ${esc(label)}${required ? " Required" : ""}</span>
+      <div id="${n}:_attachLabel"><span>Upload a ${esc(label)}</span></div>
+      <div id="${n}:_attachDownloadLabel" class="displayNone" role="button"></div>
+      <span tabindex="0" role="button" id="${n}:_attachIcon" class="addAttachments" data-label="${esc(label)}">+</span></div></div>`;
+  }
+  function section(title, body, { closed = true } = {}) {
+    const n = nid();
+    return `<div id="${n}:section" class="rcmFormSection"><h2 id="${n}:headerLabel" class="sectionTitle rcmFormSectionTitle">
+      <button type="button" id="${n}:topBar" aria-expanded="${!closed}"><span aria-hidden="true" class="sectionExpandCollapse"></span><span>${esc(title)}</span><span class="hiddenAriaContent" style="position:absolute;left:-9999px">Section has errors</span></button></h2>
+      <div id="${n}:sectionContent" class="${closed ? "sectionContentClosed" : "sectionContentOpen"}">${body}</div></div>`;
+  }
+  function rowsSection(title, kind) {
+    const n = nid();
+    return section(title, `<div id="${n}:rows"></div><div tabindex="0" role="button" title="Add new row" id="${n}:_addRowBtn" class="addRowButton" data-kind="${kind}"> Add</div>`);
+  }
+  function radioGroup(label, options) {
+    const g = nid();
+    const lab = nid();
+    return `<div class="RCMFormField"><span id="${lab}:" class="rcmFormFieldLabel">${esc(label)}</span><div id="${g}:" class="radioGroup" role="radiogroup" aria-labelledby="${lab}:">` +
+      options.map((o, i) => {
+        const r = nid();
+        return `<div class="globalRadio"><span id="${r}:_radio" class="radioCheck" data-group="${g}"><span class="radioContainer" id="${r}:_anchor" role="radio" aria-checked="${i === 0}" aria-labelledby="${r}:_radiolabel" tabindex="0"><span class="dot"></span></span><label id="${r}:_radiolabel" class="radioLabel">${esc(o)}</label></span></div>`;
+      }).join("") + "</div></div>";
+  }
+
+  const ETHNICITY = ["Hispanic or Latino", "Not Hispanic or Latino", "I do not wish to self-identify"];
+  const RACES = ["American Indian or Alaska Native", "Asian", "Black or African American", "White", "Two or More Races", "I do not wish to self-identify"];
+  const HEAR = Array.from({ length: 30 }, (_, i) => "Job board " + (i + 1)).concat(["Referral", "Company website"]);
+
+  $("sections").innerHTML =
+    section("Profile Information", text("First Name", "firstName", { required: true }) + text("Last Name", "lastName", { required: true }) +
+      text("Email Address", "contactEmail", { required: true }) + text("Cell Phone", "cellPhone") +
+      combo("Country", () => COUNTRIES, { value: "United States" }) + combo("State/Province", () => STATES, { required: true }) + text("City", "city"), { closed: false }) +
+    section("My Documents", attachment("Resume", { required: true }) + attachment("Cover letter")) +
+    section("Job-Specific Information",
+      combo("Are you legally authorized to work in the United States?", () => ["Yes", "No"], { required: true }) +
+      combo("Will you now or in the future require sponsorship for employment visa status?", () => ["Yes", "No"], { required: true }) +
+      combo("How did you hear about this opening?", () => HEAR) +
+      datePicker("What date are you available to start work?") +
+      combo("Acknowledgement", () => ["I acknowledge", "I do not acknowledge"], { required: true }) +
+      text("Electronic Signature on Employment Application", "app_ApplicantStatementSignature", { required: true })) +
+    rowsSection("Previous Work Experience", "work") +
+    rowsSection("Education/Qualifications", "edu") +
+    section("Voluntary Self-Identification",
+      combo("Ethnicity", () => ETHNICITY) + combo("Race", () => RACES, { disabled: true }) + radioGroup("Gender", ["No Selection", "Female", "Male"]));
+
+  // Race turns on once Ethnicity is answered (the site loads it).
+  const ethnicity = document.querySelector("input[aria-label='Ethnicity']");
+  const race = document.querySelector("input[aria-label='Race']");
+  ethnicity.addEventListener("sf-change", () => setTimeout(() => {
+    race.disabled = false;
+    race.setAttribute("role", "combobox");
+  }, 300));
+
+  // ---- Rows ----
+  function workRow() {
+    const n = nid();
+    return `<div id="${n}:_sectionComponent" class="rcmSectionComponent"><span class="hiddenAriaContent" style="position:absolute;left:-9999px">Row number</span>` +
+      combo("Previous Employer Type", () => ["Private company", "Public company", "Government"], { required: true }) +
+      datePicker("Start Date") + datePicker("End Date") + text("Company Name", "VFLD1") + text("Position", "VFLD6") +
+      `<div id="${n}:_deleteIcon"><div role="button" title="Delete Row" class="iconHolder">x</div></div></div>`;
+  }
+  function eduRow() {
+    const n = nid();
+    const html = `<div id="${n}:_sectionComponent" class="rcmSectionComponent">` +
+      combo("Education/Qualification Country", () => COUNTRIES, { required: true }) +
+      combo("Education/Qualification State/Province", () => STATES, { required: true, disabled: true }) +
+      combo("School/Institution Name", () => [], { required: true, disabled: true }) +
+      text("If other, enter School/Institution Name", "VFLD6") +
+      combo("Degree", () => DEGREES, { required: true }) + datePicker("Completion Date") +
+      combo("Area of Study", () => AREAS, { required: true }) + text("If other, enter Area of Study", "VFLD9") +
+      `<div id="${n}:_deleteIcon"><div role="button" title="Delete Row" class="iconHolder">x</div></div></div>`;
+    return html;
+  }
+  function wireEduRow(row) {
+    const [country, state, school] = row.querySelectorAll("input.rcmpaginatedselectinput");
+    country.addEventListener("sf-change", () => setTimeout(() => { state.disabled = false; state.setAttribute("role", "combobox"); }, 300));
+    state.addEventListener("sf-change", (e) => setTimeout(() => {
+      lists[school.id] = () => SCHOOLS[e.detail] || ["Other"];
+      school.disabled = false;
+      school.setAttribute("role", "combobox");
+    }, 300));
+  }
+
+  // ---- Events ----
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.id === "30:_expandAllSections") {
+      document.querySelectorAll(".sectionContentClosed").forEach((s) => s.classList.replace("sectionContentClosed", "sectionContentOpen"));
+      return;
+    }
+    const top = t.closest("button[id$=':topBar']");
+    if (top) {
+      const c = $(top.id.replace(":topBar", ":sectionContent"));
+      const closed = c.classList.contains("sectionContentClosed");
+      c.className = closed ? "sectionContentOpen" : "sectionContentClosed";
+      top.setAttribute("aria-expanded", String(closed));
+      return;
+    }
+    const btn = t.closest("button[id$=':_selectButton']");
+    if (btn) {
+      const input = $(btn.id.replace(":_selectButton", ":_input"));
+      if (input.disabled) return;
+      if (open && open.input === input) closeList();
+      else openList(input);
+      return;
+    }
+    if (t.matches("input.rcmpaginatedselectinput") && !t.disabled) {
+      if (!open || open.input !== t) openList(t);
+      return;
+    }
+    if (open && !t.closest(".sf-overlay")) closeList();
+    const add = t.closest("[id$=':_addRowBtn']");
+    if (add) {
+      const rows = $(add.id.replace(":_addRowBtn", ":rows"));
+      rows.insertAdjacentHTML("beforeend", add.dataset.kind === "work" ? workRow() : eduRow());
+      if (add.dataset.kind === "edu") wireEduRow(rows.lastElementChild);
+      return;
+    }
+    const radio = t.closest("span[id$=':_radio']");
+    if (radio) {
+      document.querySelectorAll(`span[data-group="${radio.dataset.group}"] [role=radio]`).forEach((r) => r.setAttribute("aria-checked", String(radio.contains(r))));
+      return;
+    }
+    const icon = t.closest("[id$=':_attachIcon']");
+    if (icon) {
+      const n = icon.id.replace(":_attachIcon", "");
+      const d = document.createElement("div");
+      d.setAttribute("role", "dialog");
+      d.setAttribute("aria-modal", "true");
+      d.innerHTML = `<span id="u${n}">Upload from Device</span><input type="file" class="fileUpload" name="fileData1" aria-labelledby="u${n}"><span role="button">Upload from Dropbox</span><button type="button" class="close">Cancel</button>`;
+      document.body.appendChild(d);
+      d.querySelector("input").addEventListener("change", (ev) => {
+        const f = ev.target.files[0];
+        if (!f) return;
+        setTimeout(() => {
+          $(n + ":_attachSuccess").classList.remove("displayNone");
+          const dl = $(n + ":_attachDownloadLabel");
+          dl.textContent = f.name;
+          dl.classList.remove("displayNone");
+          document.body.dataset["upload" + icon.dataset.label.replace(/\W/g, "")] = f.name;
+          d.remove();
+        }, 400);
+      });
+      d.querySelector(".close").addEventListener("click", () => d.remove());
+      return;
+    }
+    if (t.id === "349:_saveBtn") document.body.dataset.saved = "1";
+    if (t.id === "349:_submitBtn") document.body.dataset.applied = "1";
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeList();
+      document.querySelectorAll("[role=dialog]").forEach((d) => d.remove());
+    }
+  });
+  // Typing filters the open list (the site's handler is on keyup).
+  document.addEventListener("keyup", (e) => {
+    const t = e.target;
+    if (t.matches?.("input.rcmpaginatedselectinput") && e.key !== "Escape" && e.key !== "Enter") openList(t, t.value);
+  });
+
+  // ---- The date component: <input> two shadow roots deep; Enter or change sets the value ----
+  class Inner extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML = '<input type="text" placeholder="MM/DD/YYYY">';
+    }
+  }
+  customElements.define("ui5-datetime-input-xweb-calendar-widget", Inner);
+  class Picker extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: "open" });
+      root.innerHTML = '<div class="ui5-date-picker-root"><ui5-datetime-input-xweb-calendar-widget ui5-datetime-input></ui5-datetime-input-xweb-calendar-widget></div>';
+      const input = root.querySelector("ui5-datetime-input-xweb-calendar-widget").shadowRoot.querySelector("input");
+      const commit = () => {
+        const ok = /^\d{2}\/\d{2}\/\d{4}$/.test(input.value);
+        this.setAttribute("value", ok ? input.value : "");
+        this.setAttribute("value-state", ok || !input.value ? "None" : "Error");
+      };
+      input.addEventListener("change", commit);
+      input.addEventListener("keydown", (e) => e.key === "Enter" && commit());
+    }
+  }
+  customElements.define("ui5-date-picker-xweb-calendar-widget", Picker);
+})();
+</script>
+</body></html>

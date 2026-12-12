@@ -478,8 +478,15 @@
   const SYNONYMS = {
     yes: ["yes", "y", "true", "i am", "i do", "i have", "i will"],
     no: ["no", "n", "false", "i am not", "i do not", "i don t", "i will not", "i have not"],
-    decline: ["decline", "prefer not", "do not wish", "don t wish", "choose not", "not to answer", "do not want", "don t want", "rather not", "not disclose", "i don t want to answer"],
+    decline: ["decline", "prefer not", "do not wish", "don t wish", "choose not", "not to answer", "do not want", "don t want", "rather not", "not disclose", "i don t want to answer", "wish not to", "not to disclose", "not to say", "not specified", "undisclosed", "not declared"],
   };
+  OA.isDeclineText = (s) => {
+    const v = OA.norm(String(s ?? ""));
+    return !!v && SYNONYMS.decline.some((d) => v.includes(d));
+  };
+  // A negative answer: "No", "I am not a protected veteran", "Not Hispanic or Latino", "I don't have...".
+  const NEG_RE = /(^| )(no|not|non|don t|do not|doesn t|haven t|have not|never|neither)( |$)/;
+  const negative = (normed) => NEG_RE.test(normed);
 
   const US_STATES = {
     al: "alabama", ak: "alaska", az: "arizona", ar: "arkansas", ca: "california", co: "colorado", ct: "connecticut", de: "delaware",
@@ -519,11 +526,13 @@
       i = opts.findIndex((o) => SYNONYMS.decline.some((s) => o.includes(s)));
       if (i >= 0) return i;
     }
-    // Yes / No. "No" first: "i do not" also starts with the "yes" phrase "i do".
+    // Yes / No. "No" first: "i do not" also starts with the "yes" phrase "i do". A negative answer
+    // never falls through to Yes ("I am not a veteran" also starts with the "yes" phrase "i am").
     for (const key of ["no", "yes"]) {
       if (SYNONYMS[key].some((s) => v === s || v.startsWith(s + " "))) {
         i = opts.findIndex((o) => o === key || o.startsWith(key + " ") || o.startsWith(key + ","));
         if (i >= 0) return i;
+        if (key === "no") break;
       }
     }
     // Prefix / containment on whole words, so "man" never matches "woman" or "asian" "caucasian".
@@ -532,7 +541,22 @@
     const prefixOf = (a, b) => b.startsWith(a + " ") || (a.includes(" ") && b.startsWith(a));
     i = opts.findIndex((o) => o && (prefixOf(v, o) || prefixOf(o, v)));
     if (i >= 0) return i;
-    i = opts.findIndex((o) => o && (words(o).includes(words(v)) || (o.length > 3 && words(v).includes(words(o)))));
+    // Containment, but never across a "not": "Hispanic or Latino" isn't "White (Not Hispanic or Latino)",
+    // and "I am not a protected veteran" isn't "Protected veteran". The closest fit wins, not the first:
+    // "Native Hawaiian or Other Pacific Islander" over "Other".
+    const vNeg = negative(v);
+    // "(Not Hispanic or Latino)" after a race qualifies it; it doesn't make "White" a negative answer.
+    const hisp = /hispanic|latin/.test(v);
+    const optNeg = (o) => negative(hisp ? o : o.replace(/\b(not|non) hispanic( or latin[a-z]*)?/g, " "));
+    let bestFit = 0;
+    i = -1;
+    opts.forEach((o, idx) => {
+      if (!o || optNeg(o) !== vNeg) return;
+      let fit = 0;
+      if (words(o).includes(words(v))) fit = v.length / o.length;
+      else if (o.length > 3 && words(v).includes(words(o))) fit = o.length / v.length;
+      if (fit > bestFit) [bestFit, i] = [fit, idx];
+    });
     if (i >= 0) return i;
     // Token overlap, ignoring filler words ("master of science" must not match "master of business administration").
     const content = (s) => s.split(" ").filter((t) => t && !STOPWORDS.has(t));
@@ -541,7 +565,7 @@
     let bestScore = 0;
     opts.forEach((o, idx) => {
       const ot = content(o);
-      if (!ot.length || !vt.size) return;
+      if (!ot.length || !vt.size || optNeg(o) !== vNeg) return;
       const overlap = ot.filter((t) => vt.has(t)).length / Math.max(ot.length, vt.size);
       if (overlap > bestScore) {
         bestScore = overlap;
@@ -770,12 +794,23 @@
     }
     return t;
   };
+  // value may be a function of the menu's option texts (an EEO answer picked from its options): the
+  // menu opens once, since a second open can't tell this menu from the one left over from the first.
   OA.fillCombobox = async (input, value) => {
+    const shown = await openMenu(input, 1200);
+    if (typeof value === "function") {
+      value = value(shown.map(optText).filter(Boolean));
+      if (Array.isArray(value)) value = value[0];
+      if (value == null || value === "") {
+        closeMenu(input);
+        return false;
+      }
+    }
     const pick = (opts) => {
       const idx = OA.matchOption(opts.map(optText), value);
       return idx >= 0 ? opts[idx] : null;
     };
-    let optionEl = pick(await openMenu(input, 1200));
+    let optionEl = pick(shown);
     if (!optionEl) {
       OA.setNativeValue(input, String(value), { commit: false });
       optionEl = await OA.waitFor(() => pick(visibleOptions(input)), { timeout: 3500 });
@@ -1191,6 +1226,10 @@
     return true;
   };
 
+  // Puts a file in an upload field: the field's own upload (SuccessFactors opens a dialog for its input
+  // first), else its <input type=file>.
+  OA.putFile = (field, file) => (field.upload ? field.upload(file) : OA.uploadFile(field.el, file));
+
   /** Apply a value to a collected field. Returns true if something was set. */
   OA.applyValue = async (field, value) => {
     // A read-only date picker's box is the user's to fill from its calendar: never typed into.
@@ -1423,6 +1462,125 @@
 
   // ---------------- Rule-based mapping from profile ----------------
 
+  // ---------------- Voluntary self-identification (EEO) ----------------
+  // Answers are picked from the field's own options when they're known: a combined "Race/Ethnicity"
+  // list gets "Hispanic or Latino" for someone who said Yes to Hispanic (EEO-1 counts Hispanic first),
+  // "Man" stands for "Male", and Yes/No lists get the answer's meaning.
+  const HISP_RE = /hispanic|latin[oaxe]/;
+  const RACE_OPT_RE = /\b(white|caucasian|black|african american|asian|american indian|alaska native|native hawaiian|pacific islander|two or more|multiracial)\b/;
+  const PLACEHOLDER_RE = /^(select|choose|please (select|choose)|pick|none selected)\b/;
+  const realOptions = (opts) => (opts || []).filter((o) => OA.norm(o) && !PLACEHOLDER_RE.test(OA.norm(o)));
+  const eeoOptions = (f) => (Array.isArray(f?.options) && f.options.length && !(f.kind === "checkbox" && f.single) ? f.options : null);
+  const isHispYes = (p) => /^yes\b/i.test(String(p.hispanic || "").trim()) || HISP_RE.test(OA.norm(p.race));
+  const isHispNo = (p) => /^no\b/i.test(String(p.hispanic || "").trim());
+  // The race the user picked, "" when declined or not set (or when it's "Hispanic or Latino" itself).
+  const raceOf = (p) => (OA.isDeclineText(p.race) || HISP_RE.test(OA.norm(p.race)) ? "" : String(p.race || "").trim());
+
+  // "yes" | "no" | "decline" | "" for an answer or an option.
+  const polarity = (s) => {
+    const v = OA.norm(String(s ?? ""));
+    if (!v) return "";
+    if (OA.isDeclineText(v)) return "decline";
+    if (/^no\b/.test(v) || negative(v)) return "no";
+    if (/^(yes|i am|i have|i identify|i m)\b/.test(v)) return "yes";
+    return "";
+  };
+  // An option that says yes without saying "yes" ("Protected veteran", "I have a disability").
+  const optionPolarity = (o) => polarity(o) || (OA.norm(o) ? "yes" : "");
+
+  const GENDER_ALIASES = { male: ["man", "cisgender man", "cis man"], man: ["male"], female: ["woman", "cisgender woman", "cis woman"], woman: ["female"], "non binary": ["nonbinary", "genderqueer", "gender non conforming", "non conforming"], nonbinary: ["non binary"] };
+
+  // The option for the user's answer: its words first, then its aliases, then its meaning (the
+  // only yes / no / decline option). -1 when nothing fits.
+  OA.eeoPick = (opts, value, { aliases = true } = {}) => {
+    if (!opts?.length || value == null || value === "") return -1;
+    let i = OA.matchOption(opts, value);
+    if (i >= 0) return i;
+    if (aliases) {
+      for (const alt of GENDER_ALIASES[OA.norm(value)] || []) {
+        i = OA.matchOption(opts, alt);
+        if (i >= 0) return i;
+      }
+    }
+    const want = polarity(value);
+    if (!want) return -1;
+    const real = realOptions(opts);
+    const same = real.filter((o) => optionPolarity(o) === want);
+    if (same.length === 1 || (want === "decline" && same.length)) return opts.indexOf(same[0]);
+    return -1;
+  };
+
+  // Which question a list of options answers, when that's clear from the options alone.
+  const kindFromOptions = (opts) => {
+    const real = realOptions(opts).map(OA.norm);
+    if (!real.length) return null;
+    const kinds = [];
+    if (real.filter((o) => RACE_OPT_RE.test(o)).length >= 2) kinds.push("race");
+    else if (real.some((o) => HISP_RE.test(o)) && real.every((o) => HISP_RE.test(o) || OA.isDeclineText(o))) kinds.push("hispanic");
+    if (real.some((o) => /veteran/.test(o))) kinds.push("veteran");
+    if (real.some((o) => /disabilit/.test(o))) kinds.push("disability");
+    if (real.filter((o) => /\b(male|female|man|woman|non ?binary)\b/.test(o)).length >= 2) kinds.push("gender");
+    return kinds.length === 1 ? kinds[0] : null;
+  };
+
+  const optionText = (opts, i) => (i >= 0 ? opts[i] : undefined);
+  const hispanicOption = (opts) => opts.find((o) => HISP_RE.test(OA.norm(o)) && !negative(OA.norm(o)) && !OA.isDeclineText(o));
+  const notHispanicOption = (opts) => opts.find((o) => HISP_RE.test(OA.norm(o)) && negative(OA.norm(o)));
+
+  function raceAnswer(p, f, opts) {
+    const race = raceOf(p);
+    const hispYes = isHispYes(p);
+    if (!opts) return race || (hispYes ? "Hispanic or Latino" : p.race);
+    const hisp = hispanicOption(opts);
+    // "Check all that apply": Hispanic and the race both.
+    if (f?.kind === "checkbox" && !f.single) {
+      const out = [];
+      if (hispYes && hisp) out.push(hisp);
+      if (race) {
+        const i = OA.eeoPick(opts, race, { aliases: false });
+        if (i >= 0) out.push(opts[i]);
+      }
+      if (!out.length && OA.isDeclineText(p.race)) {
+        const i = OA.eeoPick(opts, p.race, { aliases: false });
+        if (i >= 0) out.push(opts[i]);
+      }
+      return out.length ? out : undefined;
+    }
+    if (hispYes && hisp) return hisp;
+    if (race) return optionText(opts, OA.eeoPick(opts, race, { aliases: false })) || race;
+    // A list of only "Hispanic or Latino" / "Not Hispanic or Latino" asks the Hispanic question.
+    if (!realOptions(opts).some((o) => RACE_OPT_RE.test(OA.norm(o)))) return hispanicAnswer(p, f, opts);
+    return optionText(opts, OA.eeoPick(opts, p.race || "Decline to self-identify", { aliases: false })) || p.race;
+  }
+
+  function hispanicAnswer(p, f, opts) {
+    const value = isHispYes(p) ? "Yes" : p.hispanic;
+    if (!opts) return value;
+    // A "Hispanic or Latino?" label over a list of races is the combined question.
+    if (realOptions(opts).filter((o) => RACE_OPT_RE.test(OA.norm(o))).length >= 2) return raceAnswer(p, f, opts);
+    if (isHispYes(p)) return hispanicOption(opts) || optionText(opts, OA.eeoPick(opts, "Yes", { aliases: false })) || value;
+    if (isHispNo(p)) return notHispanicOption(opts) || optionText(opts, OA.eeoPick(opts, value, { aliases: false })) || value;
+    return optionText(opts, OA.eeoPick(opts, value, { aliases: false })) || value;
+  }
+
+  // kind: the question the label asks; the options can say otherwise ("Ethnicity" over a list of races).
+  OA.eeoAnswer = (kind, p, f) => {
+    const opts = eeoOptions(f);
+    const k = (opts && kindFromOptions(opts)) || kind;
+    if (k === "race") return raceAnswer(p, f, opts);
+    if (k === "hispanic") return hispanicAnswer(p, f, opts);
+    const value = p[k];
+    if (!value || !opts) return value;
+    return optionText(opts, OA.eeoPick(opts, value, { aliases: k === "gender" })) || value;
+  };
+
+  // A choice whose options are only Yes / No (and maybe decline): "Do you have a LinkedIn?", "May we
+  // email you?". A profile value (a URL, an address, a school's name) is never its answer.
+  OA.isYesNoChoice = (f) => {
+    const opts = realOptions(f?.options);
+    return opts.length > 0 && opts.every((o) => /^(yes|no)\b/.test(OA.norm(o)) || OA.isDeclineText(o));
+  };
+
   const AUTH_RE = /authori[sz]ed|authori[sz]ation to work|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i;
 
   const RULES = [
@@ -1435,51 +1593,63 @@
     // "Are you at least 18?": Personal info. Not set: a saved Common answer, else left for the user
     // (the AI never guesses eligibility, see ELIGIBILITY_RE in prompts.js).
     { re: /\b18\b.{0,25}(years|older|age)|(at least|over) (18|eighteen)|eighteen years|legal (working )?age|age of majority/i, get: (p) => p.over18 || undefined },
-    { re: /hispanic|latin[oax]/i, get: (p) => p.hispanic, eeo: true },
-    { re: /\brace\b|ethnic/i, get: (p) => p.race, eeo: true },
-    { re: /veteran/i, get: (p) => p.veteran, eeo: true },
-    { re: /disabilit/i, get: (p) => p.disability, eeo: true },
-    { re: /\bgender\b|\bsex\b/i, get: (p) => p.gender, eeo: true },
-    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName, person: true },
-    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName, person: true },
-    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" "), person: true },
+    // Demographic questions with no profile answer (sexual orientation, transgender) are left for the
+    // user: they match no rule, and the AI never answers them without a saved answer (prompts.js).
+    { re: /hispanic|latin[oax]/i, get: (p, _l, f) => OA.eeoAnswer("hispanic", p, f), eeo: true },
+    { re: /\brace\b|ethnic/i, get: (p, _l, f) => OA.eeoAnswer("race", p, f), eeo: true },
+    // Not a spouse's or family member's service.
+    { re: /veteran/i, not: /spouse|dependent|family member|relative/i, get: (p, _l, f) => OA.eeoAnswer("veteran", p, f), eeo: true },
+    // Not "Do you need an accommodation for a disability?"
+    { re: /disabilit/i, not: /accommodat/i, get: (p, _l, f) => OA.eeoAnswer("disability", p, f), eeo: true },
+    // Not "Is your gender identity the same as the sex you were assigned at birth?" (a transgender
+    // question), sexual orientation, or a sex offender registry question.
+    { re: /\bgender\b|\bsex\b/i, not: /assigned at birth|same as|transgender|\btrans\b|orientation|offender|harass/i, get: (p, _l, f) => OA.eeoAnswer("gender", p, f), eeo: true },
+    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName, person: true, value: true },
+    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName, person: true, value: true },
+    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" "), person: true, value: true },
     // Before the email, phone, and link rules: "How did you hear about us? (LinkedIn, email,
     // referral)" asks for a source.
     { re: /how did you (hear|find|learn)|hear about|where did you (hear|find|see)|where you (saw|found|heard)|referral source|^source\b/i, get: (p) => p.howHeard },
-    { re: /e-?mail/i, get: (p) => p.email, person: true },
+    { re: /e-?mail/i, get: (p) => p.email, person: true, value: true },
     // "Mobile" / "Cell" only as a short label or next to "phone"/"number", not "mobile development" or "excellence".
     // Fields next to the phone/address ones that must not get the phone number or street address.
     { re: /phone (device )?type|device type/i, get: () => "Mobile" },
     { re: /country (phone )?code|phone (country )?code|dialing code/i, get: (p) => p.country },
     { re: /\bextension\b|^\s*ext\.?\s*\*?$/i, get: () => OA.SKIP },
     { re: /address line ?2|^\s*(apt|apartment|suite|unit)\b/i, get: (p) => p.address2 || OA.SKIP },
-    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone, person: true },
-    { re: /linked\s?in/i, get: (p) => p.linkedin },
-    { re: /github/i, get: (p) => p.github },
-    { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github },
+    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone, person: true, value: true },
+    { re: /linked\s?in/i, get: (p) => p.linkedin, value: true },
+    { re: /github/i, get: (p) => p.github, value: true },
+    { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github, value: true },
     { re: /relocat/i, get: (p) => p.willingToRelocate },
-    { re: /salary|compensation|pay (expectation|requirement)|desired pay/i, get: (p) => p.salaryExpectation },
+    // The profile holds what the user wants, not what they're paid now (many places bar asking it).
+    { re: /salary|compensation|pay (expectation|requirement)|desired pay/i, not: /\b(current|previous|past|prior|last|present|most recent)\b.{0,12}(base )?(salary|compensation|pay)\b/i, get: (p) => p.salaryExpectation, value: true },
     // Not a date inside an education or work entry ("Education · Start date").
     // Today's date ("Today's date", "Date signed"). A bare "Date" only in a signature block: elsewhere
     // it may be any date (a start date, a date in an education entry).
     { re: /today'?s date|current date|date of application/i, get: (p, label, f) => OA.todayFor(f) },
-    { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p, label) => (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) ? undefined : p.startDate) },
-    { re: /\bgpa\b|grade point/i, get: (p) => p.gpa },
-    { re: /graduation (year)|grad(uation)? year|class of/i, get: (p) => p.gradYear },
-    { re: /graduation|expected grad/i, get: (p) => [p.gradMonth, p.gradYear].filter(Boolean).join(" ") },
-    { re: /school|university|college|institution/i, get: (p) => p.school },
-    { re: /\bdegree\b/i, get: (p) => p.degree },
-    { re: /\bmajor\b|field of study|discipline|area of study/i, get: (p) => p.major },
-    { re: /current (company|employer)|most recent (company|employer)/i, get: (p) => p.currentCompany },
-    { re: /current (job )?title|current role|most recent title/i, get: (p) => p.currentTitle },
-    { re: /zip|postal/i, get: (p) => p.zip },
+    { re: /start date|available to start|earliest (start|availability)|when can you start/i, get: (p, label) => (SCHOOL_WORK_SECTION_RE.test(sectionOf(label)) ? undefined : p.startDate), value: true },
+    { re: /\bgpa\b|grade point/i, get: (p) => p.gpa, value: true },
+    { re: /graduation (year)|grad(uation)? year|class of/i, get: (p) => p.gradYear, value: true },
+    { re: /graduation|expected grad/i, get: (p) => [p.gradMonth, p.gradYear].filter(Boolean).join(" "), value: true },
+    // Not a high school: the profile's school is the user's college.
+    { re: /school|university|college|institution/i, not: /high ?school|secondary school/i, get: (p) => p.school, value: true },
+    { re: /\bdegree\b/i, get: (p) => p.degree, value: true },
+    { re: /\bmajor\b|field of study|discipline|area of study/i, get: (p) => p.major, value: true },
+    { re: /current (company|employer)|most recent (company|employer)/i, get: (p) => p.currentCompany, value: true },
+    { re: /current (job )?title|current role|most recent title/i, get: (p) => p.currentTitle, value: true },
+    // Not "Postal address".
+    { re: /zip|postal ?code|post ?code|^\s*postal\s*\*?\s*$/i, get: (p) => p.zip, value: true },
     // A city search box that lists every town of that name ("Berkeley, MO, US" first; unknown sites and
-    // SmartRecruiters): search with the state too, so the right one is picked.
-    { re: /\bcity\b/i, get: (p, _label, f) => (OA.cityWithState && f?.kind === "combobox" && p.city && p.state ? `${p.city}, ${p.state}` : p.city) },
-    { re: /\bstate\b|province|region/i, get: (p) => p.state },
-    { re: /country/i, get: (p) => p.country },
-    { re: /street|address line|^address/i, get: (p) => p.address },
-    { re: /location|where (are you|do you) (located|live|based)|current(ly)? (located|based)/i, get: (p) => [p.city, p.state].filter(Boolean).join(", ") },
+    // SmartRecruiters): search with the state too, so the right one is picked. Not a city of birth.
+    { re: /\bcity\b/i, not: /birth/i, get: (p, _label, f) => (OA.cityWithState && f?.kind === "combobox" && p.city && p.state ? `${p.city}, ${p.state}` : p.city), value: true },
+    // Not "Please state why...".
+    { re: /\bstate\b|province|region/i, not: /\bstate (why|your|the|any|how|whether|if|briefly|in detail|what|which)\b|birth/i, get: (p) => p.state, value: true },
+    // Where the user lives, not their citizenship or birthplace (eligibility, left for the user).
+    { re: /country/i, not: /citizen|nationality|birth|passport|issu(ed|ing)/i, get: (p) => p.country, value: true },
+    { re: /street|address line|^address/i, get: (p) => p.address, value: true },
+    // Where the user lives, not where they'd like to work ("Preferred office location").
+    { re: /location|where (are you|do you) (located|live|based)|current(ly)? (located|based)/i, not: /prefer|desired|which (of (our|the|these) )?(office|location|site)|office location|work location|job location|open to|willing/i, get: (p) => [p.city, p.state].filter(Boolean).join(", "), value: true },
   ];
 
   // The profile's eligibility answers are about one country (Personal info's authCountry, the US when
@@ -1573,9 +1743,12 @@
   OA.ruleCovers = (field) => {
     const label = field.label || "";
     const name = field.name || "";
-    if (RULES.some((r) => r.re.test(label) || (!label && r.re.test(name)))) return true;
+    if (RULES.some((r) => (r.re.test(label) && !r.not?.test(label)) || (!label && r.re.test(name)))) return true;
     return /^(name|org)$|linkedin|github|(portfolio|other|website).*url/i.test(name);
   };
+
+  // A self-identification question: its answer is picked from its options, so they're read first.
+  OA.isEeoField = (f) => RULES.some((r) => r.eeo && r.re.test(f?.label || "") && !r.not?.test(f?.label || ""));
 
   // A field about another person: a referrer, a reference, an emergency contact, a manager. The
   // profile's name, email, and phone are the user's own, so they never go here.
@@ -1597,11 +1770,18 @@
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
     // A long disclaimer that names several of race, gender, veteran status, disability... asks about
-    // one of them, and the words don't say which: the AI reads it with the dropdown's options.
-    if (longLabel && RULES.filter((r) => r.eeo && r.re.test(label)).length > 1) return undefined;
+    // one of them, and the words don't say which: the options do ("I am not a protected veteran"),
+    // else the AI reads it with the dropdown's options.
+    if (longLabel && RULES.filter((r) => r.eeo && r.re.test(label)).length > 1) {
+      const kind = eeoOptions(field) && kindFromOptions(field.options);
+      return kind ? OA.eeoAnswer(kind, profile, field) || undefined : undefined;
+    }
     for (const rule of RULES) {
       if (longLabel && !rule.eeo && !/sponsor|authori|18/.test(rule.re.source)) continue;
       if (rule.re.test(label) || (!label && rule.re.test(name))) {
+        if (label && rule.not?.test(label)) return undefined; // looks like this rule's question, isn't
+        // A Yes/No choice ("Do you have a LinkedIn profile?", "May we email you?") never takes a URL or an address.
+        if (rule.value && OA.isYesNoChoice(field)) return undefined;
         // A school's or employer's name, email, or phone ("Employment history · Phone") isn't the user's.
         if (rule.person && SCHOOL_WORK_SECTION_RE.test(sectionOf(label))) return undefined;
         const v = rule.get(profile, label || name, field);
@@ -1619,8 +1799,8 @@
   };
 
   // Consent / legal attestations are never filled unless the user opts in (settings.autoConsent).
-  OA.CONSENT_RE = /\b(i agree|agree to|i accept|accept the|acknowledge|consent|terms (and|&) conditions|privacy (policy|notice)|data (processing|protection)|gdpr|certify|attest|i confirm|confirm that|hereby|i understand|i declare|i (hereby )?authori[sz]e|i have read|i('|’)ve read|by (checking|clicking|submitting|signing)|electronic signature|signature|e-?sign)\b/i;
-  const AGREE_OPTION_RE = /\b(agree|accept|acknowledge|consent|certify|confirm|understand)\b/i;
+  OA.CONSENT_RE = /\b(i agree|agree to|i accept|accept the|acknowledg(e[sd]?|e?ments?)|consent|terms (and|&) conditions|privacy (policy|notice)|data (processing|protection)|gdpr|certify|attest|i confirm|confirm that|hereby|i understand|i declare|i (hereby )?authori[sz]e|i have read|i('|’)ve read|by (checking|clicking|submitting|signing)|electronic signature|signature|e-?sign)\b/i;
+  const AGREE_OPTION_RE = /\b(agree|accept|acknowledg(e[sd]?|ments?)|consent|certify|confirm|understand)\b/i;
   // A field counts as consent only when the field itself is the agreement: a checkbox, a signature
   // box, or a choice whose options agree / say Yes. An EEO dropdown whose disclaimer happens to
   // mention "consent" is still a normal question.

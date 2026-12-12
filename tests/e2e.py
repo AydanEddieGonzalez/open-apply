@@ -27,6 +27,8 @@ GH_PAGE = """<!doctype html><html><head><title>ML Intern at Acme</title></head><
     <label><input type="radio" name="auth" value="0">No</label></fieldset>
   <label for="gender">Gender</label>
   <select id="gender"><option>Please select</option><option>Male</option><option>Female</option><option>Decline To Self Identify</option></select>
+  <label for="race">Race/Ethnicity</label>
+  <select id="race"><option>Please select</option><option>White</option><option>Hispanic or Latino</option><option>Asian</option><option>Decline To Self Identify</option></select>
   <label for="why">Why do you want to work at Acme? *</label><textarea id="why" required></textarea>
   <label for="years">What year will you graduate? *</label>
   <select id="years" required><option>Select...</option><option>2027</option><option>2028</option><option>2029</option><option>2030</option></select>
@@ -109,7 +111,7 @@ PROFILE = {
     "firstName": "Aydan", "lastName": "Gonzalez", "email": "aydan@example.com", "phone": "555-555-0100",
     "linkedin": "https://linkedin.com/in/aydan", "github": "https://github.com/AydanEddieGonzalez",
     "school": "UC Berkeley", "gradYear": "2030", "workAuthorized": "Yes", "needsSponsorship": "No",
-    "gender": "Decline to self-identify", "currentCompany": "IPick.AI",
+    "gender": "Decline to self-identify", "hispanic": "Yes", "race": "Decline to self-identify", "currentCompany": "IPick.AI",
     "resumeText": "Aydan Gonzalez\naydan@example.com\n## Experience\n### ML Intern | IPick.AI | 2026\n- Built LLM portfolio tool in Python\n## Skills\nPython, PyTorch",
 }
 SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "autoTailor": True, "autoSubmit": False}
@@ -845,6 +847,8 @@ PAGES["/oa-auto/careers/apply"] = """<!doctype html><html><head><title>Apply: Da
 <label for="em">Email *</label><input id="em" type="email" required><label for="ph">Phone</label><input id="ph">
 <button type="submit">Submit application</button></form></body></html>"""
 PAGES["/oa-auto/blog/post"] = "<!doctype html><html><head><title>Our spring update</title></head><body><h1>Spring update</h1><p>News.</p></body></html>"
+SF_HOST = "career8.successfactors.com"
+PAGES["/portalcareer"] = _fixture("successfactors-apply.html")
 ORC_HOST = "bluefin.fa.us2.oraclecloud.com"
 ORC_JOB = "/hcmUI/CandidateExperience/en/sites/CX/job/1001"
 PAGES[ORC_JOB + "/apply/email"] = _fixture("oracle-apply.html")
@@ -863,6 +867,76 @@ PAGES["/about/careers/applications/jobs/results/111222333-data-science-intern"] 
 PAGES["/about/careers/applications/apply"] = _fixture("google-apply.html")
 PAGES["/careers/job/555666777"] = _fixture("microsoft-job.html")
 PAGES["/careers/apply"] = _fixture("microsoft-apply.html")
+
+def success_factors(sw, ctx, check):
+    """SAP SuccessFactors' classic career portal (look-alike of a live form): closed sections opened, dropdowns
+    whose lists open at the end of <body> and load 100 options per page, Race after Ethnicity, Gender radios
+    with "No Selection" ticked, the "+" upload dialog, UI5 dates in shadow roots, Work / Education rows,
+    "Other" plus the name for an Area of Study the list lacks, consent fields per auto-consent, Save never pressed."""
+    before = sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile'); const before = JSON.parse(JSON.stringify(profile));
+        Object.assign(profile, { state: 'CA', gender: 'Male',
+            experience: [{ company: 'Contoso Robotics', title: 'Robotics Intern', start: 'Jun 2026', end: 'Aug 2026', bullets: [] }],
+            education: [{ school: 'UC Berkeley', degree: 'Bachelor of Science', major: 'Cognitive Science', start: '', end: 'May 2030', gpa: '', bullets: [] }] });
+        await chrome.storage.local.set({ profile }); return before; }""")
+    auto_consent = bool(sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings.autoConsent"))
+    page = ctx.new_page()
+    page.goto(f"https://{SF_HOST}/portalcareer?company=NorthwindLive&career_ns=job_application&career_job_req_id=4021&_s.crb=abc%253d")
+    page.wait_for_timeout(1500)
+    sm = lambda m: sw.evaluate("""async (m) => { const [tab] = await chrome.tabs.query({url: "https://*.successfactors.com/*"});
+        return chrome.tabs.sendMessage(tab.id, m); }""", m)
+    det = sm({"type": "oa:detect"})
+    check(det and det.get("adapter") == "successfactors" and det.get("isApplicationPage"), f"successfactors: adapter detected on the form ({det and det.get('adapter')})")
+    check(det and "career_job_req_id=4021" in det.get("url", "") and "_s.crb" not in det.get("url", ""), f"successfactors: the job is kept by company and job number, not the session token ({det and det.get('url')})")
+    check(det and det.get("job", {}).get("title") == "Robotics Intern" and det["job"].get("company") == "Northwind", f"successfactors: title without the job number, company from 'About Northwind' ({det and det.get('job')})")
+    sm({"type": "oa:fill"})
+    page.wait_for_timeout(500)
+    got = page.evaluate("""() => {
+        const byLabel = (l) => document.querySelector(`input[aria-label="${l}"]`);
+        const named = (n) => document.querySelector(`input[name="${n}"]`);
+        const rows = (sel) => [...document.querySelectorAll(sel)];
+        const work = rows("[id$=':rows']")[0].querySelectorAll("[id$=':_sectionComponent']");
+        const edu = rows("[id$=':rows']")[1].querySelectorAll("[id$=':_sectionComponent']");
+        const w = work[0], e = edu[0];
+        const date = (root, t) => root?.querySelector(`ui5-date-picker-xweb-calendar-widget[title="${t}"]`)?.getAttribute("value") || "";
+        const inRow = (root, sel) => root?.querySelector(sel)?.value ?? null;
+        const gender = [...document.querySelectorAll("[role=radio]")].find((r) => r.getAttribute("aria-checked") === "true");
+        return {
+            closed: document.querySelectorAll(".sectionContentClosed").length,
+            first: named("firstName").value, email: named("contactEmail").value, state: byLabel("State/Province").value, country: byLabel("Country").value,
+            auth: byLabel("Are you legally authorized to work in the United States?").value,
+            sponsor: byLabel("Will you now or in the future require sponsorship for employment visa status?").value,
+            ethnicity: byLabel("Ethnicity").value, race: byLabel("Race").value,
+            gender: gender ? document.getElementById(gender.getAttribute("aria-labelledby")).textContent : "",
+            ack: byLabel("Acknowledgement").value, sign: named("app_ApplicantStatementSignature").value,
+            resume: document.body.dataset.uploadResume || "", dialogs: document.querySelectorAll("[role=dialog]").length,
+            workRows: work.length, eduRows: edu.length,
+            company: inRow(w, "input[name=VFLD1]"), position: inRow(w, "input[name=VFLD6]"), start: date(w, "Start Date"), end: date(w, "End Date"),
+            degree: inRow(e, "input[aria-label=Degree]"), area: inRow(e, "input[aria-label='Area of Study']"), areaOther: inRow(e, "input[name=VFLD9]"),
+            school: inRow(e, "input[aria-label='School/Institution Name']"), schoolOther: inRow(e, "input[name=VFLD6]"),
+            lists: document.querySelectorAll(".sf-overlay").length, saved: !!document.body.dataset.saved, applied: !!document.body.dataset.applied };
+    }""")
+    check(got["closed"] == 0, f"successfactors: closed sections are opened first ({got['closed']} still closed)")
+    check(got["first"] == "Aydan" and got["email"] == "aydan@example.com", "successfactors: name and email filled")
+    check(got["country"] == "United States" and got["state"] == "California", f"successfactors: State/Province picked from its list ({got['state']!r})")
+    check(got["auth"] == "Yes" and got["sponsor"] == "No", f"successfactors: authorization Yes, sponsorship No ({got['auth']!r}, {got['sponsor']!r})")
+    check(got["ethnicity"] == "Hispanic or Latino" and got["race"] == "I do not wish to self-identify", f"successfactors: Ethnicity, then Race once it turns on ({got['ethnicity']!r}, {got['race']!r})")
+    check(got["gender"] == "Male", f"successfactors: Gender radio picked, 'No Selection' isn't an answer ({got['gender']!r})")
+    check(got["ack"] == ("I acknowledge" if auto_consent else ""), f"successfactors: Acknowledgement follows auto-consent ({got['ack']!r})")
+    check(got["sign"] == ("Aydan Gonzalez" if auto_consent else ""), f"successfactors: the electronic signature follows auto-consent ({got['sign']!r})")
+    check(got["resume"].endswith(".pdf") and got["dialogs"] == 0, f"successfactors: the resume goes in through the '+' dialog ({got['resume']!r}, {got['dialogs']} dialogs left)")
+    check(got["workRows"] == 1 and got["company"] == "Contoso Robotics" and got["position"] == "Robotics Intern", f"successfactors: a Work Experience row added and filled ({got['workRows']}, {got['company']!r}, {got['position']!r})")
+    check(got["start"] == "06/01/2026" and got["end"] == "08/01/2026", f"successfactors: dates typed into the UI5 picker's shadow input ({got['start']!r}, {got['end']!r})")
+    check(got["eduRows"] == 1 and got["degree"] == "Bachelor's Degree", f"successfactors: Degree found on the list's second page ({got['degree']!r})")
+    check(got["area"] == "Other" and got["areaOther"] == "Cognitive Science", f"successfactors: an Area of Study the list lacks gets Other plus the name ({got['area']!r}, {got['areaOther']!r})")
+    check(got["school"] == "" and got["schoolOther"] == "", f"successfactors: School waits on State, nothing guessed ({got['school']!r}, {got['schoolOther']!r})")
+    check(got["lists"] == 0, f"successfactors: no dropdown list left open ({got['lists']})")
+    check(not got["saved"] and not got["applied"], "successfactors: neither Save nor Apply is pressed by a fill")
+    saved = sw.evaluate("""async () => (await chrome.storage.local.get('job:career8.successfactors.com/northwindlive/jobs/4021'))['job:career8.successfactors.com/northwindlive/jobs/4021']?.job || null""")
+    check(bool(saved) and saved.get("company") == "Northwind", f"successfactors: the job record is keyed by company and job number ({saved and saved.get('company')})")
+    sub = sm({"type": "oa:submit", "confirm": False})
+    check(sub and (sub.get("ok") or "Fill these in first" in (sub.get("error") or "")), f"successfactors: Apply is the submit button ({str(sub)[:120]})")
+    page.close()
+    sw.evaluate("async (p) => chrome.storage.local.set({ profile: p })", before)
 
 def big_tech(ctx, sw, check):
     def msg(host, m):
@@ -1000,7 +1074,7 @@ def main():
             f"MAP raw.githubusercontent.com 127.0.0.1:{port}, MAP boards-api.greenhouse.io 127.0.0.1:{port}, "
             f"MAP icons.duckduckgo.com 127.0.0.1:{port}, MAP jobs.ashbyhq.com 127.0.0.1:{port}, "
             f"MAP acme.wd5.myworkdayjobs.com 127.0.0.1:{port}, MAP mail.google.com 127.0.0.1:{port}, "
-            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}, MAP {AUTO_HOST} 127.0.0.1:{port}, " + ", ".join(f"MAP {h} 127.0.0.1:{port}" for h in BIG_TECH_HOSTS),
+            f"MAP jobs.smartrecruiters.com 127.0.0.1:{port}, MAP api.smartrecruiters.com 127.0.0.1:{port}, MAP {ORC_HOST} 127.0.0.1:{port}, MAP {SF_HOST} 127.0.0.1:{port}, MAP {AUTO_HOST} 127.0.0.1:{port}, " + ", ".join(f"MAP {h} 127.0.0.1:{port}" for h in BIG_TECH_HOSTS),
             "--ignore-certificate-errors", "--no-proxy-server"], env={k: v for k, v in os.environ.items() if "proxy" not in k.lower()})
         ctx.route("https://api.anthropic.com/**", mock_anthropic)
 
@@ -1028,6 +1102,8 @@ def main():
         check(page.eval_on_selector("#sponsor", "e => e.options[e.selectedIndex].text") == "No", "sponsorship select = No")
         check(page.eval_on_selector("input[name=auth][value='1']", "e => e.checked"), "authorized radio = Yes")
         check(page.eval_on_selector("#gender", "e => e.options[e.selectedIndex].text") == "Decline To Self Identify", "EEO decline matched")
+        # A combined Race/Ethnicity list: Hispanic = Yes picks Hispanic or Latino, not the race's Decline.
+        check(page.eval_on_selector("#race", "e => e.options[e.selectedIndex].text") == "Hispanic or Latino", "EEO combined race/ethnicity picks Hispanic or Latino")
         check(page.eval_on_selector("#resume", "e => e.files.length === 1 && e.files[0].name.endsWith('.pdf')"), "resume PDF attached")
         check("Acme" in v("#why"), "AI answered essay question")
         check(page.eval_on_selector("#years", "e => e.options[e.selectedIndex].text") == "2030", "AI picked graduation year option")
@@ -2251,6 +2327,7 @@ def main():
         check(sub and (sub.get("ok") or "Fill these in first" in (sub.get("error") or "")), f"oracle: Submit is found on the form ({str(sub)[:120]})")
         orc.close()
 
+        success_factors(sw, ctx, check)
         big_tech(ctx, sw, check)
 
         # Workday My Information: filled values must reach Workday's form state, so Save and Continue works.

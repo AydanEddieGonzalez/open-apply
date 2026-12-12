@@ -254,6 +254,11 @@ function keyOf(url, merge) {
     // Microsoft: /careers/job/<id> and any page with ?pid=<id> (the posting and its form) are one job.
     const ms = merge && /^(apply|jobs)\.careers\.microsoft\.com$/.test(u.host) && (params.get("pid") || u.pathname.match(/\/job\/(\d+)(\/|$)/)?.[1]);
     if (ms && /^\d+$/.test(ms)) return `apply.careers.microsoft.com/careers/job/${ms}`;
+    // SuccessFactors: one job per company and job number, whatever the path (/career, /portalcareer) or
+    // the session token (_s.crb) in the address. Without the job number every job there shared a key.
+    if (/(^|\.)(successfactors|sapsf)\.(com|eu)$/.test(u.host) && params.get("career_job_req_id")) {
+      return `${host}/${(params.get("company") || "").toLowerCase()}/jobs/${params.get("career_job_req_id")}`;
+    }
     let pathname = u.pathname;
     if (merge && /\.myworkday(jobs|site)\.com$/.test(u.host)) pathname = pathname.replace(/^\/[a-z]{2}-[A-Z]{2}(?=\/)/, "");
     // Strip hash and trailing "/apply" or "/application" so job page and form share a key.

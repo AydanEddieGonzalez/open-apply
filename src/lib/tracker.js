@@ -75,6 +75,11 @@ export function postingId(url) {
     const tenant = host.endsWith(".myworkdaysite.com") ? (r >= 0 ? parts[r + 1] : "") : host.split(".")[0];
     return tenant ? `wd:${tenant.toLowerCase()}:${req.toLowerCase()}` : "";
   }
+  if (/(^|\.)(successfactors|sapsf)\.(com|eu)$/.test(host)) {
+    const id = u.searchParams.get("career_job_req_id") || "";
+    const company = (u.searchParams.get("company") || "").toLowerCase();
+    return /^\d+$/.test(id) && company ? `sf:${company}:${id}` : "";
+  }
   if (host.endsWith(".icims.com")) {
     const id = u.pathname.match(/\/jobs\/(\d+)/)?.[1];
     return id ? `icims:${host}:${id}` : "";

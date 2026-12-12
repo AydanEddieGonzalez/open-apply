@@ -22,7 +22,7 @@ It autofills job applications from a saved profile. It also tailors the resume p
 ## Architecture
 
 ```
-manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/Ashby/Workday/SmartRecruiters hosts and Oracle Recruiting Cloud's /hcmUI/CandidateExperience/ pages
+manifest.json              MV3; content scripts auto-inject on Greenhouse/Lever/Ashby/Workday/SmartRecruiters hosts and Oracle Recruiting Cloud's /hcmUI/CandidateExperience/ pages, and SAP SuccessFactors' career portal (/career, /portalcareer, /sfcareer on *.successfactors.com/.eu, *.sapsf.com/.eu)
 src/background.js          service worker (ES module). Message router `handlers` + queue runner
 src/lib/llm.js             complete()/completeJSON() for anthropic | openai | gemini; parseJSONLoose(). Takes `effort` (low/medium per call; fast calls use the lowest) and `stable` (the candidate block prompts put first: cached on Anthropic, a reused prefix on OpenAI/Gemini). completeJSON retries once on bad JSON (never a search). `fetchWithRetry` retries 429/5xx and network errors (a TypeError, never an abort); its timeout (`retryConfig.timeoutMs`) covers reading the body too
 src/lib/vault.js           job-site account passwords: siteKey(url) (Workday per employer), generatePassword(), AES-GCM with a non-extractable device key in IndexedDB; entries in storage `vault`
@@ -37,6 +37,7 @@ src/content/core.js        global `OA` namespace: field collection, label detect
 src/content/workday-main.js  Workday only, "world": "MAIN": calls Workday's React handlers (search box onKeyDown, option onClick) on request
 src/content/sections.js    repeatable sections engine (work experience / education): config-driven "Add another" + per-entry fill
 src/content/adapters/*.js  one adapter per site, registered via OA.registerAdapter()
+src/content/adapters/successfactors.js  SAP SuccessFactors' classic career portal (see Known gaps for what was seen live)
 src/content/adapters/bigtech.js  Amazon, Google, Microsoft career sites: posting readers + Apply + sign-in wait; forms handled the generic way (`generic: true`)
 src/content/adapters/generic.js  the fallback for any other site ("Try it anyway"): finds the application area, see Unknown sites
 src/content/content.js     fill pipeline, submit detection, answer learning, queue auto-run, side panel messages
@@ -99,6 +100,7 @@ tests/fonts.test.mjs       resume font detection and per-font PDF output
 tests/guide.test.mjs       tour steps, reminders (follow-ups, streak, features, problems), side panel tips
 tests/streak.test.mjs      streak across a DST change (pins TZ, so it's its own file)
 tests/answers.test.mjs     Common questions matching and learning
+tests/eeo.test.mjs         autofill accuracy: self-identification answers from options, "not"-aware matching, look-alike questions the rules skip
 tests/models.test.mjs      model lists, retired-model migration, GPT-6 / Gemini 4 request settings
 tests/vault.test.mjs       siteKey, password strength, encryption, the saved list
 tests/tokens.test.mjs      effort per provider, the cached candidate block, JSON retry, compact questions, posting boilerplate
@@ -109,7 +111,8 @@ tests/e2e.py               Playwright: loads the extension in Chromium against a
 tests/generic.test.mjs     the generic adapter's safety rules (no auto-submit, button words, labels, dates, thank-you text)
 tests/sites.test.mjs       the look-alike pages and answer keys stay well-formed, cover every case, and hold no real names
 tests/generic_bench.py     Playwright benchmark: generic autofill on each look-alike page, scored against its key
-tests/menu_race.py         Playwright, all 8 adapters: authorization then sponsorship dropdowns whose menus stay up 700ms after a pick; no answer may land in the other's menu
+tests/successfactors.test.mjs  SuccessFactors job keys and posting ids, the hosts the adapter runs on, the "Acknowledgement" consent check
+tests/menu_race.py         Playwright, all 9 adapters: authorization then sponsorship dropdowns whose menus stay up 700ms after a pick; no answer may land in the other's menu
 tests/fixtures/sites/      look-alike pages of other ATSs (<page>.html + <page>.json key) and floors.json (the bench's minimums)
 ```
 
@@ -137,6 +140,8 @@ Each adapter in `src/content/adapters/` implements:
 - `formRoot()`, `extraFields(root)` for custom widgets (Ashby yes/no buttons, Workday listbox buttons), `submitButton()`, `isConfirmation()`
 - Optional: `sections`, a list of repeatable-section configs (see the header comment in `sections.js`): `container`/`heading` to find the section, `anchor` (one field per entry), `add` (button selector or text regex), and `fields` mapping entry values (`title`, `company`, `startMonth`, `startMonthNum`, `startYear`, `current`, `school`, `degree`, ...) to CSS/XPath paths with a label regex fallback and a `method` (text, select, combobox, check, listbox, prompt, date). This follows the step-config pattern from SimplifyJobs/extension-take-home. A config can build its entries from other profile fields with `items(profile)` (Workday's Websites section uses `OA.profileWebsites`: the site and GitHub, with https:// added).
 - Optional: `afterResumeUploadDelay` (ms to wait for the site's resume parser), `multiStep`, `nextButton()`, `isReviewStep()`, `needsSignIn()` (Workday)
+- Optional: `jobUrl()`, the address the job is kept under when the page's own isn't steady (content.js `jobUrl()`: saveJob, artifacts, the pending submit, attach, `oa:detect`'s url). SuccessFactors builds it from the form's hidden company and job number, since its address carries a per-visit session token.
+- Optional, for sections: `pickListbox(el, value)` (method "listbox"; with `pickAll: true` it gets every candidate in one call), `setDate(el, value)` (method "date"), and a `container` that's a function of the form root. A file field may carry its own `upload(file)` (`OA.putFile`), for sites whose file input only appears after a button opens a dialog.
 
 To add a site: write the adapter, add it to `manifest.json` (matches + js), add it to `CONTENT_FILES`, and add its host to `isSupportedHost()` in `background.js`.
 
@@ -163,6 +168,7 @@ Design: `docs/superpowers/specs/2026-12-07-generic-sites-design.md`. `generic.js
    On adapters with no `afterResumeUploadDelay` that aren't generic (`overlap` in fillPage; today Greenhouse), tailoring runs while sections and rules fill, then files are uploaded (`uploadFiles`). A cover letter to write (`coverLetter()`) runs alongside the AI answers and always waits for tailoring. The upload code is shared, so both orders stay the same otherwise.
 3. Fill repeatable sections (`OA.fillSections`): click "Add another" until there's one entry per profile item, then fill each. Fields inside a filled entry (`[data-oa-section]`) are skipped by the rules and the AI.
 4. Fill from rules (`OA.ruleValue`, the `RULES` array in core.js). Order matters: sponsorship comes before authorization, and EEO comes before name rules.
+   Self-identification (`OA.eeoAnswer`): an EEO field's options are read before its rule (`OA.isEeoField`; a combobox opens once, with `OA.fillCombobox(el, texts => answer)`, since a menu that ignores Escape broke a separate read), and the answer is picked from them: a combined "Race/Ethnicity" list gets "Hispanic or Latino" when Hispanic is Yes (or the profile's race is Hispanic), a two-way Hispanic list gets the matching option, a check-all list gets Hispanic plus the race, and the options decide the question when the label doesn't ("Ethnicity" over races, a long disclaimer naming several categories). Gender aliases (Male/Man, Female/Woman), and Yes/No meaning as a fallback (`OA.eeoPick`). `matchOption` never matches across a "not" ("Hispanic or Latino" isn't "White (Not Hispanic or Latino)") and picks the closest containing option. A rule's `not` regex marks look-alike questions it must skip (a spouse's veteran status, disability accommodation, transgender and sex-offender questions, current salary, citizenship, birthplace, "state why", preferred location, high school), and `value: true` rules (URLs, email, names, school...) never answer a Yes/No choice. The AI never answers a demographic question without a savedAnswer (`DEMOGRAPHIC_RE` in prompts.js). After the rules, fields an answer revealed get one more pass.
    Today's date (`OA.todayFor`, the box's own format) goes into "Today's date", "Date of application", and "Current date"; never a start, birth, education, or certification date. A signature-block date ("Date signed", "Signature date", a bare "Date" in an attestation section or next to a signature) is part of the signature (`OA.isSignatureDate`, a consent field), so it follows `autoConsent`. The AI prompt also says today's date (outside the cached candidate block).
    Consent fields (`OA.isConsentField`) are skipped with `autoConsent` off. With it on they're agreed right here by `OA.consentAnswer` (ticked, the agreeing option, or the name in a signature box) and never go to the AI, whose prompt says never to agree for the user.
 5. Send everything left over to `answerQuestions` (AI) with options read from selects, radios, and comboboxes.
@@ -402,6 +408,25 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
      of the forms are made up. Google's form record never meets the posting's, so a resume tailored on the posting,
      its fit score, and its Saved row don't carry over, and already-applied matching falls back to company + title.
      To do live: the real forms, the confirmation pages, Microsoft's posting, then drop `generic: true` per site.
+   - SAP SuccessFactors (`adapters/successfactors.js`), the classic career portal, structure copied from a live form
+     (Komatsu, Dec 2026); the look-alike is `tests/fixtures/successfactors-apply.html` (made-up "Northwind"):
+     - Ids are widget numbers ("244:_input") that differ per tenant and load: the adapter only uses suffixes.
+     - Closed sections are display:none: `formRoot()` presses "Expand all sections" once per page.
+     - Dropdowns (`input.rcmpaginatedselectinput`) open a list at the end of <body> that loads 100 options per page
+       on scroll, each page a <ul> with the same id, so options are read from the scroller around them; then it
+       types to filter. Some stay disabled until the one before them is answered (Race after Ethnicity, State after
+       Country, School after State): a top-level pick waits up to 2.5s for a disabled dropdown in its section to
+       turn on, so the fill's second pass gets it.
+     - School and Area of Study match names strictly (a shared word like "Science" isn't a match) and fall back to
+       "Other" plus the name in the row's "If other, enter ..." box. School needs the school's Country and State,
+       which the profile doesn't have, so it's left for the user.
+     - Gender is role=radio spans named by aria-labelledby, with "No Selection" ticked to start (not an answer).
+     - Dates: a UI5 component (MM/dd/yyyy) whose <input> is two shadow roots deep; a month-only date gets day 01.
+     - Attachments: "+" opens a dialog with the file input (`upload` on the field). "Save" (a draft) is never pressed.
+     - "Acknowledgement" is consent: `CONSENT_RE` matches "acknowledgement", "acknowledgment", and "acknowledges" (the old `\backnowledge\b` matched none of them).
+     - Not yet seen live: the sign-in page (needsSignIn waits for the user), the page after Apply, a resume parser,
+       and the job description (the form has none, so auto-tailor uses the base resume). Branded career sites on a
+       company's own domain (RMK, like komatsu.jobs) aren't covered; their Apply leads to this portal.
    - On every site: a honeypot (`OA.HONEYPOT_RE`, name/id/aria-label "honey pot") is never a field, and a
      marketing sign-up checkbox (`OA.isOptInField`) is never ticked, even with auto-consent on.
 2. **Keep model IDs current.** The defaults (`claude-sonnet-5-5` / `claude-haiku-4-5`, `gpt-6.2-sol` / `gpt-6-luna`, `gemini-4-hydrogen` / `gemini-3.5-flash-lite`) and the dropdown lists in `models.js` were checked against the provider pages on 2026-12-06. When a provider retires a model, add it to `RETIRED` with the listed replacement, and update the name checks in `llm.js` (`isOpenaiReasoning`, `openaiFastEffort`, `geminiFastThinking`) for new families. GPT-6's JSON mode over Chat Completions (`response_format: json_object`) isn't confirmed in OpenAI's docs; check it with a real key.

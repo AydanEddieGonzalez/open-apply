@@ -1254,6 +1254,10 @@ test("supported hosts follow Chrome's match patterns: a job site's address insid
   assert.equal(bg.isSupportedHost("https://acme.com/r/https://nvidia.wd5.myworkdayjobs.com/en-US/job/1"), false);
   assert.equal(bg.isSupportedHost("https://acme.com/a.oraclecloud.com/hcmUI/CandidateExperience/x"), false);
   assert.equal(bg.isSupportedHost("https://evilmyworkdayjobs.com/x"), false);
+  assert.equal(bg.isSupportedHost("https://career8.successfactors.com/portalcareer?company=x&career_job_req_id=1"), true);
+  assert.equal(bg.isSupportedHost("https://career2.successfactors.eu/career?company=x"), true);
+  assert.equal(bg.isSupportedHost("https://acme.sapsf.com/sfcareer/jobreqcareer?jobId=1"), true);
+  assert.equal(bg.isSupportedHost("https://www.successfactors.com/products.html"), false, "only the career portal's paths");
 });
 
 test("an AI answer of null gives a clear error, not a crash", async () => {

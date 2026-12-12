@@ -360,7 +360,8 @@ const PERSONAL = [
   ["Voluntary self-identification"],
   ["gender", "Gender", ["Decline to self-identify", "Male", "Female", "Non-binary"]],
   ["hispanic", "Hispanic or Latino?", ["Decline to self-identify", "Yes", "No"]],
-  ["race", "Race", ["Decline to self-identify", "American Indian or Alaska Native", "Asian", "Black or African American", "Native Hawaiian or Other Pacific Islander", "White", "Two or More Races"]],
+  // Forms that ask one combined "Race/Ethnicity" question get "Hispanic or Latino" when Hispanic is Yes.
+  ["race", "Race", ["Decline to self-identify", "American Indian or Alaska Native", "Asian", "Black or African American", "Hispanic or Latino", "Native Hawaiian or Other Pacific Islander", "White", "Two or More Races"]],
   ["veteran", "Veteran status", ["I am not a protected veteran", "I identify as one or more of the classifications of protected veteran", "I don't wish to answer"]],
   ["disability", "Disability status", ["I do not want to answer", "No, I do not have a disability", "Yes, I have a disability (or previously had a disability)"]],
 ];
