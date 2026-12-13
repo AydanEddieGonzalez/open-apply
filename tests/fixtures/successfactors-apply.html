@@ -48,8 +48,9 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const STATES = ["Alabama", "Alaska", "Arizona", "California", "Colorado", "New York", "Pennsylvania", "Texas", "Washington"];
   const COUNTRIES = ["Afghanistan", "Albania"].concat(Array.from({ length: 150 }, (_, i) => "Country " + (i + 1)), ["Canada", "Mexico", "United States"]);
-  // Degree: the right answer sits on the second page (after 110 others).
-  const DEGREES = Array.from({ length: 110 }, (_, i) => "Certificate " + (i + 1)).concat(["Associate's Degree", "Bachelor's Degree", "Master's Degree"]);
+  // Degree: the right answer sits on the second page (after 110 others), and a near miss for "Bachelor
+  // of Science" ("Master of Science") on the first.
+  const DEGREES = ["Master of Science"].concat(Array.from({ length: 110 }, (_, i) => "Certificate " + (i + 1)), ["Associate's Degree", "Bachelor's Degree", "Master's Degree"]);
   const AREAS = ["Computer Science", "Electrical Engineering", "Mechanical Engineering", "Other"];
   const SCHOOLS = { California: ["Stanford University", "University of California, Berkeley", "Other"] };
   const lists = {}; // input id -> function () => options

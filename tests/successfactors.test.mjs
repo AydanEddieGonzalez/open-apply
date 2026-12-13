@@ -49,4 +49,5 @@ test('"Acknowledgement" is an attestation: left for the user unless auto-consent
   assert.ok(OA.isConsentField({ kind: "select", label: "Acknowledgment" }), "the US spelling too");
   assert.ok(OA.isConsentField({ kind: "checkbox", label: "The applicant acknowledges the statement above" }));
   assert.ok(!OA.isConsentField({ kind: "select", label: "Knowledge of Python" }));
+  assert.equal(OA.consentAnswer({ kind: "select", label: "Acknowledgement", options: ["No", "Acknowledgement"] }), "Acknowledgement");
 });

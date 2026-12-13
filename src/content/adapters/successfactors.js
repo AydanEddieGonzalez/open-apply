@@ -71,20 +71,26 @@
     return !!(await OA.waitFor(() => optionsIn(list).length > before, { timeout: 1200, interval: 100 }));
   }
 
-  // strict: the option is the name itself, or holds it whole ("Stanford" in "Stanford University").
-  // For names (schools, areas of study) a shared word isn't a match: "Cognitive Science" is not
-  // "Computer Science", and a wrong school is worse than "Other".
-  const sameName = (text, c) => {
-    const a = OA.norm(text);
+  // strict: the option holds the name whole ("Stanford" in "Stanford University"). For names (schools,
+  // areas of study, degrees) a shared word isn't a match: "Cognitive Science" is not "Computer
+  // Science", "Bachelor of Science" is not "Master of Science", and a wrong one is worse than none.
+  const holdsName = (text, c) => {
     const b = OA.norm(c);
-    return !!a && !!b && (a === b || (b.length >= 4 && ` ${a} `.includes(` ${b} `)));
+    return b.length >= 4 && ` ${OA.norm(text)} `.includes(` ${b} `);
   };
   // The option matching one of the candidates, among those loaded. "No Selection" is never an answer.
-  function findOption(list, candidates, strict) {
+  // An option that is one of the candidates exactly beats a near match for an earlier candidate
+  // ("Bachelor's Degree" over "Master of Science" for "Bachelor of Science"). exactOnly: just those.
+  function findOption(list, candidates, strict, exactOnly = false) {
     const opts = optionsIn(list);
     const texts = opts.map((o) => (NO_SEL.test(optText(o)) ? "" : optText(o)));
     for (const c of candidates) {
-      const idx = strict ? texts.findIndex((t) => sameName(t, c)) : OA.matchOption(texts, c);
+      const idx = texts.findIndex((t) => t && OA.norm(t) === OA.norm(c));
+      if (idx >= 0) return opts[idx];
+    }
+    if (exactOnly) return null;
+    for (const c of candidates) {
+      const idx = strict ? texts.findIndex((t) => t && holdsName(t, c)) : OA.matchOption(texts, c);
       if (idx >= 0 && texts[idx]) return opts[idx];
     }
     return null;
@@ -109,8 +115,12 @@
       await closeList(input, list);
       return "";
     }
-    let opt = findOption(list, candidates, strict);
-    for (let page = 0; !opt && page < 12 && (await loadMore(list)); page++) opt = findOption(list, candidates, strict);
+    // An exact option on a later page beats a near one on the first, so pages load until one turns up.
+    // A page holds 100 options: fewer means it's the last, and there's nothing more to wait for.
+    const more = () => optionsIn(list).length % 100 === 0;
+    let opt = findOption(list, candidates, strict, true);
+    for (let page = 0; !opt && page < 12 && more() && (await loadMore(list)); page++) opt = findOption(list, candidates, strict, true);
+    if (!opt) opt = findOption(list, candidates, strict);
     if (!opt) {
       // Typing filters the list (its handlers listen on keydown / keyup).
       const was = input.value;
@@ -330,7 +340,8 @@
 
     async goToApplication() {
       if (this.isApplicationPage()) return true;
-      const btn = [...document.querySelectorAll("a, button, [role='button']")].find((b) => /^apply( now)?$/i.test(OA.text(b)) && OA.isVisible(b) && !b.closest("form#careerform"));
+      // Not on the form yet, so an "Apply" here is the posting's (the whole portal page may sit in one form).
+      const btn = [...document.querySelectorAll("a, button, [role='button']")].find((b) => /^apply( now)?$/i.test(OA.text(b)) && OA.isVisible(b));
       if (!btn) return false;
       btn.click();
       return (await OA.waitFor(() => this.isApplicationPage(), { timeout: 8000 })) ? true : "navigating";
@@ -384,13 +395,15 @@
     pickAll: true,
     async pickListbox(input, value) {
       if (!input.matches?.("input.rcmpaginatedselectinput")) return false;
+      const candidates = (Array.isArray(value) ? value : [value]).filter((v) => v != null && String(v).trim());
+      if (!candidates.length) return false;
       const label = comboLabel(input);
       const isName = /school|institution|area of study|field of study|major|discipline/i.test(label);
-      if (await pick(input, value, { strict: isName })) return true;
+      if (await pick(input, candidates, { strict: isName || /\bdegree\b/i.test(label) })) return true;
       if (!isName) return false;
       const box = otherBox(input);
       if (!box || (await pick(input, ["Other", "Others", "Not listed", "Other (not listed)"], { wait: 0 })) === "") return false;
-      OA.setNativeValue(box, Array.isArray(value) ? value[0] : String(value));
+      OA.setNativeValue(box, String(candidates[0]));
       OA.mark(box, "filled");
       return true;
     },

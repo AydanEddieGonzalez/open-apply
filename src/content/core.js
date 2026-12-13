@@ -560,13 +560,18 @@
     if (i >= 0) return i;
     // Token overlap, ignoring filler words ("master of science" must not match "master of business administration").
     const content = (s) => s.split(" ").filter((t) => t && !STOPWORDS.has(t));
-    const vt = new Set(content(v));
+    const vList = content(v);
+    const vt = new Set(vList);
     let best = -1;
     let bestScore = 0;
     opts.forEach((o, idx) => {
       const ot = content(o);
       if (!ot.length || !vt.size || optNeg(o) !== vNeg) return;
       const overlap = ot.filter((t) => vt.has(t)).length / Math.max(ot.length, vt.size);
+      // Half the words in common counts only when it's the first word, the one that says what kind:
+      // "master of science" is "master's degree", but not "bachelor of science"; "electrical
+      // engineering" isn't "mechanical engineering".
+      if (overlap <= 0.5 && ot[0] !== vList[0]) return;
       if (overlap > bestScore) {
         bestScore = overlap;
         best = idx;
@@ -1583,6 +1588,7 @@
 
   const AUTH_RE = /authori[sz]ed|authori[sz]ation to work|legally (able|eligible|permitted)|eligib\w* to work|right to work|work authori/i;
 
+  const FORMER_NAME_RE = /\b(previous|former|prior|maiden|birth|other)\b.{0,12}\bnames?\b|\balias/i;
   const RULES = [
     { re: /preferred.{0,10}name|nick ?name/i, get: (p) => p.preferredName || p.firstName },
     // A short "Skills" field (Workday's "Type to Add Skills"): every skill on the profile.
@@ -1604,9 +1610,10 @@
     // Not "Is your gender identity the same as the sex you were assigned at birth?" (a transgender
     // question), sexual orientation, or a sex offender registry question.
     { re: /\bgender\b|\bsex\b/i, not: /assigned at birth|same as|transgender|\btrans\b|orientation|offender|harass/i, get: (p, _l, f) => OA.eeoAnswer("gender", p, f), eeo: true },
-    { re: /first.?name|given.?name|legal.?first/i, get: (p) => p.firstName, person: true, value: true },
-    { re: /last.?name|family.?name|surname|legal.?last/i, get: (p) => p.lastName, person: true, value: true },
-    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" "), person: true, value: true },
+    // Not a former name ("Previous First Name", "Maiden name", "Other names used"): the profile has the current one.
+    { re: /first.?name|given.?name|legal.?first/i, not: FORMER_NAME_RE, get: (p) => p.firstName, person: true, value: true },
+    { re: /last.?name|family.?name|surname|legal.?last/i, not: FORMER_NAME_RE, get: (p) => p.lastName, person: true, value: true },
+    { re: /^(full |legal |your )?name\s*\*?$|full.?name|legal name/i, not: FORMER_NAME_RE, get: (p) => [p.firstName, p.lastName].filter(Boolean).join(" "), person: true, value: true },
     // Before the email, phone, and link rules: "How did you hear about us? (LinkedIn, email,
     // referral)" asks for a source.
     { re: /how did you (hear|find|learn)|hear about|where did you (hear|find|see)|where you (saw|found|heard)|referral source|^source\b/i, get: (p) => p.howHeard },
@@ -1617,7 +1624,8 @@
     { re: /country (phone )?code|phone (country )?code|dialing code/i, get: (p) => p.country },
     { re: /\bextension\b|^\s*ext\.?\s*\*?$/i, get: () => OA.SKIP },
     { re: /address line ?2|^\s*(apt|apartment|suite|unit)\b/i, get: (p) => p.address2 || OA.SKIP },
-    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, get: (p) => p.phone, person: true, value: true },
+    // Not a second number ("Alternate Phone"): the profile has one.
+    { re: /\b(tele)?phone\b|^\s*(mobile|cell)\b.{0,15}$|\b(mobile|cell) ?(phone|number|no\b|#)/i, not: /\b(alternate|alternative|secondary|additional|second|other)\b/i, get: (p) => p.phone, person: true, value: true },
     { re: /linked\s?in/i, get: (p) => p.linkedin, value: true },
     { re: /github/i, get: (p) => p.github, value: true },
     { re: /portfolio|personal (web)?site|website|blog|other (url|link)/i, get: (p) => p.website || p.github, value: true },
@@ -1759,6 +1767,9 @@
     "i"
   );
 
+  const FOLLOW_UP_RE = /^\W*if\b/i;
+  const ORG_PLACE_RE = /\b(company|employer|organi[sz]ation|school|institution|university|college|education(al)?|qualification)\b.{0,20}\b(city|state|province|region|country|address|zip|postal|location)\b/i;
+
   // A section about someone else ("References · Email", "Supervisor · Phone").
   // "Manager's details" is someone else's; a bare "Manager" is often the job title's.
   const OTHER_PERSON_SECTION_RE = /\b(emergency|references?|referr\w*|supervisor|guardian|next of kin|spouse|parent|recruiter|hiring manager|manager['\u2019]s)\b/i;
@@ -1767,6 +1778,11 @@
     const label = field.label || "";
     const name = field.name || "";
     if (OTHER_PERSON_RE.test(label) || OTHER_PERSON_SECTION_RE.test(sectionOf(label))) return undefined;
+    // A box that follows up one answer of the question before it ("If selected 'Other', please specify",
+    // "If you have relatives employed here, provide their full name"): never a profile field.
+    if ((field.kind === "text" || field.kind === "textarea") && FOLLOW_UP_RE.test(label)) return undefined;
+    // An employer's or school's place ("Company City", "Education/Qualification Country") isn't the user's.
+    if (ORG_PLACE_RE.test(label)) return undefined;
     // Long essay-style prompts should go to the AI, not keyword rules (except EEO/authorization).
     const longLabel = label.length > 160;
     // A long disclaimer that names several of race, gender, veteran status, disability... asks about
@@ -1800,7 +1816,7 @@
 
   // Consent / legal attestations are never filled unless the user opts in (settings.autoConsent).
   OA.CONSENT_RE = /\b(i agree|agree to|i accept|accept the|acknowledg(e[sd]?|e?ments?)|consent|terms (and|&) conditions|privacy (policy|notice)|data (processing|protection)|gdpr|certify|attest|i confirm|confirm that|hereby|i understand|i declare|i (hereby )?authori[sz]e|i have read|i('|’)ve read|by (checking|clicking|submitting|signing)|electronic signature|signature|e-?sign)\b/i;
-  const AGREE_OPTION_RE = /\b(agree|accept|acknowledg(e[sd]?|ments?)|consent|certify|confirm|understand)\b/i;
+  const AGREE_OPTION_RE = /\b(agree|accept|acknowledg(e[sd]?|e?ments?)|consent|certify|confirm|understand)\b/i;
   // A field counts as consent only when the field itself is the agreement: a checkbox, a signature
   // box, or a choice whose options agree / say Yes. An EEO dropdown whose disclaimer happens to
   // mention "consent" is still a normal question.

@@ -57,6 +57,11 @@ test("#3 rules and options match whole words", () => {
   assert.equal(pick(["Los Angeles, California", "San Francisco, California, United States"], "San Francisco, CA"), "San Francisco, California, United States");
   assert.equal(pick(["Associate's Degree", "Bachelor's Degree"], "Bachelor's"), "Bachelor's Degree");
   assert.equal(pick(["Yes, I am authorized", "No"], "Yes"), "Yes, I am authorized");
+  // Half the words in common is a different answer, not a near match.
+  assert.equal(pick(["Master of Science", "Associate of Science"], "Bachelor of Science"), null);
+  assert.equal(pick(["Mechanical Engineering", "Civil Engineering"], "Electrical Engineering"), null);
+  assert.equal(pick(["Computer Science", "Other"], "Cognitive Science"), null);
+  assert.equal(pick(["Master of Science", "Bachelor's Degree"], "Bachelor of Science"), "Bachelor's Degree");
 });
 
 const { jobKey } = await import("../src/lib/storage.js");
@@ -183,6 +188,26 @@ test("#22 only a job that hasn't ended is the current employer; deleted content 
   assert.equal(after.resumeText, "");
   // Legacy profile with pasted resume text and no sections keeps it.
   assert.equal(syncDerived({ resumeText: "legacy", experience: [] }, { resumeText: "legacy", experience: [] }).resumeText, "legacy");
+});
+
+test("questions about someone or something else get no profile answer (live SuccessFactors form)", () => {
+  const P2 = { ...P, city: "Oakland", state: "CA", country: "United States", gender: "Female", howHeard: "LinkedIn" };
+  const text = (label) => OA.ruleValue({ label, name: "", kind: "text" }, P2);
+  assert.equal(text("Previous First Name"), undefined);
+  assert.equal(text("Previous Last Name"), undefined);
+  assert.equal(text("Maiden name"), undefined);
+  assert.equal(text("If you have any relatives currently employed, provide their full name, location and your relationship to them."), undefined);
+  assert.equal(text("If selected 'Other', for Gender Identity, please specify here"), undefined);
+  assert.equal(text("Alternate Phone"), undefined);
+  assert.equal(text("Company City"), undefined);
+  assert.equal(OA.ruleValue({ label: "Education/Qualification Country", name: "", kind: "select" }, P2), undefined);
+  // The user's own still get theirs.
+  assert.equal(text("First Name"), "A");
+  assert.equal(text("Legal Last Name"), "G");
+  assert.equal(text("Phone"), "555-0100");
+  assert.equal(text("City"), "Oakland");
+  assert.equal(text("Please list the specific referral source."), "LinkedIn");
+  assert.equal(OA.ruleValue({ label: "Gender Identity", name: "", kind: "select" }, P2), "Female");
 });
 
 test("#26 fuzzy matching ignores filler words", () => {
