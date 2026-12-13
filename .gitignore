@@ -7,3 +7,4 @@ Thumbs.db
 .superpowers/
 dist/
 careers/*
+.claude/worktrees/
