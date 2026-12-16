@@ -1789,6 +1789,20 @@ def main():
         app.click("button[aria-label='Delete Temp Role']")
         app.wait_for_timeout(600)
         check(hist_len() == n_hist and "Temp Co" not in app.inner_text(".entries"), f"with one profile, Delete removes the entry from the history ({hist_len()} vs {n_hist})")
+        # One profile, no unpicked history: no "Not on this profile". An entry left in the history unpicked
+        # (a deleted profile's) shows there, so it can be added back or deleted.
+        n_off_before = app.locator(".card:has(h2:text-is('Work experience')) .not-here").count()
+        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            await chrome.storage.local.set({ profile: { ...profile, experience: [...profile.experience, { id: 'x-left', title: 'Left Role', company: 'Left Co', bullets: [] }] } }); }""")
+        app.goto(base + "#profile/personal"); app.goto(base + "#profile"); app.wait_for_selector(".profile-name")
+        off = app.locator(".card:has(h2:text-is('Work experience')) .not-here")
+        check(n_off_before == 0 and off.count() == 1 and "Not on this profile (1)" in off.inner_text() and app.locator(".profile-switch").count() == 0,
+              "one profile: an unpicked history entry shows under Not on this profile, without a switcher")
+        app.once("dialog", lambda d: d.accept())
+        off.locator("summary").click()
+        off.locator("button[aria-label='Delete Left Role everywhere']").click()
+        app.wait_for_timeout(600)
+        check(hist_len() == n_hist and app.locator(".not-here").count() == 0, "Delete everywhere removes it from the history")
         # Common questions: answer one in the Career hub.
         app.goto(base + "#profile/answers"); app.wait_for_selector(".qa-list .qa-row")
         check(app.locator(".qa-row", has_text="at least 18 years old").count() == 1, "common questions tab lists built-in questions")

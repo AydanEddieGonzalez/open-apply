@@ -157,7 +157,17 @@ function newProfileDialog(ctx) {
   const upload = h("button", { class: "choice-btn" },
     h("strong", {}, "Upload a resume", h("span", { class: "tag" }, "Recommended")),
     h("span", { class: "muted small" }, "Your AI reads it into the new profile. Jobs already in your history aren't added twice."));
-  upload.onclick = async () => {
+  // Both choices are off while one runs, so a second press can't make a second profile.
+  const busyBoth = async (fn) => {
+    if (upload.disabled) return;
+    upload.disabled = copy.disabled = true;
+    try {
+      await fn();
+    } finally {
+      upload.disabled = copy.disabled = false;
+    }
+  };
+  upload.onclick = () => busyBoth(async () => {
     const name = nameOf();
     if (!name) return;
     if (!hasAi()) return toast("Reading a resume needs an AI key, or Chrome's built-in AI. Add one in Settings, or start from a copy.", "err", 6000);
@@ -165,11 +175,11 @@ function newProfileDialog(ctx) {
     if (!ok) return;
     d.close();
     ctx.refresh();
-  };
+  });
   const copy = h("button", { class: "choice-btn" },
     h("strong", {}, `Start from a copy of ${from}`),
     h("span", { class: "muted small" }, "Same entries, skills, and preferences. Change them after."));
-  copy.onclick = async () => {
+  copy.onclick = () => busyBoth(async () => {
     const name = nameOf();
     if (!name) return;
     const id = await createProfile({ name, copyOf: store.profile.profileId });
@@ -178,7 +188,7 @@ function newProfileDialog(ctx) {
     d.close();
     toast(`Made "${name}".`, "ok");
     ctx.refresh();
-  };
+  });
   d = modal("New profile", h("div", { class: "stack" },
     h("p", { class: "muted" }, "A profile is one version of you, like Product or Data Science, with its own entries, skills, and job preferences. Your contact info and answers are shared."),
     field("Name", input),
@@ -299,7 +309,7 @@ function profileSection(ctx) {
     entriesCard(ctx, "Projects", "projects", (e) => [e.name, e.tech, [e.start, e.end].filter(Boolean).join(" - ")], PROJ_FIELDS),
     skillsCard(ctx),
     cvCard(),
-    p.other?.length || (multiProfile() && store.base?.other?.length) ? otherCard(ctx) : null,
+    p.other?.length || store.base?.other?.length ? otherCard(ctx) : null,
   ];
 }
 
@@ -431,10 +441,11 @@ function ownWording(ctx, e, own) {
     } }, "Use the shared wording"));
 }
 
-// History entries this profile doesn't show (collapsed), each with "Add to this profile". Only with
-// more than one profile: with one, the entries a CV added stay out of sight as before.
+// History entries this profile doesn't show (collapsed), each with "Add to this profile" and "Delete
+// everywhere". Shown with one profile too when there are any (left by a deleted profile, or read from
+// a CV): they still fill Current employer and feed whole-history tailoring, so they must be reachable.
+// With none, nothing shows.
 function notHere(ctx, key, title) {
-  if (!multiProfile()) return null;
   const picked = new Set((store.profile[key] || []).map((e) => e.id));
   const rest = (store.base?.[key] || []).filter((e) => e?.id && !picked.has(e.id));
   if (!rest.length) return null;
@@ -444,8 +455,27 @@ function notHere(ctx, key, title) {
       const main = title(e) || "Untitled";
       return h("li", {},
         h("div", { class: "grow" }, h("strong", {}, main), key === "other" ? null : h("div", { class: "muted small" }, [e.company || e.degree || e.tech, [e.start, e.end].filter(Boolean).join(" - ")].filter(Boolean).join(" · "))),
-        h("button", { class: "btn small", onclick: () => addToProfile(ctx, key, e) }, "Add to this profile"));
+        h("div", { class: "row" },
+          h("button", { class: "btn small", onclick: (ev) => guarded(ev.currentTarget, () => addToProfile(ctx, key, e)) }, "Add to this profile"),
+          h("button", { class: "btn small ghost", "aria-label": `Delete ${main} everywhere`, onclick: async () => {
+            if (!confirm(`Delete ${main} from every profile? This can't be undone.`)) return;
+            await deleteHistoryEntry(key, e.id);
+            await reloadProfiles({ view: true });
+            toast("Deleted everywhere.", "ok");
+            ctx.refresh();
+          } }, "Delete everywhere")));
     })));
+}
+
+// Runs fn with btn disabled, so a second press while it works does nothing.
+async function guarded(btn, fn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // Added at the end; move it up after. Its bullets aren't sent: wording this profile had for it before
