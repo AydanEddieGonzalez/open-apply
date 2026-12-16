@@ -1814,3 +1814,37 @@ test("profiles: a cover letter from another profile isn't attached; an edited on
   store[artKey(url)].coverLetterProfileId = "pm";
   assert.ok(await send({ type: "getCoverLetterFile", url }, pageOf(url)), "edited: attached");
 });
+
+// Review Focus 1: an update with "Tailor from CV" on but no CV keeps resume-mode tailored resumes.
+test("update: tailorFromCv on without a CV doesn't make resume-mode tailored resumes stale", async () => {
+  delete store.profiles;
+  store.settings = { ...SETTINGS, tailorFromCv: true };
+  store.profile = {
+    firstName: "Ann", lastName: "Lee", email: "ann@example.com",
+    experience: [{ title: "Data Intern", company: "Contoso", start: "2024", end: "2024", bullets: ["Built dashboards in SQL"] }],
+    education: [], projects: [], other: [], skills: [{ label: "", items: ["SQL"] }], preferences: { roles: [] },
+  };
+  store.documents = [{ id: "d1", kind: "resume", name: "r", base64: "UkU=", isDefault: true }];
+  const url = "https://jobs.lever.co/acme/up1";
+  store[artKey(url)] = { tailoredText: "Ann Lee\n## Experience\n- x", tailoredPdf: "UA==", tailoredMode: "resume" };
+  const art = await send({ type: "getArtifacts", url }, pageOf(url));
+  assert.equal(art.tailoredStale, undefined);
+  assert.equal(store.settings.tailorFromCv, false);
+});
+
+// The content script names its job's address (an adapter's jobUrl(), e.g. SuccessFactors'), so the
+// profile it fills with is the one Tailor and the resume upload use. Only on the sender's own site.
+test("profiles: a content script's getProfile uses its jobUrl on the same site only", async () => {
+  twoProfiles();
+  const page = "https://career4.successfactors.com/careers?company=nw&session=abc";
+  const job = "https://career4.successfactors.com/careers?company=nw&career_job_req_id=77";
+  store[artKey(job)] = { profileId: "ds" };
+  store[artKey(page)] = { profileId: "pm" };
+  assert.equal((await send({ type: "getProfile", url: job }, pageOf(page))).profileName, "DS", "same site: the job's address");
+  const other = "https://evil.example.com/careers?company=nw&career_job_req_id=77";
+  store[artKey(other)] = { profileId: "ds" };
+  assert.equal((await send({ type: "getProfile", url: other }, pageOf(page))).profileName, "Product", "another site: the page's own address");
+  assert.equal((await send({ type: "getProfile", url: "http://career4.successfactors.com/x" }, pageOf(page))).profileName, "Product", "not https: ignored");
+  const view = await send({ type: "getProfile", url: job }, pageOf(page));
+  assert.ok(!("resumePdf" in view) && !("cv" in view) && !("answers" in view));
+});

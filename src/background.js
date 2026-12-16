@@ -410,7 +410,11 @@ const handlers = {
       if (profileId) return getProfile({ profileId });
       return url ? profileForUrl(url, tabOf(msg, sender)) : getProfile();
     }
-    const { resumePdf, cv, answers, ...rest } = await profileForUrl(contentUrl(sender), sender.tab?.id);
+    // A content script names its job's address (an adapter's jobUrl(), like SuccessFactors' form
+    // without its session token), which getArtifacts, tailor, and getResumeFile use too. Only one on
+    // the page's own site counts.
+    const page = contentUrl(sender);
+    const { resumePdf, cv, answers, ...rest } = await profileForUrl(sameSite(url, page) ? url : page, sender.tab?.id);
     return rest;
   },
   // The profile a job uses, chosen on OpenApply's pages (the side panel's or job page's switcher).
@@ -1955,6 +1959,14 @@ export async function resumeFont(profile) {
 export function contentUrl(sender = {}) {
   const url = sender.url || sender.tab?.url || "";
   return sender.tab && /^https:\/\//.test(url) ? url : "";
+}
+// url is https and on the same origin as page (a content script's own address).
+function sameSite(url, page) {
+  try {
+    return !!page && /^https:\/\//.test(url) && new URL(url).origin === new URL(page).origin;
+  } catch {
+    return false;
+  }
 }
 // The message comes from one of OpenApply's own pages (the dashboard, side panel), not a web page.
 const isExtensionPage = (sender = {}) => String(sender.url || "").startsWith(chrome.runtime.getURL("")) || (!sender.tab && !sender.url);

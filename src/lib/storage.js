@@ -146,7 +146,26 @@ export async function getSettings() {
   // autoTailor used to cover every fill: an older setup keeps that for manual fills too.
   if (settings && !Object.hasOwn(settings, "tailorOnFill")) merged.tailorOnFill = merged.autoTailor;
   merged.jobFeeds = withNewDefaultFeeds(merged.jobFeeds);
+  if (merged.tailorFromCv && (await cvSettingOff(settings))) merged.tailorFromCv = false;
   return merged;
+}
+
+// "Tailor from my whole history" was "Tailor from my CV" before profiles. Without a CV it did nothing
+// (resumes were tailored from the resume); after the update everyone has a whole history, so it would
+// switch them to the other way and make every tailored resume stale. Until the profiles migration has
+// run, a setup with it on but no CV (no CV entries on the profile, no CV document) has it turned off
+// and saved. Checked here, not in the migration, because the first reads after the update may read
+// the settings before the migration runs. With a CV it stays on.
+async function cvSettingOff(settings) {
+  const { profiles } = await chrome.storage.local.get("profiles");
+  if (profiles?.list?.length) return false;
+  const { profile, documents } = await chrome.storage.local.get(["profile", "documents"]);
+  const cv = profile?.cv || {};
+  const hadCv = ["experience", "projects", "other", "education"].some((k) => cv[k]?.length) || (documents || []).some((d) => d?.kind === "cv");
+  if (hadCv) return false;
+  // Saved as stored (not through updateSettings, which reads settings through here).
+  if (settings?.tailorFromCv) await chrome.storage.local.set({ settings: { ...settings, tailorFromCv: false } });
+  return true;
 }
 
 // Saved settings keep their own job lists (a link or on/off the user changed), and any list added to

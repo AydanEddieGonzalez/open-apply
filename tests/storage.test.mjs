@@ -517,3 +517,25 @@ test("import: a first-version export's resume PDF becomes the default resume", a
   assert.equal((await S.getProfile()).resumePdf.name, "lee.pdf");
   assert.equal(store.documents.filter((d) => d.isDefault).length, 1);
 });
+
+// "Tailor from my whole history" (tailorFromCv) meant "from my CV" before profiles. Someone who had it
+// on but never uploaded a CV tailored from their resume; after the update the whole history exists for
+// everyone, so the migration turns it off for them. With a CV it stays on.
+test("migration: tailorFromCv is turned off when there was no CV, kept with one", async () => {
+  const old = { ...structuredClone(S.DEFAULT_PROFILE), firstName: "Sam", experience: [{ title: "Analyst", company: "Acme", start: "2024", end: "Present", bullets: ["x"] }] };
+  store = { profile: structuredClone(old), settings: { tailorFromCv: true }, documents: [{ id: "d1", kind: "resume", name: "r.pdf", base64: "PDF", isDefault: true }] };
+  await S.getProfile();
+  assert.equal((await S.getSettings()).tailorFromCv, false, "no CV: off");
+  // A CV read into profile.cv: kept on.
+  store = { profile: { ...structuredClone(old), cv: { experience: [{ title: "Tutor", company: "Lab", bullets: [] }], education: [], projects: [], other: [], skills: [] } }, settings: { tailorFromCv: true }, documents: [] };
+  await S.getProfile();
+  assert.equal((await S.getSettings()).tailorFromCv, true, "a CV: on");
+  // A CV document (not read yet): kept on.
+  store = { profile: structuredClone(old), settings: { tailorFromCv: true }, documents: [{ id: "c1", kind: "cv", name: "cv.pdf", base64: "CV", isDefault: true }] };
+  await S.getProfile();
+  assert.equal((await S.getSettings()).tailorFromCv, true, "a CV document: on");
+  // Off stays off; an already-migrated install is never touched.
+  store = { profile: structuredClone(old), settings: { tailorFromCv: false }, documents: [] };
+  await S.getProfile();
+  assert.equal((await S.getSettings()).tailorFromCv, false);
+});

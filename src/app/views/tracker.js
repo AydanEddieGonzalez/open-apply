@@ -61,7 +61,7 @@ export async function render(ctx, params = []) {
   state.segFrom = viewIndex;
 
   const profileBtn = multiProfile()
-    ? h("button", { class: "btn", "aria-label": "Show jobs for" }, state.profile === "all" ? "All profiles" : profileName(state.profile), icon("down", "sm"))
+    ? h("button", { class: "btn", "aria-label": `Show jobs for: ${state.profile === "all" ? "All profiles" : profileName(state.profile)}` }, state.profile === "all" ? "All profiles" : profileName(state.profile), icon("down", "sm"))
     : null;
   if (profileBtn)
     profileBtn.onclick = () =>

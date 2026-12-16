@@ -91,7 +91,7 @@ export async function render() {
 
     // With 2+ profiles: narrow For you to the jobs one profile fits best.
     const profileBtn = multiProfile() && state.mode === "foryou"
-      ? h("button", { class: "sort-btn profile-filter", "aria-label": "Show matches for" }, state.profileFilter === "all" ? "All profiles" : profileName(state.profileFilter), icon("down", "sm"))
+      ? h("button", { class: "sort-btn profile-filter", "aria-label": `Show matches for: ${state.profileFilter === "all" ? "All profiles" : profileName(state.profileFilter)}` }, state.profileFilter === "all" ? "All profiles" : profileName(state.profileFilter), icon("down", "sm"))
       : null;
     if (profileBtn)
       profileBtn.onclick = () =>

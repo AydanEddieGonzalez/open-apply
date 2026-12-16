@@ -1153,16 +1153,17 @@ def two_profiles(ctx, sw, ext_id, check, app, base):
         check(items == ["All profiles", "Product", "DS"], f"two profiles: Matches can show one profile's matches ({items})")
         app.click(".menu button:has-text('DS')")
         app.wait_for_function("() => document.querySelector('.jd-title')?.textContent === 'Machine Learning Intern'", timeout=8000)
-        check(True, "two profiles: Matches for DS shows the machine learning job")
+        label = app.get_attribute(".profile-filter", "aria-label")
+        check(label == "Show matches for: DS", f"two profiles: Matches for DS shows the machine learning job, and the filter's label names DS ({label!r})")
         app.click(".profile-filter"); app.click(".menu button:has-text('Product')")
         app.wait_for_function("() => document.querySelector('.jd-title')?.textContent === 'Software Engineer Intern'", timeout=8000)
         check(True, "two profiles: Matches for Product shows the software job")
-        pick = app.locator("button[aria-label='Profile for this job']")
+        pick = app.locator("button[aria-label^='Profile for this job']")
         pick.wait_for(timeout=10000)
-        check("Product" in pick.inner_text(), f"two profiles: the job page shows the job's best fit ({pick.inner_text()!r})")
+        check("Product" in pick.inner_text() and pick.get_attribute("aria-label") == "Profile for this job: Product", f"two profiles: the job page shows the job's best fit, and its label names it ({pick.inner_text()!r})")
         url = "https://initech.example.com/jobs/9"  # Software Engineer Intern in the job list
         pick.click(); app.click(".menu button:has-text('DS')")
-        app.wait_for_function("() => /DS/.test(document.querySelector('button[aria-label=\"Profile for this job\"]')?.textContent || '')", timeout=8000)
+        app.wait_for_function("() => /DS/.test(document.querySelector('button[aria-label^=\"Profile for this job\"]')?.textContent || '')", timeout=8000)
         art = send(app, {"type": "getArtifacts", "url": url}) or {}
         check(art.get("profileId") == "p-ds", f"two profiles: the job page's picker saves the profile on the job ({art.get('profileId')})")
     except Exception as e:

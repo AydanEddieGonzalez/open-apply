@@ -277,7 +277,9 @@ async function drawSide(side, job, text) {
 }
 
 function profilePicker(side, job, text, id) {
-  const btn = h("button", { class: "sort-btn", "aria-label": "Profile for this job" }, `Profile: ${profileName(id) || "Best fit"}`, icon("down", "sm"));
+  const name = profileName(id) || "Best fit";
+  // The label names the profile, so a screen reader hears which one is picked.
+  const btn = h("button", { class: "sort-btn", "aria-label": `Profile for this job: ${name}` }, `Profile: ${name}`, icon("down", "sm"));
   btn.onclick = () =>
     menu(btn, store.profiles.list.map((p) => ({
       label: p.name,
