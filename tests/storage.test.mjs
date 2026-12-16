@@ -93,6 +93,11 @@ test("updateProfile writes only real changes; the resume PDF is the document's, 
   });
   assert.equal(writes, 1, "a change made in place is still seen");
   assert.equal(store.profile.firstName, "B");
+  await S.updateProfile((p) => {
+    p.lastName = "C"; // changed in place, nothing returned
+  });
+  assert.equal(store.profile.lastName, "C");
+  writes = 1;
   const v = await S.updateProfile((p) => ({ ...p, extraContext: "Notes" }));
   assert.equal(writes, 2);
   assert.equal(v.extraContext, "Notes", "the returned view is the saved one");
@@ -272,6 +277,10 @@ test("profiles: delete refuses the last profile and keeps history and documents"
   assert.equal((await S.getProfiles()).list.length, 1);
   assert.deepEqual(store.profile, history);
   assert.deepEqual(store.documents, docs);
+  // An edit for the deleted profile (a page that still shows it) never lands on another one.
+  const before = structuredClone({ profile: store.profile, profiles: store.profiles });
+  await assert.rejects(S.updateProfile((v) => ({ ...v, experience: [], extraContext: "x" }), { profileId: "p-a" }), /deleted/);
+  assert.deepEqual({ profile: store.profile, profiles: store.profiles }, before);
 });
 
 test("profiles: deleteHistoryEntry removes it from every profile", async () => {

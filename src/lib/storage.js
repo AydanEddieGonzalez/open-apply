@@ -241,10 +241,10 @@ function viewOf(base, profiles, profile, documents) {
   return profileView(base, profile, { resumePdf, onlyProfile: profiles.list.length === 1 });
 }
 
-// Base, profiles, and documents as stored now. Only for code that holds the "profile" lock, or that
-// only reads. null profiles: not migrated yet.
-async function readState() {
-  const got = await chrome.storage.local.get(["profile", "profiles", "documents"]);
+// Base and profiles as stored now (documents too with docs: every PDF, so only when a view needs its
+// resume). Only for code that holds the "profile" lock, or that only reads. null profiles: not migrated yet.
+async function readState({ docs = false } = {}) {
+  const got = await chrome.storage.local.get(docs ? ["profile", "profiles", "documents"] : ["profile", "profiles"]);
   const profiles = got.profiles?.list?.length ? normProfiles(got.profiles) : null;
   return { stored: got.profile, base: baseOf(got.profile), profiles, documents: got.documents || [] };
 }
@@ -257,7 +257,7 @@ async function ensureProfiles() {
   await getDocuments();
   const settings = await getSettings();
   await withLock("profile", async () => {
-    const { stored, profiles: again, documents } = await readState();
+    const { stored, profiles: again, documents } = await readState({ docs: true });
     if (again) return; // migrated meanwhile
     const old = { ...(stored || {}), preferences: { ...structuredClone(DEFAULT_PROFILE.preferences), ...(stored?.preferences || {}) } };
     const m = migrateToProfiles(old, settings, documents);
@@ -275,7 +275,7 @@ export async function getProfiles() {
 // reads the active profile.
 export async function getProfile({ profileId } = {}) {
   await ensureProfiles();
-  const { base, profiles, documents } = await readState();
+  const { base, profiles, documents } = await readState({ docs: true });
   return viewOf(base, profiles, profileById(profiles, profileId), documents);
 }
 
@@ -290,7 +290,7 @@ export async function saveProfile(base) {
   await getDocuments();
   const settings = await getSettings();
   return withLock("profile", async () => {
-    const { profiles, documents } = await readState();
+    const { profiles, documents } = await readState({ docs: true });
     if (profiles) return chrome.storage.local.set({ profile: base });
     const old = { ...(base || {}), preferences: { ...structuredClone(DEFAULT_PROFILE.preferences), ...(base?.preferences || {}) } };
     const m = migrateToProfiles(old, settings, documents);
@@ -310,16 +310,19 @@ async function writeState(before, { base, profiles }) {
 // Changes a profile's view as it is in storage right now: fn gets the latest view and returns the next
 // one. Shared fields and entry facts go to the base, the rest to the profile (applyViewEdit). Returns
 // the saved view. Fields made from other data (resumeText, cv, resumePdf, the flat facts while there's
-// a history) aren't written.
+// a history) aren't written. No profileId: the active profile. An id that's gone (deleted on another
+// page) is refused: its edit must never land on another profile.
 export async function updateProfile(fn, { profileId } = {}) {
   await ensureProfiles();
   return withLock("profile", async () => {
-    const state = await readState();
+    const state = await readState({ docs: true });
     const { base, profiles, documents } = state;
+    if (profileId && !profiles.list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
     const profile = profileById(profiles, profileId);
     // Two copies: fn may change its own in place.
     const prev = viewOf(base, profiles, profile, documents);
-    const next = (await fn(viewOf(base, profiles, profile, documents))) || prev;
+    const draft = viewOf(base, profiles, profile, documents);
+    const next = (await fn(draft)) || draft;
     const out = applyViewEdit(base, profile, prev, next, { onlyProfile: profiles.list.length === 1 });
     const list = profiles.list.map((p) => (p.id === profile.id ? out.profile : p));
     const nextProfiles = { active: profiles.active, list };
