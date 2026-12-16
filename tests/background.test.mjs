@@ -1623,6 +1623,11 @@ test("profiles: queue Start with best fit tags each item", async () => {
   store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending" }, { url: u2, title: "Data Scientist Intern", status: "pending" }], running: false, currentIndex: -1, tabId: null };
   const q2 = await send({ type: "queueStart", profileChoice: "ds" }, extSender);
   assert.deepEqual(q2.items.map((i) => i.profileId), ["ds", "ds"]);
+  // An item already tagged (Add best matches, or by hand) keeps its tag through a best-fit Start.
+  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending", profileId: "ds" }, { url: u2, title: "Data Scientist Intern", status: "pending" }], running: false, currentIndex: -1, tabId: null };
+  delete store[artKey(u1)];
+  const q3 = await send({ type: "queueStart" }, extSender);
+  assert.deepEqual(q3.items.map((i) => i.profileId), ["ds", "ds"]);
   // Only OpenApply's own pages may change a job's or an item's profile.
   for (const type of ["setJobProfile", "queueSetProfile"]) {
     assert.ok(!bg.CONTENT_MESSAGES.has(type), type);

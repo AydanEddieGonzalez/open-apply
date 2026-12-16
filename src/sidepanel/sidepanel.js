@@ -595,7 +595,7 @@ $("btn-cover").onclick = async () => {
       profile,
       saved: profile.letter ?? settings.letter,
       onWrite: async (options) => {
-        await send("coverLetter", { url: current.url, job: job(), options });
+        await send("coverLetter", { url: current.url, tabId: current.tabId, job: job(), options });
         setTimeout(async () => {
           try {
             await loadArtifacts();

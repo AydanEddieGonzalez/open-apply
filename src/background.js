@@ -408,9 +408,9 @@ const handlers = {
     const { url, profileId } = msg || {};
     if (isExtensionPage(sender)) {
       if (profileId) return getProfile({ profileId });
-      return url ? jobProfile(url, tabOf(msg, sender)) : getProfile();
+      return url ? profileForUrl(url, tabOf(msg, sender)) : getProfile();
     }
-    const { resumePdf, cv, answers, ...rest } = await jobProfile(contentUrl(sender), sender.tab?.id);
+    const { resumePdf, cv, answers, ...rest } = await profileForUrl(contentUrl(sender), sender.tab?.id);
     return rest;
   },
   // The profile a job uses, chosen on OpenApply's pages (the side panel's or job page's switcher).
@@ -454,7 +454,7 @@ const handlers = {
   // tailored resume here, with a new PDF, and no AI call.
   async getArtifacts(msg, sender) {
     const { url } = msg;
-    let [art, profile, settings] = await Promise.all([getJobArtifacts(url), jobProfile(url, tabOf(msg, sender)), getSettings()]);
+    let [art, profile, settings] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender)), getSettings()]);
     if (!art.tailoredText) return art;
     // Made the other way (the CV setting changed since), or from a CV that changed: out of date.
     const made = art.tailoredMode || "resume";
@@ -478,7 +478,7 @@ const handlers = {
   async saveArtifacts(msg, sender) {
     const { url, patch } = msg;
     if (patch.tailoredText !== undefined || patch.coverLetter !== undefined) {
-      const profile = await jobProfile(url, tabOf(msg, sender));
+      const profile = await profileForUrl(url, tabOf(msg, sender));
       const font = await resumeFont(profile);
       if (patch.tailoredText !== undefined) {
         patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle(profile), font }));
@@ -515,7 +515,7 @@ const handlers = {
   // The options are the job's profile's: its saved defaults, and the form's become its next ones.
   async coverLetter(msg, sender) {
     let { url, job, options } = msg;
-    const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabOf(msg, sender), { save: true, job })]);
+    const [settings, profile] = await Promise.all([getSettings(), profileForUrl(url, tabOf(msg, sender), { save: true, job })]);
     const opts = letterOptions(profile.letter ?? settings.letter, options);
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
@@ -537,7 +537,7 @@ const handlers = {
     const key = jobKey(url);
     if (!force && fitInFlight.has(key)) return fitInFlight.get(key);
     const run = (async () => {
-      const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabOf(msg, sender), { save: true, job })]);
+      const [settings, profile] = await Promise.all([getSettings(), profileForUrl(url, tabOf(msg, sender), { save: true, job })]);
       const art = await getJobArtifacts(url);
       const hash = resumeHash(profile);
       // A score Chrome's built-in model made is redone once there's a key.
@@ -571,7 +571,7 @@ const handlers = {
   async answerQuestions(msg, sender) {
     let { url, job, questions } = msg;
     if (!questions?.length) return { answers: [] };
-    const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabOf(msg, sender), { save: true, job })]);
+    const [settings, profile] = await Promise.all([getSettings(), profileForUrl(url, tabOf(msg, sender), { save: true, job })]);
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
     const res = await completeJSON({ settings, ...answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText }), maxTokens: 4000, effort: "low" });
@@ -602,7 +602,7 @@ const handlers = {
   // Files the content script uploads into <input type=file>.
   async getResumeFile(msg, sender) {
     const { url } = msg;
-    const [art, profile] = await Promise.all([getJobArtifacts(url), jobProfile(url, tabOf(msg, sender))]);
+    const [art, profile] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender))]);
     const name = pdfFileName(profile.firstName, profile.lastName, "Resume");
     // The PDF fonts can't draw every script: a name (or many words) in Cyrillic, Greek, Arabic, Hebrew...
     // would print as "?". The resume the user uploaded shows them properly, so it goes instead.
@@ -629,7 +629,7 @@ const handlers = {
   },
   async getCoverLetterFile(msg, sender) {
     const { url } = msg;
-    const [art, profile] = await Promise.all([getJobArtifacts(url), jobProfile(url, tabOf(msg, sender))]);
+    const [art, profile] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender))]);
     if (!art.coverLetterPdf) return null;
     // A letter Chrome's built-in model wrote, about to go into the run's form: hold the job for review.
     if (art.coverLetterMadeBy === "chrome") await holdForLocalAI(sender);
@@ -739,7 +739,7 @@ const handlers = {
     const app = await trackedApp(url);
     const contact = app?.contacts?.find((c) => c.id === contactId);
     if (!contact) throw new Error("That person isn't on this job anymore.");
-    const [settings, profile] = await Promise.all([getSettings(), jobProfile(url)]);
+    const [settings, profile] = await Promise.all([getSettings(), profileForUrl(url)]);
     if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
     const saved = (await getJobArtifacts(url)).job || {};
     const out = await completeJSON({ settings, ...outreachEmailPrompt({ job: { ...app, ...saved }, profile, contact, followUp }), maxTokens: 2000, effort: "low" });
@@ -1115,8 +1115,8 @@ const handlers = {
   },
   // tabId: a tab the Start click just made (with its side panel open); the first job loads there.
   // profileChoice: "best" (each job's best-fit profile: the job's own choice, else profileForJob) or a
-  // profile's id. It's saved on each pending job as profileId, except one picked for that job by hand
-  // (queueSetProfile). An id that's gone counts as "best".
+  // profile's id. It's saved on each pending job that has no profile yet (Add best matches and
+  // queueSetProfile tag theirs). An id that's gone counts as "best".
   async queueStart({ tabId, profileChoice = "best" } = {}) {
     let started = false;
     const [tracker, profiles, before] = await Promise.all([getTracker(), getProfiles(), getQueue()]);
@@ -1140,7 +1140,7 @@ const handlers = {
           delete item.parked;
         }
         delete item.note;
-        if (item.status === "pending" && !(item.profileSet && known(item.profileId))) item.profileId = known(profileChoice) ? profileChoice : bestFor(item);
+        if (item.status === "pending" && !known(item.profileId)) item.profileId = known(profileChoice) ? profileChoice : bestFor(item);
       }
       q.running = true;
       q.currentIndex = -1;
@@ -1151,7 +1151,7 @@ const handlers = {
     await advanceQueue();
     return getQueue();
   },
-  // One job's profile, picked from Autopilot's list: Start keeps it.
+  // One job's profile, picked from Autopilot's list: Start keeps it (profileSet: picked by hand).
   async queueSetProfile({ url, profileId }) {
     const { list } = await getProfiles();
     if (!list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
@@ -1744,7 +1744,7 @@ export async function resolveProfileId({ url, tabId, job } = {}) {
 // job keeps that choice on the job (artifacts.profileId), so a change of preferences later can't move
 // Tailor and Autofill onto different profiles. A saved choice is never replaced (one for a deleted
 // profile is).
-async function jobProfile(url, tabId, { save = false, job } = {}) {
+async function profileForUrl(url, tabId, { save = false, job } = {}) {
   const profileId = await resolveProfileId({ url, tabId, job });
   if (save) await keepJobProfile(url, profileId);
   return getProfile({ profileId });
@@ -1761,7 +1761,7 @@ const tabOf = (msg, sender) => sender?.tab?.id ?? (isExtensionPage(sender) && Nu
 // ---------- Tailoring helpers ----------
 // The tailor handler's work (see its comment): the AI call, the resume, its PDF, saved for the job.
 async function tailorJob(url, job, tabId) {
-  const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabId, { save: true, job })]);
+  const [settings, profile] = await Promise.all([getSettings(), profileForUrl(url, tabId, { save: true, job })]);
   if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
   job = await mergeJob(url, job);
   const font = await resumeFont(profile);
