@@ -7,6 +7,7 @@
 import { templateOf } from "./letter-templates.js";
 import { hasHeader } from "./letter.js";
 import { parseMarks } from "./marks.js";
+import { readTtf, subsetTtf } from "./ttf.js";
 
 // Glyph widths (1/1000 em) for WinAnsi codes 32..255, from the standard Adobe AFM files.
 // Helvetica.
@@ -85,6 +86,36 @@ const FONTS = {
 };
 const fontOf = (font) => FONTS[font] || FONTS.helvetica;
 
+// Embedded TrueType families (registerFont): each style keeps its file and readTtf's info.
+const STYLE_WIDTHS = { regular: "widths", bold: "boldWidths", italic: "italicWidths", boldItalic: "boldItalicWidths" };
+
+/** Makes family usable wherever a font name is taken; style is regular, bold, italic or boldItalic. */
+export function registerFont(family, style, bytes) {
+  const info = readTtf(bytes);
+  const fam = (FONTS[family] ||= { embedded: {} });
+  fam[style] = info.postscriptName;
+  fam[STYLE_WIDTHS[style]] = info.widths.slice(32);
+  fam.embedded[style] = { bytes, info };
+}
+
+const BUNDLED = {
+  cmu: { regular: "src/fonts/cmunrm.ttf", bold: "src/fonts/cmunbx.ttf", italic: "src/fonts/cmunti.ttf", boldItalic: "src/fonts/cmunbi.ttf" },
+};
+let bundled = null;
+
+/** Registers the fonts shipped in src/fonts/ (CMU Serif as "cmu"); fetchBytes(path) -> Uint8Array. */
+export function loadBundledFonts(fetchBytes) {
+  bundled ||= (async () => {
+    for (const [family, files] of Object.entries(BUNDLED)) {
+      for (const [style, path] of Object.entries(files)) registerFont(family, style, await fetchBytes(path));
+    }
+  })().catch((e) => {
+    bundled = null;
+    throw e;
+  });
+  return bundled;
+}
+
 // Map common Unicode punctuation into WinAnsiEncoding bytes.
 const WIN_ANSI = {
   "•": 0x95, // bullet
@@ -160,8 +191,8 @@ export function unrenderableChars(text) {
 // A style is { bold, italic } (a run works too); the old boolean means bold.
 const styleOf = (style) => (style === true ? { bold: true } : style || {});
 function widthTable(f, st) {
-  if (st.bold) return st.italic ? f.boldItalicWidths : f.boldWidths;
-  return st.italic ? f.italicWidths : f.widths;
+  const table = st.bold ? (st.italic ? f.boldItalicWidths : f.boldWidths) : st.italic ? f.italicWidths : f.widths;
+  return table === undefined ? (st.bold && f.boldWidths) || f.widths : table; // an embedded family missing a style
 }
 
 function charWidth(c, table) {
@@ -319,6 +350,23 @@ function lineOp(x, y, size, runs, extra = {}) {
 // layout() shadows textWidth and wrap with versions bound to its font.
 const textWidthIn = textWidth;
 const wrapIn = wrap;
+
+const latin1 = (bytes) => {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  return s;
+};
+// A subset font's name starts with six capital letters made from what it holds.
+function subsetTag(key) {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
+  let tag = "";
+  for (let i = 0; i < 6; i++) {
+    tag += String.fromCharCode(65 + (h % 26));
+    h = Math.floor(h / 26) || 0x9e3779b9 >>> i;
+  }
+  return tag;
+}
 
 // A link's address as printable ASCII (anything else percent-encoded) for a PDF string.
 const uriAscii = (u) => u.replace(/[^\x20-\x7e]/g, (c) => encodeURIComponent(c));
@@ -721,16 +769,36 @@ function buildPdf(pages, title, font) {
   const catalogId = add(null);
   const pagesId = add(null);
   const fam = fontOf(font);
-  const type1 = (name) => add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`);
-  const fontR = type1(fam.regular);
-  const fontB = type1(fam.bold);
   const infoId = add(`<< /Title ${pdfTextString(title)} /Producer (OpenApply) >>`);
-  // Italic fonts are listed only when some run uses them.
   const allRuns = pages.flatMap((ops) => ops.filter((o) => o.kind === "runs").flatMap((o) => o.runs));
   const resOf = (r) => (r.italic ? (r.bold ? "FBI" : "FI") : r.bold ? "F2" : "F1");
-  let italicRes = "";
-  if (allRuns.some((r) => r.italic && !r.bold)) italicRes += ` /FI ${type1(fam.italic)} 0 R`;
-  if (allRuns.some((r) => r.italic && r.bold)) italicRes += ` /FBI ${type1(fam.boldItalic)} 0 R`;
+  // The characters each font resource draws (an embedded font keeps only those glyphs).
+  const used = { F1: new Set(), F2: new Set(), FI: new Set(), FBI: new Set() };
+  for (const ops of pages) {
+    for (const o of ops) {
+      if (o.kind === "text") for (const c of o.s) used[o.bold ? "F2" : "F1"].add(c.charCodeAt(0));
+      if (o.kind === "runs") for (const r of o.runs) for (const c of r.text) used[resOf(r)].add(c.charCodeAt(0));
+    }
+  }
+  const STYLE_OF = { F1: "regular", F2: "bold", FI: "italic", FBI: "boldItalic" };
+  const type1 = (name) => add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`);
+  const embed = (res) => {
+    const style = STYLE_OF[res];
+    const e = fam.embedded[style] || (style === "boldItalic" && fam.embedded.bold) || fam.embedded.regular;
+    const gids = new Set([...used[res]].filter((c) => c <= 0xff).map((c) => e.info.gids[c]));
+    const sub = subsetTtf(e.bytes, gids);
+    const name = `${subsetTag([...gids].sort((a, b) => a - b).join(",") + res)}+${e.info.postscriptName}`;
+    const i = e.info;
+    const file = add(`<< /Length ${sub.length} /Length1 ${sub.length} >>\nstream\n${latin1(sub)}\nendstream`);
+    const desc = add(`<< /Type /FontDescriptor /FontName /${name} /Flags ${i.flags} /FontBBox [${i.bbox.join(" ")}] /ItalicAngle ${i.italicAngle} /Ascent ${i.ascent} /Descent ${i.descent} /CapHeight ${i.capHeight} /StemV 80 /FontFile2 ${file} 0 R >>`);
+    return add(`<< /Type /Font /Subtype /TrueType /BaseFont /${name} /FirstChar 32 /LastChar 255 /Widths [${i.widths.slice(32).join(" ")}] /Encoding /WinAnsiEncoding /FontDescriptor ${desc} 0 R >>`);
+  };
+  // Standard fonts: regular and bold always, italics only when used. Embedded: only what's used.
+  let baseRes = "";
+  for (const res of ["F1", "F2", "FI", "FBI"]) {
+    const needed = used[res].size > 0 || (!fam.embedded && (res === "F1" || res === "F2"));
+    if (needed) baseRes += ` /${res} ${fam.embedded ? embed(res) : type1(fam[STYLE_OF[res]])} 0 R`;
+  }
 
   // CJK text (a name in Chinese, Japanese, or Korean) uses PDF's standard CJK fonts, added only
   // when the document has some. Each run gets the font for its script (see cjkFamily).
@@ -752,7 +820,7 @@ function buildPdf(pages, title, font) {
     const toUni = add(`<< /Length ${cmap.length} >>\nstream\n${cmap}endstream`);
     entry.id = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${f.name} /Encoding /${f.encoding} /DescendantFonts [${cid} 0 R] /ToUnicode ${toUni} 0 R >>`);
   }
-  const fontRes = italicRes + [...cjkFonts.values()].map((e) => ` /${e.res} ${e.id} 0 R`).join("");
+  const fontRes = baseRes + [...cjkFonts.values()].map((e) => ` /${e.res} ${e.id} 0 R`).join("");
   const shownRun = (s, res, size) => {
     let out = "";
     for (const run of runsOf(s)) {
@@ -800,7 +868,7 @@ function buildPdf(pages, title, font) {
     pageIds.push(
       add(
         `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] ` +
-          `/Resources << /Font << /F1 ${fontR} 0 R /F2 ${fontB} 0 R${fontRes} >> >> /Contents ${contentId} 0 R` +
+          `/Resources << /Font <<${fontRes} >> >> /Contents ${contentId} 0 R` +
           (annots.length ? ` /Annots [${annots.join(" ")}]` : "") +
           " >>"
       )
