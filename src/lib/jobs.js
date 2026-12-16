@@ -808,9 +808,11 @@ function money(n, cur = "USD") {
 // Cheap local relevance score (0-100) from title, type, category, location, and recency.
 // The role patterns are built once per preferences object (and again if its roles change), not once
 // per job: Matches and Add best matches score thousands of jobs in a row.
+// prefs may be a list (one per profile): the union of their roles.
 const rolePatterns = new WeakMap();
 export function roleMatchers(prefs) {
-  const roles = (prefs.roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
+  const list = Array.isArray(prefs) ? prefs.flatMap((p) => p?.roles || []) : prefs.roles || [];
+  const roles = list.map((r) => r.toLowerCase().trim()).filter(Boolean);
   const sig = roles.join("\u0001");
   const hit = rolePatterns.get(prefs);
   if (hit && hit.sig === sig) return hit;
@@ -826,7 +828,9 @@ export function roleMatchers(prefs) {
   return out;
 }
 
+// A list of preferences (one per profile) scores the best of them.
 export function relevance(job, prefs = {}) {
+  if (Array.isArray(prefs)) return prefs.length ? Math.max(...prefs.map((p) => relevance(job, p || {}))) : relevance(job, {});
   let s = 0;
   const title = job.title.toLowerCase();
   const roles = roleMatchers(prefs);
@@ -849,7 +853,9 @@ export function relevance(job, prefs = {}) {
 }
 
 // Hard filters for the Matches feed: respects job type / category preferences.
+// A list of preferences (one per profile) passes when any of them does.
 export function matchesPrefs(job, prefs = {}) {
+  if (Array.isArray(prefs)) return !prefs.length || prefs.some((p) => matchesPrefs(job, p || {}));
   if (prefs.jobTypes?.length && !prefs.jobTypes.includes(job.type)) return false;
   if (prefs.categories?.length && !prefs.categories.includes(job.category)) return false;
   return true;
