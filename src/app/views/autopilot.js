@@ -113,7 +113,7 @@ export async function render(ctx) {
         ),
         h("div", { class: "card" },
           h("h2", {}, "How Autopilot behaves"),
-          settingRow("Tailor my resume for each job", "Rewrites your resume for the posting before filling.", s.autoTailor, (v) => setSetting("autoTailor", v)),
+          settingRow("Tailor in Autopilot", "Rewrites your resume for each queued job before filling.", s.autoTailor, (v) => setSetting("autoTailor", v)),
           settingRow("Answer custom questions with AI", "Anything it can't answer truthfully is left for you.", s.answerCustomQuestions, (v) => setSetting("answerCustomQuestions", v)),
           settingRow("Move on when a job needs me", "A job it can't finish (a sign-in, a required answer) stays open in its own tab for later, and the next job opens in a new tab.", s.queueMoveOn, (v) => setSetting("queueMoveOn", v)),
           settingRow("Submit when nothing is missing", "Off means Autopilot always stops at the submit button for your review.", s.autoSubmit, (v) => setSetting("autoSubmit", v), true)

@@ -123,3 +123,24 @@ test("a record saved while pruning runs is kept", async () => {
   assert.deepEqual(removed, []);
   assert.equal(store["job:jobs.lever.co/acme/9"].matchScore, 80);
 });
+
+test("tailorOnFill: new installs start off, Autopilot on", async () => {
+  store = {};
+  const s = await S.getSettings();
+  assert.equal(s.autoTailor, true);
+  assert.equal(s.tailorOnFill, false);
+});
+
+test("tailorOnFill: an older setup keeps what autoTailor said", async () => {
+  store = { settings: { autoTailor: true } };
+  assert.equal((await S.getSettings()).tailorOnFill, true);
+  store = { settings: { autoTailor: false } };
+  const s = await S.getSettings();
+  assert.equal(s.autoTailor, false);
+  assert.equal(s.tailorOnFill, false);
+});
+
+test("tailorOnFill: a saved choice is kept", async () => {
+  store = { settings: { autoTailor: true, tailorOnFill: false } };
+  assert.equal((await S.getSettings()).tailorOnFill, false);
+});

@@ -85,7 +85,7 @@ function aiCard(ctx) {
     h("div", { class: "ai-card-head" }, h("div", {}, h("div", { class: "muted small" }, "Your AI"), h("h2", {}, providerName())), h("span", { class: "ai-badge" }, icon("sparkle"))),
     h("p", { class: "muted small" }, hasKey ? `Using ${s.models[s.provider]}. Your key stays in this browser.` : local ? "Using Chrome's built-in AI on this computer. It's less accurate than an API key." : "Add an API key to tailor resumes, write cover letters, and answer questions."),
     h("ul", { class: "ai-feats" },
-      [["Resume tailoring", s.autoTailor], ["AI response writer", s.answerCustomQuestions], ["Cover letters", true]].map(([t, on]) => h("li", { class: on ? "" : "off" }, icon(on ? "checkCircle" : "x", "sm"), t))
+      [["Resume tailoring", s.autoTailor || s.tailorOnFill], ["AI response writer", s.answerCustomQuestions], ["Cover letters", true]].map(([t, on]) => h("li", { class: on ? "" : "off" }, icon(on ? "checkCircle" : "x", "sm"), t))
     ),
     hasKey ? btn : h("a", { class: "btn primary block", href: "#profile/settings" }, "Add API key")
   );
@@ -757,7 +757,7 @@ function applyingCard(ctx) {
   const hasCv = !!(cv.experience?.length || cv.projects?.length || cv.other?.length);
   return settingsCard("applying", "briefcase", "Applying", "What OpenApply does on its own while it fills an application.",
     rowGroup("Resume",
-      settingRow("autoTailor", "Tailor my resume to each job", "Before filling, rewrite your resume's bullets for this posting and upload it as a PDF. Your sections and experiences stay as they are."),
+      settingRow("tailorOnFill", "Tailor when I autofill", "When you press Autofill or Apply, rewrite your resume's bullets for the job first. Autopilot has its own switch."),
       settingRow("tailorFromCv", "Pick the best experiences from my CV for each job", hasCv ? "Builds each tailored resume from your CV: your strongest, most relevant experiences for the job, filling exactly one page." : "Add a CV in Documents first. Until then, tailoring keeps your resume as it is.")),
     rowGroup("Questions",
       settingRow("answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."),
