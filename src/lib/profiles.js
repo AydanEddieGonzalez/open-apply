@@ -42,11 +42,12 @@ export function withIds(base) {
   return out;
 }
 
-// How late an education entry ends: under way ("Present", "Expected", no year) is latest, then by date.
+// How late an education entry ends: under way ("Present", "Expected", or no end date at all, as a
+// student's current school often has) is latest, then by date.
 function endRank(end = "") {
   const s = String(end || "");
   const y = s.match(/\b(19|20)\d{2}\b/);
-  if (!y) return /\b(present|current|now|expected)\b/i.test(s) ? Infinity : -Infinity;
+  if (!y) return !s.trim() || /\b(present|current|now|expected)\b/i.test(s) ? Infinity : -Infinity;
   const m = s.match(/[A-Za-z]{3,}/g)?.map((w) => MONTHS.findIndex((x) => x.toLowerCase().startsWith(w.toLowerCase().slice(0, 3)))).find((i) => i >= 0);
   return Number(y[0]) * 12 + (m ?? 0);
 }
@@ -153,6 +154,7 @@ function placeBullets(hist, own, nextBullets, id, onlyProfile) {
 
 // Maps an edited view back: shared fields to the base, the profile's own fields to the profile,
 // entry facts to the history (every profile sees them), bullets to the history or this profile.
+// An entry without an id is new; one whose id the history no longer has is dropped.
 // Only fields that differ from prevView are written, so a stale copy never undoes other changes.
 export function applyViewEdit(base, profile, prevView, nextView, { onlyProfile = false } = {}) {
   const b = withIds(clone(base));
@@ -174,6 +176,8 @@ export function applyViewEdit(base, profile, prevView, nextView, { onlyProfile =
     const picks = [];
     for (const entry of arr(nextView[kind])) {
       const i = entry?.id ? history.findIndex((e) => e.id === entry.id) : -1;
+      // An id the history no longer has was deleted everywhere meanwhile: it stays deleted.
+      if (entry?.id && i < 0) continue;
       if (i < 0) {
         const added = { ...clone(entry), id: entry?.id || newId(kind[0]) };
         history.push(added);

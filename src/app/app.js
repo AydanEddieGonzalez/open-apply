@@ -174,7 +174,8 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local") return;
   const keys = Object.keys(changes);
   if (keys.includes("settings")) store.settings = await getSettings();
-  if (keys.includes("profile")) store.profile = await getProfile();
+  // The view is made from the base (profile), the profiles, and the resume documents.
+  if (keys.some((k) => ["profile", "profiles", "documents"].includes(k))) store.profile = await getProfile();
   if (keys.includes("tracker")) store.tracker = await getTracker();
   if (keys.includes("queue")) store.queue = await getQueue();
   if (keys.includes("documents")) store.documents = await getDocuments();
@@ -185,7 +186,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   const view = (location.hash.slice(1) || "home").split("/")[0];
   // The nav shows the streak (activity, tracker) and the avatar (profile). Per-job saves, logo
   // misses, and the jobs cache write often and don't change it.
-  if (keys.some((k) => ["profile", "activity", "tracker"].includes(k))) renderNav(VIEWS[view] ? view : "home");
+  if (keys.some((k) => ["profile", "profiles", "activity", "tracker"].includes(k))) renderNav(VIEWS[view] ? view : "home");
   document.dispatchEvent(new CustomEvent("oa:store", { detail: keys }));
   // Views that mirror background state re-render themselves when it changes elsewhere.
   // A focused button, like the queue's remove ×, must not hold it up: that left removed jobs on screen.

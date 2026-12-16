@@ -50,11 +50,12 @@ test("hiding jobs from two places at once keeps both", async () => {
   assert.deepEqual(await S.getHiddenJobs(), ["only"]);
 });
 
-test("document saves land in order, and the profile mirrors the last one's default resume", async () => {
+test("document saves land in order, and the view's resume is the last one's default", async () => {
   const doc = (id, base64) => ({ id, kind: "resume", name: id + ".pdf", base64, isDefault: true });
   await Promise.all([S.saveDocuments([doc("one", "AAA")]), S.saveDocuments([doc("two", "BBB")])]);
   assert.equal(store.documents[0].id, "two");
-  assert.deepEqual(store.profile.resumePdf, { name: "two.pdf", base64: "BBB" });
+  assert.deepEqual((await S.getProfile()).resumePdf, { name: "two.pdf", base64: "BBB" });
+  assert.equal("resumePdf" in store.profile, false, "no mirror on the stored base");
 });
 
 test("the legacy resume migration never overwrites documents saved meanwhile", async () => {
@@ -67,28 +68,221 @@ test("the legacy resume migration never overwrites documents saved meanwhile", a
   const migrated = await S.getDocuments();
   assert.equal(migrated[0].id, "doc-legacy");
   assert.equal(store.documents[0].base64, "OLD");
+  // The profiles migration runs after it: the old PDF is the view's resume, and leaves the base.
+  store = { profile: { firstName: "A", resumePdf: { name: "old.pdf", base64: "OLD" } } };
+  const v = await S.getProfile();
+  assert.deepEqual(v.resumePdf, { name: "old.pdf", base64: "OLD" });
+  assert.equal(store.profiles.list[0].resumeDocId, "doc-legacy");
+  assert.equal("resumePdf" in store.profile, false);
 });
 
-test("updateProfile writes only real changes, the resume PDF included", async () => {
-  store.profile = { ...structuredClone(S.DEFAULT_PROFILE), firstName: "A", resumePdf: { name: "r.pdf", base64: "X".repeat(100000) } };
+test("updateProfile writes only real changes; the resume PDF is the document's, not the view's", async () => {
+  store.profile = { ...structuredClone(S.DEFAULT_PROFILE), firstName: "A" };
+  store.documents = [{ id: "d", kind: "resume", name: "r.pdf", base64: "X".repeat(100000), isDefault: true }];
+  await S.getProfile(); // migrates
+  writes = 0;
   await S.updateProfile((p) => p);
   await S.updateProfile((p) => ({ ...p }));
   await S.updateProfile((p) => ({ ...p, resumePdf: { ...p.resumePdf } }));
-  assert.equal(writes, 0, "same profile: no write");
-  await S.updateProfile((p) => ({ ...p, resumePdf: { ...p.resumePdf, base64: "X".repeat(99999) + "Y" } }));
-  assert.equal(writes, 1, "a changed PDF is written");
-  await S.updateProfile((p) => ({ ...p, resumePdf: { ...p.resumePdf, name: "s.pdf" } }));
-  assert.equal(writes, 2, "a renamed PDF is written");
   await S.updateProfile((p) => ({ ...p, resumePdf: null }));
-  assert.equal(writes, 3, "a removed PDF is written");
-  await S.updateProfile((p) => ({ ...p, resumePdf: null }));
-  assert.equal(writes, 3);
+  assert.equal(writes, 0, "same profile: no write (resumePdf is read from Documents)");
+  assert.equal((await S.getProfile()).resumePdf.name, "r.pdf");
   await S.updateProfile((p) => {
     p.firstName = "B"; // changed in place
     return p;
   });
-  assert.equal(writes, 4, "a change made in place is still seen");
+  assert.equal(writes, 1, "a change made in place is still seen");
   assert.equal(store.profile.firstName, "B");
+  const v = await S.updateProfile((p) => ({ ...p, extraContext: "Notes" }));
+  assert.equal(writes, 2);
+  assert.equal(v.extraContext, "Notes", "the returned view is the saved one");
+  assert.equal(store.profiles.list[0].notes, "Notes");
+});
+
+// ---- Profiles ----
+
+// A Product profile (active) and a DS profile over one history, each with its own resume.
+function twoProfiles() {
+  const picks = (experience) => ({ education: [], experience, projects: [], other: [] });
+  store.profile = {
+    firstName: "Sam", email: "sam@example.com", answers: [],
+    education: [], projects: [], other: [],
+    experience: [
+      { id: "x-1", title: "Analyst", company: "Acme", start: "2024", end: "Present", bullets: ["Shared wording"] },
+      { id: "x-2", title: "Intern", company: "Globex", start: "2023", end: "2023", bullets: ["Wrote tests"] },
+    ],
+    skills: [{ label: "", items: ["SQL", "Figma"] }],
+    preferences: { companies: [{ kind: "greenhouse", board: "acme", name: "Acme" }] },
+  };
+  store.profiles = {
+    active: "p-a",
+    list: [
+      { id: "p-a", name: "Product", picks: picks(["x-1", "x-2"]), bullets: {}, skills: [{ label: "", items: ["Figma"] }], preferences: { roles: ["Product Manager"] }, letter: null, template: null, notes: "", resumeDocId: "d-a" },
+      { id: "p-b", name: "DS", picks: picks(["x-1"]), bullets: { "x-2": ["DS wording"] }, skills: [{ label: "", items: ["SQL"] }], preferences: { roles: ["Data Scientist"] }, letter: null, template: null, notes: "" },
+    ],
+  };
+  store.documents = [
+    { id: "d-a", kind: "resume", name: "product.pdf", base64: "A", profileId: "p-a", isDefault: true },
+    { id: "d-b", kind: "resume", name: "ds.pdf", base64: "B", profileId: "p-b", isDefault: true },
+  ];
+}
+
+test("profiles: an old profile migrates once, losslessly", async () => {
+  const letter = { ...structuredClone(S.DEFAULT_SETTINGS.letter), template: "t-format" };
+  const old = {
+    ...structuredClone(S.DEFAULT_PROFILE),
+    firstName: "Sam",
+    experience: [{ title: "Analyst", company: "Acme", location: "", start: "2024", end: "Present", bullets: ["Built dashboards"] }],
+    education: [{ school: "State", degree: "BS", major: "Math", start: "2020", end: "2024", gpa: "", bullets: [] }],
+    skills: [{ label: "Languages", items: ["Python", "SQL"] }],
+    preferences: { ...S.DEFAULT_PROFILE.preferences, roles: ["Data Analyst"], companies: [{ kind: "greenhouse", board: "acme", name: "Acme" }] },
+    extraContext: "Open to relocation",
+    cv: { education: [], experience: [{ title: "Tutor", company: "Lab", location: "", start: "2022", end: "2023", bullets: [] }], projects: [], skills: [], other: [] },
+    resumePdf: { name: "r.pdf", base64: "PDF" },
+  };
+  store = { profile: structuredClone(old), settings: { letter }, documents: [{ id: "d1", kind: "resume", name: "r.pdf", base64: "PDF", isDefault: true }] };
+  const noId = (list) => list.map(({ id, ...e }) => e);
+  const [v] = await Promise.all([S.getProfile(), S.getProfile(), S.getProfiles()]);
+  assert.equal(writes, 1, "two reads at once migrate once");
+  assert.deepEqual(noId(v.experience), old.experience);
+  assert.deepEqual(noId(v.education), old.education);
+  assert.deepEqual(v.skills, old.skills);
+  assert.deepEqual(v.preferences.roles, ["Data Analyst"]);
+  assert.deepEqual(v.preferences.companies, old.preferences.companies);
+  assert.equal(v.extraContext, "Open to relocation");
+  assert.equal(v.resumePdf.base64, "PDF");
+  assert.deepEqual(v.letter, letter);
+  assert.equal(v.school, "State");
+  assert.equal(v.currentCompany, "Acme");
+  assert.ok(v.cv.experience.some((e) => e.company === "Lab"), "the CV's entry joins the history");
+  assert.ok(!v.experience.some((e) => e.company === "Lab"), "unpicked");
+  assert.equal((await S.getProfiles()).list.length, 1);
+  await S.getProfile();
+  assert.equal(writes, 1, "read again: no second migration");
+  for (const k of ["cv", "extraContext", "resumePdf"]) assert.equal(k in store.profile, false, k + " leaves the base");
+  // A fresh install gets one empty profile with the defaults.
+  store = {};
+  const fresh = await S.getProfile();
+  assert.equal(fresh.country, "United States");
+  assert.equal(fresh.preferences.remote, true);
+  assert.deepEqual(fresh.preferences.roles, []);
+  assert.deepEqual(fresh.experience, []);
+  assert.equal(fresh.resumePdf, null);
+  assert.equal(store.profiles.list[0].name, "My profile");
+});
+
+test("profiles: a view edit and a learned answer at once both land", async () => {
+  twoProfiles();
+  await Promise.all([
+    S.updateProfile((v) => {
+      v.experience[0].bullets = ["Trained churn models"];
+      return v;
+    }, { profileId: "p-b" }),
+    S.updateBase((b) => ({ ...b, answers: [...b.answers, { q: "Willing to travel?", a: "Yes" }] })),
+  ]);
+  assert.deepEqual(store.profile.answers, [{ q: "Willing to travel?", a: "Yes" }]);
+  assert.deepEqual(store.profiles.list[1].bullets["x-1"], ["Trained churn models"], "B's own wording");
+  assert.deepEqual(store.profile.experience[0].bullets, ["Shared wording"], "the history keeps its wording");
+  assert.deepEqual((await S.getProfile()).experience[0].bullets, ["Shared wording"], "A still sees the shared wording");
+  // With one profile, a bullet edit is the history's.
+  await S.deleteProfile("p-b");
+  await S.updateProfile((v) => {
+    v.experience[1].bullets = ["Wrote unit tests"];
+    return v;
+  });
+  assert.deepEqual(store.profile.experience[1].bullets, ["Wrote unit tests"]);
+  assert.deepEqual(store.profiles.list[0].bullets, {});
+});
+
+test("profiles: getProfile per id; resume per profile", async () => {
+  twoProfiles();
+  const a = await S.getProfile();
+  const b = await S.getProfile({ profileId: "p-b" });
+  assert.equal(a.resumePdf.name, "product.pdf");
+  assert.equal(b.resumePdf.name, "ds.pdf");
+  assert.equal(a.profileId, "p-a");
+  assert.equal(b.profileName, "DS");
+  assert.deepEqual(b.experience.map((e) => e.id), ["x-1"]);
+  assert.deepEqual(b.preferences.companies, store.profile.preferences.companies);
+  assert.deepEqual(b.preferences.jobTypes, [], "the default preferences fill in");
+  assert.equal((await S.getProfile({ profileId: "p-gone" })).profileId, "p-a", "an unknown id reads the active profile");
+  // A resume with no profileId is the resume of any profile without one of its own.
+  store.documents = [
+    { id: "d-a", kind: "resume", name: "product.pdf", base64: "A", profileId: "p-a", isDefault: true },
+    { id: "d-old", kind: "resume", name: "old.pdf", base64: "O", isDefault: true },
+  ];
+  assert.equal((await S.getProfile({ profileId: "p-b" })).resumePdf.name, "old.pdf");
+  assert.equal((await S.getProfile()).resumePdf.name, "product.pdf");
+  // resumeDocId pointing at a deleted document falls back to the profile's own default.
+  store.documents = [{ id: "d-a2", kind: "resume", name: "product2.pdf", base64: "A2", profileId: "p-a", isDefault: true }];
+  assert.equal((await S.getProfile()).resumePdf.name, "product2.pdf");
+  assert.equal((await S.getProfile({ profileId: "p-b" })).resumePdf, null);
+});
+
+test("profiles: a new default resume becomes the profile's resume", async () => {
+  twoProfiles();
+  // Before resumes carry a profileId: a newly default document is the resume of every profile without its own.
+  store.documents = [{ id: "d-1", kind: "resume", name: "one.pdf", base64: "1", isDefault: true }];
+  store.profiles.list.forEach((p) => (p.resumeDocId = "d-1"));
+  await S.saveDocuments([
+    { id: "d-1", kind: "resume", name: "one.pdf", base64: "1", isDefault: false },
+    { id: "d-2", kind: "resume", name: "two.pdf", base64: "2", isDefault: true },
+  ]);
+  assert.equal((await S.getProfile()).resumePdf.name, "two.pdf");
+  assert.equal((await S.getProfile({ profileId: "p-b" })).resumePdf.name, "two.pdf");
+  // One with a profileId is only that profile's.
+  await S.saveDocuments([...store.documents, { id: "d-3", kind: "resume", name: "ds.pdf", base64: "3", profileId: "p-b", isDefault: true }]);
+  assert.equal((await S.getProfile({ profileId: "p-b" })).resumePdf.name, "ds.pdf");
+  assert.equal((await S.getProfile()).resumePdf.name, "two.pdf");
+});
+
+test("profiles: create a copy, rename, switch", async () => {
+  twoProfiles();
+  const id = await S.createProfile({ name: "Product 2", copyOf: "p-a" });
+  let { active, list } = await S.getProfiles();
+  assert.equal(active, "p-a", "a new profile isn't active until switched to");
+  const copy = list.find((p) => p.id === id);
+  const src = list.find((p) => p.id === "p-a");
+  assert.equal(copy.name, "Product 2");
+  for (const k of ["picks", "bullets", "skills", "preferences", "letter", "notes", "resumeDocId"]) assert.deepEqual(copy[k], src[k], k);
+  const blank = await S.createProfile({ name: "Blank" });
+  const bv = await S.getProfile({ profileId: blank });
+  assert.deepEqual(bv.experience, []);
+  assert.deepEqual(bv.preferences.roles, []);
+  assert.equal(bv.email, "sam@example.com", "shared fields show on every profile");
+  await S.renameProfile(id, "Growth");
+  await S.setActiveProfile(id);
+  ({ active, list } = await S.getProfiles());
+  assert.equal(active, id);
+  assert.equal(list.find((p) => p.id === id).name, "Growth");
+  assert.equal((await S.getProfile()).profileName, "Growth");
+  await S.setActiveProfile("p-nope");
+  assert.equal((await S.getProfiles()).active, id, "an unknown id is ignored");
+});
+
+test("profiles: delete refuses the last profile and keeps history and documents", async () => {
+  twoProfiles();
+  const history = structuredClone(store.profile);
+  const docs = structuredClone(store.documents);
+  await S.deleteProfile("p-a");
+  const { active, list } = await S.getProfiles();
+  assert.deepEqual(list.map((p) => p.id), ["p-b"]);
+  assert.equal(active, "p-b", "active moves to the first one left");
+  await assert.rejects(S.deleteProfile("p-b"));
+  assert.equal((await S.getProfiles()).list.length, 1);
+  assert.deepEqual(store.profile, history);
+  assert.deepEqual(store.documents, docs);
+});
+
+test("profiles: deleteHistoryEntry removes it from every profile", async () => {
+  twoProfiles();
+  await S.deleteHistoryEntry("experience", "x-2");
+  assert.deepEqual(store.profile.experience.map((e) => e.id), ["x-1"]);
+  for (const p of store.profiles.list) {
+    assert.ok(!p.picks.experience.includes("x-2"), p.name);
+    assert.ok(!("x-2" in (p.bullets || {})), p.name);
+  }
+  assert.deepEqual((await S.getProfile()).experience.map((e) => e.id), ["x-1"]);
 });
 
 test("old per-job records go; tracked, queued, and recent ones stay", async () => {

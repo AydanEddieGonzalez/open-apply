@@ -1019,7 +1019,7 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (tabId === current.tabId && info.status === "complete") setTimeout(refresh, 600);
 });
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.settings || changes.profile) checkSetup();
+  if (changes.settings || changes.profile || changes.profiles || changes.documents) checkSetup();
   // A tip dismissed or replayed elsewhere (another panel, the dashboard's Replay).
   if (changes.guide && current.info && !filling) renderTip(!!tipShown?.hasFill || !$("checklist").hidden).catch(() => {});
 });

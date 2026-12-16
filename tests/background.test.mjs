@@ -679,7 +679,8 @@ test("a resume tailored before the font was known is redrawn in the uploaded res
   const key = Object.keys(store).find((k) => k.startsWith("job:"));
   delete store[key].tailoredFont;
   assert.match(Buffer.from(store[key].tailoredPdf, "base64").toString("latin1"), /\/BaseFont \/Helvetica/);
-  store.profile.resumePdf = { name: "Jane", base64: georgia };
+  // The uploaded resume is the profile's resume document (the view's resumePdf).
+  store.documents = [{ id: "d-jane", kind: "resume", name: "Jane", base64: georgia, isDefault: true }];
   const file = await send({ type: "getResumeFile", url });
   assert.match(Buffer.from(file.base64, "base64").toString("latin1"), /\/BaseFont \/Times-Roman/);
   assert.equal((await send({ type: "getArtifacts", url })).tailoredFont, "times");
@@ -988,14 +989,19 @@ test("with the CV setting on, the resume is built from the CV; off or no CV, it 
   assert.ok(art.tailoredText.indexOf("Research Assistant") < art.tailoredText.indexOf("ML Intern"), "strongest first");
   // Stale when the CV changes, or the setting is turned off.
   assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, undefined);
+  // Each old-shape profile below is read the way an update reads one: migrated afresh (profiles.js).
   store.profile = { ...p, cv: { ...p.cv, skills: [{ label: "", items: ["Python", "Rust"] }] } };
+  delete store.profiles;
   assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "the CV changed");
   store.profile = p;
+  delete store.profiles;
   store.settings = SETTINGS;
   assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "the setting changed");
-  // Setting on but no CV: the resume's own structure.
+  // Setting on but no CV: the resume's own structure. The CV is the whole history now, so "no CV" is
+  // a history with no experience, projects, or other entries.
   store.settings = { ...SETTINGS, tailorFromCv: true };
-  store.profile = await withResumeText(structured());
+  store.profile = await withResumeText({ ...structured(), experience: [] });
+  delete store.profiles;
   captureReply(JSON.stringify({ entries: [], notes: [] }));
   assert.equal((await send({ type: "tailor", url: "https://jobs.lever.co/acme/t3", job: { title: "X", company: "Acme" } })).tailoredMode, "resume");
 });

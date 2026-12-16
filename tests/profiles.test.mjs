@@ -318,3 +318,30 @@ test("ids: given once, never changed; matchEntry ignores case and punctuation", 
   assert.equal(P.matchEntry(b.other, "other", { heading: "AWARDS", items: ["Deans List"] }), b.other[0].id);
   assert.equal(P.matchEntry(b.experience, "experience", { title: "C" }), null);
 });
+
+test("view: a school with no end date is the one under way", () => {
+  // A student whose current school has no end date keeps it as the flat school.
+  const f = P.historyFacts({ education: [{ school: "Community College", degree: "AS", end: "May 2024" }, { school: "State University", degree: "BS", end: "" }] });
+  assert.equal(f.school, "State University");
+  assert.equal(f.degree, "BS");
+  assert.equal(f.gradYear, "");
+  assert.equal(P.historyFacts({ education: [{ school: "Old", end: "2019" }, { school: "Now", end: "  " }] }).school, "Now");
+});
+
+test("edit: an entry deleted everywhere meanwhile is not added back", () => {
+  const { base, A } = fixture();
+  const prev = P.profileView(base, A);
+  const next = structuredClone(prev);
+  // Another page deleted x-2 from the history after this view was read.
+  const latest = { ...base, experience: base.experience.filter((e) => e.id !== "x-2") };
+  next.experience[0].title = "Senior Data Analyst";
+  const out = P.applyViewEdit(latest, A, prev, next);
+  assert.deepEqual(out.base.experience.map((e) => e.id), ["x-1"]);
+  assert.equal(out.base.experience[0].title, "Senior Data Analyst");
+  assert.deepEqual(out.profile.picks.experience, ["x-1"]);
+  // An entry with no id is still a new one.
+  next.experience.push({ title: "Tutor", company: "Lab", bullets: [] });
+  const added = P.applyViewEdit(latest, A, prev, next);
+  assert.equal(added.base.experience.length, 2);
+  assert.equal(added.profile.picks.experience.length, 2);
+});
