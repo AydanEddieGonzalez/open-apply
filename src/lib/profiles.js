@@ -109,7 +109,7 @@ export function profileView(base = {}, profile = {}, { resumePdf = null } = {}) 
   // Flat facts come from the whole history, so hiding a job never blanks "Current employer". With no
   // history of a kind, the base's own typed values stay.
   const facts = historyFacts(base);
-  if (arr(base.education).length) for (const k of EDU_FACTS) view[k] = facts[k] || base[k] || "";
+  if (arr(base.education).length) for (const k of EDU_FACTS) view[k] = facts[k];
   if (arr(base.experience).length) {
     view.currentCompany = facts.currentCompany;
     view.currentTitle = facts.currentTitle;
@@ -137,6 +137,8 @@ const factsOf = (entry) => {
   const { id, bullets, ...facts } = entry || {};
   return facts;
 };
+// The facts a read resume actually states: a field it left empty never blanks the shared history.
+const statedFacts = (entry) => Object.fromEntries(Object.entries(factsOf(entry)).filter(([, v]) => (Array.isArray(v) ? v.length : String(v ?? "").trim())));
 
 // Where an entry's bullets go: the history (one profile, or wording equal to it) or the profile.
 function placeBullets(hist, own, nextBullets, id, onlyProfile) {
@@ -220,7 +222,7 @@ export function matchEntry(history, kind, entry) {
   return arr(history).find((e) => entryKey(kind, e) === key)?.id ?? null;
 }
 
-// An uploaded resume is the newest source, so it wins: matched entries take its facts, new ones are
+// An uploaded resume is the newest source, so it wins: matched entries take the facts it states, new ones are
 // added, the profile picks exactly its entries in its order (the rest stay in the history, unpicked).
 export function mergeResumeIntoHistory(base, profile, parsed = {}, { onlyProfile = false } = {}) {
   const b = withIds(clone(base));
@@ -239,7 +241,7 @@ export function mergeResumeIntoHistory(base, profile, parsed = {}, { onlyProfile
         continue;
       }
       const i = history.findIndex((e) => e.id === id);
-      let hist = { ...history[i], ...factsOf(entry), id };
+      let hist = { ...history[i], ...statedFacts(entry), id };
       if (Array.isArray(entry.bullets)) hist = placeBullets(hist, own, entry.bullets, id, onlyProfile);
       history[i] = hist;
       picks.push(id);
@@ -295,8 +297,8 @@ export function prefsList(profiles) {
   return arr(profiles?.list).map((p) => p.preferences || {});
 }
 
-// The best-fit profile for a job: one whose role is in the title as a whole word (the active one if
-// it's among them), else the best relevance; ties and no info go to the active profile.
+// The best-fit profile for a job: the first whose role is in the title as a whole word, else the best
+// relevance; ties and no info go to the active profile. text (the posting) is not used yet.
 export function profileForJob(job = {}, profiles = {}, text = "") {
   const list = arr(profiles.list);
   const active = profiles.active;
@@ -306,7 +308,7 @@ export function profileForJob(job = {}, profiles = {}, text = "") {
   const title = j.title.toLowerCase();
   if (!title.trim() || !list.length) return active;
   const byRole = list.filter((p) => roleMatchers(p.preferences || {}).whole.some((re) => re.test(title)));
-  if (byRole.length) return byRole.some((p) => p.id === active) ? active : byRole[0].id;
+  if (byRole.length) return byRole[0].id;
   const scores = list.map((p) => relevance(j, p.preferences || {}));
   const top = Math.max(...scores);
   const best = list.filter((_, i) => scores[i] === top);

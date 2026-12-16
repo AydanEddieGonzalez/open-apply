@@ -93,6 +93,10 @@ test("view: flat school is the latest-ending school", () => {
   // A school still under way beats one that ended; with no history the base's own values stay.
   const f = P.historyFacts({ education: [{ school: "Old", end: "2019" }, { school: "Now", end: "Present" }] });
   assert.equal(f.school, "Now");
+  // Flat facts never mix in another school's stale values from the base.
+  const stale = P.profileView({ gpa: "3.5", gradYear: "2024", education: [{ id: "e-9", school: "Grad School", end: "Present" }] }, { picks: {} });
+  assert.equal(stale.gpa, "");
+  assert.equal(stale.gradYear, "");
   const bare = P.profileView({ school: "Typed U", education: [], experience: [] }, { id: "p", name: "x", picks: {} });
   assert.equal(bare.school, "Typed U");
 });
@@ -197,6 +201,10 @@ test("merge: the resume wins on facts, picks follow the resume, leftovers stay",
   assert.deepEqual(out.profile.picks.experience, [initech.id, "x-2"]);
   assert.ok(out.base.experience.some((e) => e.id === "x-1"), "Acme stays in the history, unpicked");
   assert.deepEqual(out.profile.picks.education, ["e-2"]);
+  // A fact the resume leaves out (major, GPA) stays in the shared history.
+  const tech = out.base.education.find((e) => e.id === "e-2");
+  assert.equal(tech.major, "Computer Science");
+  assert.equal(tech.gpa, "3.9");
   // Bullets equal to the history's drop B's override.
   assert.equal("x-2" in out.profile.bullets, false);
   // Skills: the resume's plus B's own; new ones join the history's.
@@ -277,6 +285,9 @@ test("profileForJob: role title wins, then relevance, then active", () => {
   const job = (title, type = "Full-time") => ({ title, type, category: "Software", locations: [], posted: Date.now() });
   assert.equal(P.profileForJob(job("Senior Data Analyst"), profiles), "p-a");
   assert.equal(P.profileForJob(job("Software Engineer II"), profiles), "p-b");
+  // Two role matches: the first profile in the list, even when another is active.
+  const both = { active: "p-b", list: [{ ...A, preferences: { roles: ["Engineer"] } }, B] };
+  assert.equal(P.profileForJob(job("Software Engineer"), both), "p-a");
   // No role in the title: A wants Full-time, B Internship.
   assert.equal(P.profileForJob(job("Platform Developer", "Internship"), profiles), "p-b");
   assert.equal(P.profileForJob(job("Platform Developer", "Full-time"), profiles), "p-a");
