@@ -6,9 +6,9 @@ import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, 
 import { store } from "../app.js";
 import { localNote } from "../local-ai-ui.js";
 import { jobKey, updateHiddenJobs } from "../../lib/storage.js";
-import { fetchJobDetails, experienceLevel, degreesFromText, sponsorshipFromText } from "../../lib/jobs.js";
+import { fetchJobDetails, experienceLevel, sponsorshipFromText, degreeRequirement, userDegreeLevel, DEGREE_NAMES } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
-import { quickFit, degreeOk } from "../../lib/fit.js";
+import { quickFit } from "../../lib/fit.js";
 import { APPLIED_STAGES } from "../../lib/tracker.js";
 import { openLetterDialog } from "../letter-form.js";
 import { templateOf } from "../../lib/letter-templates.js";
@@ -272,14 +272,19 @@ function sidebar(job, text) {
   const level = experienceLevel(job);
   const wantType = profile.preferences?.jobTypes || [];
   const levelOk = !wantType.length || wantType.includes(job.type);
-  const degrees = job.degrees?.length ? job.degrees : degreesFromText(text);
-  const degOk = degreeOk(degrees, profile);
+  // The same reading as the fit score and the Matches filter: required, preferred, equivalent.
+  const deg = degreeRequirement(job, text);
+  const myDegree = userDegreeLevel(profile);
+  const degText = deg.min != null
+    ? DEGREE_NAMES[deg.min] + (deg.equivalent ? " or equivalent experience" : "") + (deg.preferred > deg.min ? ` (${DEGREE_NAMES[deg.preferred]} preferred)` : "")
+    : deg.preferred != null ? `${DEGREE_NAMES[deg.preferred]} preferred` : "";
+  const degOk = deg.min == null || myDegree == null ? null : deg.equivalent || deg.min <= myDegree;
   const sponsor = job.sponsorship || sponsorshipFromText(text);
   out.push(
     h("section", { class: "side-sec" },
       h("h2", {}, "Requirements at a glance"),
       glance("Experience level", level, levelOk),
-      degrees.length ? glance("Education", degrees.join(", "), degOk) : null,
+      degText ? glance("Education", degText, degOk) : null,
       glance("Work authorization", sponsor || "Not stated in the posting", sponsor && profile.needsSponsorship === "Yes" ? /offers/i.test(sponsor) : null)
     )
   );

@@ -4,7 +4,7 @@
 import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle, modal } from "../ui.js";
 import { store, jobs as loadJobs } from "../app.js";
 import { jobKey, updateSettings } from "../../lib/storage.js";
-import { fetchJobDetails } from "../../lib/jobs.js";
+import { fetchJobDetails, degreeFits, userDegreeLevel } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
 import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
 import { startAutopilot } from "../autopilot-start.js";
@@ -157,7 +157,10 @@ async function scoreJob(job, profile) {
   } catch {}
   try {
     const d = await fetchJobDetails(job);
-    const q = quickFit(job, htmlText(d?.html || ""), profile);
+    const text = htmlText(d?.html || "");
+    // The list row had no description: now that the posting is read, check the degree again.
+    if (!degreeFits(job, userDegreeLevel(profile), text)) return { job, score: null, ai: false, aboveLevel: true };
+    const q = quickFit(job, text, profile);
     return { job, score: q?.score ?? null, ai: false };
   } catch {
     return { job, score: null, ai: false };
@@ -183,7 +186,7 @@ function bestMatchesDialog() {
     try {
       status.textContent = "Loading your matches…";
       const cache = await loadJobs();
-      const pool = candidates({ jobs: cache?.jobs || [], tracker: store.tracker, hidden: store.hidden, queue: store.queue?.items || [], prefs: profile.preferences || {}, limit: poolSize(pick.n) });
+      const pool = candidates({ jobs: cache?.jobs || [], tracker: store.tracker, hidden: store.hidden, queue: store.queue?.items || [], prefs: profile.preferences || {}, limit: poolSize(pick.n), degreeLevel: userDegreeLevel(profile) });
       if (!pool.length) return (status.textContent = "No new matches to add. Check your job preferences, or refresh jobs in Settings.");
       let done = 0;
       const scored = [];
@@ -193,10 +196,14 @@ function bestMatchesDialog() {
         status.textContent = `Scoring ${pool.length} jobs… ${++done} done`;
       });
       picks = pickBest(scored, pick);
-      if (!picks.length) return (status.textContent = pick.min ? `None of your top ${pool.length} matches scored ${pick.min} or higher. Try a lower fit.` : `None of your top ${pool.length} matches could be scored: their postings couldn't be read.`);
+      // Postings that turned out to require a higher degree than yours were dropped, not unreadable.
+      const above = scored.filter((s) => s.aboveLevel).length;
+      const aboveNote = above ? ` ${above} needed a higher degree than yours.` : "";
+      if (!picks.length) return (status.textContent = (pick.min ? `None of your top ${pool.length} matches scored ${pick.min} or higher. Try a lower fit.` : above ? `None of your top ${pool.length} matches fit.` : `None of your top ${pool.length} matches could be scored: their postings couldn't be read.`) + aboveNote);
       status.textContent = picks.length < pick.n
         ? (pick.min ? `${picks.length} of your top ${pool.length} matches scored ${pick.min} or higher.` : `${picks.length} of your top ${pool.length} matches could be scored (the rest have no posting to read).`)
         : `Your ${picks.length} best fits. Uncheck any you don't want.`;
+      if (picks.length < pick.n) status.textContent += aboveNote;
       results.replaceChildren(h("ul", { class: "ap-picks" }, picks.map((p, i) =>
         h("li", {},
           h("input", { type: "checkbox", id: `ap-pick-${i}`, checked: true, onchange: (e) => ((p.off = !e.target.checked), sync()) }),

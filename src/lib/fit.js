@@ -2,19 +2,14 @@
 // so it can show the moment a job opens. When the AI fit score is on, its result replaces this.
 
 import { keywordMatch } from "./keywords.js";
-import { experienceLevel, degreesFromText, sponsorshipFromText } from "./jobs.js";
+import { experienceLevel, sponsorshipFromText, degreeLevelOf, userDegreeLevel, degreeRequirement, DEGREE_NAMES } from "./jobs.js";
 
-// Does the candidate hold one of the degrees the posting asks for? null = can't tell.
+// Does the candidate's level reach the lowest of these degrees? null = can't tell.
 export function degreeOk(degrees, profile) {
-  const mine = `${profile.degree || ""} ${(profile.education || []).map((e) => `${e.degree || ""}`).join(" ")}`.toLowerCase();
-  if (!mine.trim() || !degrees.length) return null;
-  return degrees.some(
-    (d) =>
-      // Word boundaries: "ms" inside "Information Systems" is not a Master's.
-      (d === "Bachelor's" && /bachelor|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b/.test(mine)) ||
-      (d === "Master's" && /master|\bm\.?s\.?c?\b|\bm\.?eng\b|\bmba\b/.test(mine)) ||
-      (d === "PhD" && /ph\.?d|doctor/.test(mine))
-  );
+  const mine = userDegreeLevel(profile);
+  const asked = degrees.map(degreeLevelOf).filter((x) => x != null);
+  if (mine == null || !asked.length) return null;
+  return Math.min(...asked) <= mine;
 }
 
 // job: { title, type, degrees?, sponsorship? }, text: plain-text description.
@@ -48,12 +43,17 @@ export function quickFit(job, text, profile) {
     gaps.push("Senior role; your resume shows less experience");
   }
 
-  const degrees = job.degrees?.length ? job.degrees : degreesFromText(text);
-  const deg = degreeOk(degrees, profile);
-  if (deg === true) strengths.push(`Asks for a ${degrees[0]} degree, which you have`);
-  else if (deg === false) {
-    score -= 10;
-    gaps.push(`Asks for ${degrees.join(" or ")}`);
+  // The required degree only: "preferred" is no gap, and equivalent experience counts.
+  const { min, equivalent } = degreeRequirement(job, text);
+  const mine = userDegreeLevel(profile);
+  if (min != null && mine != null) {
+    const a = (l) => `${/^[AEIOU]/.test(DEGREE_NAMES[l]) ? "an" : "a"} ${DEGREE_NAMES[l]}`;
+    if (min <= mine) {
+      if (min > 0) strengths.push(`Asks for ${a(min)}, which you have`);
+    } else if (!equivalent) {
+      score -= 10;
+      gaps.push(`Requires ${a(min)}`);
+    }
   }
 
   const sponsor = job.sponsorship || sponsorshipFromText(text);

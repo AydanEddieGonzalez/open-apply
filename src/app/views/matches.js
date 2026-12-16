@@ -4,6 +4,7 @@ import { h, icon, menu, setChildren, pageTitle } from "../ui.js";
 import { store, jobs, go } from "../app.js";
 import { jobKey, logMatchView, STREAK_VIEWS, getJobAlerts, updateJobAlerts } from "../../lib/storage.js";
 import { forYouList } from "../../lib/alerts.js";
+import { userDegreeLevel } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail } from "./job-detail.js";
 
@@ -42,7 +43,7 @@ function buildList() {
   if (state.mode === "saved") return all.filter((j) => tracked.get(jobKey(j.url))?.status === "Saved" && !applied(j));
   // A role posted several times is one match (job-detail switches between its openings). Jobs the
   // last alert named come first, even outside the job type / category filters.
-  return forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id) });
+  return forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id), degreeLevel: userDegreeLevel(store.profile) });
 }
 
 // One "Loading match…" card until the posting, requirements, and skills are in, then the whole match
