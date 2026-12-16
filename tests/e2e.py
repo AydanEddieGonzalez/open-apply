@@ -735,6 +735,9 @@ LISTINGS = [
     {"id": "in-9", "company_name": "Initech", "title": "Software Engineer Intern", "active": True, "is_visible": True,
      "date_posted": NOW - 86400, "url": "https://initech.example.com/jobs/9", "locations": ["Austin, TX"],
      "category": "Software", "sponsorship": "Other", "terms": [], "degrees": []},
+    {"id": "hx-3", "company_name": "Hooli Research", "title": "Research Scientist Intern", "active": True, "is_visible": True,
+     "date_posted": NOW - 7200, "url": "https://hooli.example.com/jobs/3", "locations": ["Palo Alto, CA"],
+     "category": "AI/ML/Data", "sponsorship": "Other", "terms": [], "degrees": ["PhD"]},
     {"id": "old-1", "company_name": "Old Co", "title": "Closed Intern", "active": False, "is_visible": True,
      "date_posted": NOW - 3600, "url": "https://old.example.com/1", "locations": [], "category": "Software"},
 ]
@@ -1492,11 +1495,23 @@ def main():
         shot("home")
 
         fit_calls_before = sum(1 for p, _ in llm_models if p.startswith("Score how well"))  # Autopilot's Now card scores its jobs too
+        # A Bachelor's on the profile, so a PhD-only job is above its level (restored after the Jobs checks).
+        degree_before = sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            const before = profile.degree || ''; await chrome.storage.local.set({ profile: { ...profile, degree: 'Bachelor of Arts' } }); return before; }""")
         app.goto(base + "#jobs"); app.wait_for_selector(".job-row", timeout=15000)
         check(app.locator(".job-row", has_text="Umbrella").count() == 1 and app.locator(".job-row", has_text="Globex").count() == 1,
               f"jobs: a second list adds its jobs, and one already in Simplify's isn't shown twice (Globex rows: {app.locator('.job-row', has_text='Globex').count()})")
         titles = app.locator(".jr-title").all_inner_texts()
         check("Machine Learning Intern" in titles and "Closed Intern" not in titles, "jobs list loads community feed, skips inactive")
+        # A PhD-only job is above the profile's Bachelor's: hidden behind a link that shows it.
+        link = app.locator(".degree-link")
+        check("Research Scientist Intern" not in titles and link.count() == 1 and "1 hidden: require a higher degree" in link.inner_text(),
+              f"jobs: a job that requires a higher degree is hidden behind a link ({link.all_inner_texts()}, {titles})")
+        link.click(); app.wait_for_timeout(200)
+        check("Research Scientist Intern" in app.locator(".jr-title").all_inner_texts(), "jobs: the link shows jobs that require a higher degree")
+        app.locator(".degree-link").click(); app.wait_for_timeout(200)
+        check("Research Scientist Intern" not in app.locator(".jr-title").all_inner_texts(), "jobs: and hides them again")
+        sw.evaluate("""async (d) => { const { profile } = await chrome.storage.local.get('profile'); await chrome.storage.local.set({ profile: { ...profile, degree: d } }); }""", degree_before)
         app.evaluate("""() => { window.__fitSeen = []; new MutationObserver(() => {
             const t = document.querySelector('.fit-box')?.innerText || '';
             if (t && window.__fitSeen[window.__fitSeen.length - 1] !== t) window.__fitSeen.push(t);

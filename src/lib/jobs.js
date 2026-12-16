@@ -943,6 +943,14 @@ export function degreeRequirement(job = {}, text = "") {
   return { min, preferred: pref.length ? Math.min(...pref) : null, equivalent };
 }
 
+// Jobs' list: what to show, and what sits behind "N hidden: require a higher degree".
+export function splitByDegree(jobs = [], level = null) {
+  const shown = [];
+  const hidden = [];
+  for (const j of jobs) (degreeFits(j, level) ? shown : hidden).push(j);
+  return { shown, hidden };
+}
+
 // Does a job fit a user at `level`? Unknown on either side, or equivalent experience: yes.
 export function degreeFits(job, level, text = "") {
   if (level == null) return true;

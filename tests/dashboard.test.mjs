@@ -612,3 +612,11 @@ test("CSV cells: a formula after spaces is caught too", async () => {
   assert.equal(csvCell("a=b"), `"a=b"`);
   assert.equal(CSV_BOM, "\uFEFF");
 });
+
+test("splitByDegree hides only jobs above your level", async () => {
+  const { splitByDegree } = await import("../src/lib/jobs.js");
+  const r = splitByDegree([{ id: "p", degrees: ["PhD"] }, { id: "b", degrees: ["Bachelor's"] }, { id: "x" }], 2);
+  assert.deepEqual(r.shown.map((j) => j.id), ["b", "x"]);
+  assert.deepEqual(r.hidden.map((j) => j.id), ["p"]);
+  assert.equal(splitByDegree([{ degrees: ["PhD"] }], null).hidden.length, 0);
+});

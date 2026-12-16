@@ -3,7 +3,7 @@
 import { h, icon, companyLogo, timeAgo, locationLabel, menu, toast, pageTitle } from "../ui.js";
 import { store, jobs } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
-import { relevance, groupOpenings, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
+import { relevance, groupOpenings, JOB_TYPES, CATEGORIES, splitByDegree, userDegreeLevel } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail, trackPayload } from "./job-detail.js";
 import { send } from "../ui.js";
@@ -27,7 +27,9 @@ const state = {
   savedOnly: false,
   selected: null,
   shown: 40,
+  showAboveLevel: false, // jobs that require a higher degree than yours, shown on request
 };
+let aboveLevel = 0; // how many of filtered()'s jobs require a higher degree (hidden unless showAboveLevel)
 
 function filtered() {
   const prefs = store.profile.preferences || {};
@@ -54,6 +56,10 @@ function filtered() {
     }
     return true;
   });
+  // Jobs that require a higher degree than yours sit behind a link (Matches leaves them out).
+  const split = splitByDegree(out, userDegreeLevel(store.profile));
+  aboveLevel = split.hidden.length;
+  if (!state.showAboveLevel) out = split.shown;
   // After the filters, so a hidden or applied posting leaves its group, not the whole role.
   out = groupOpenings(out);
   if (state.sort === "relevant") {
@@ -208,8 +214,13 @@ export async function render() {
         }
       }, { root: listCol }).observe(sentinel);
     }
+    const degreeLink = aboveLevel
+      ? h("button", { class: "link degree-link", onclick: () => ((state.showAboveLevel = !state.showAboveLevel), (state.shown = 40), drawList()) },
+        state.showAboveLevel ? "Hide jobs that require a higher degree" : `${aboveLevel.toLocaleString()} hidden: require a higher degree`)
+      : null;
     listCol.replaceChildren(
       h("div", { class: "results-head" }, h("span", { class: "muted" }, `Found ${items.length.toLocaleString()} job${items.length === 1 ? "" : "s"}`), sortBtn),
+      degreeLink,
       ul,
       sentinel
     );

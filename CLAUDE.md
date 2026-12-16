@@ -92,6 +92,7 @@ src/lib/outreach.js        Outreach rules (pure): contact stages, follow-up timi
 src/app/views/outreach.js  the inbox-style Outreach tab (people left, email right)
 src/lib/tracker.js         tracker stages (Saved -> Applied -> Screen -> Interviewing -> Offer -> Accepted, Rejected, Archived), status history, job paths, Sankey flow data, pipeline stats
 tests/fit.test.mjs         quick fit score, focusDescription, fit prompt size
+tests/degree.test.mjs      degree levels: a job's required vs preferred degree, the user's level, splitByDegree
 tests/fixes.test.mjs       regressions for the bug-hunt fixes; loads content scripts into a fake window
 tests/background.test.mjs  background.js against an in-memory chrome.* mock (queue, tracker, fit score, key test)
 tests/inbox.test.mjs        feed/print parsing, matching, move rules, undo
@@ -163,7 +164,7 @@ Design: `docs/superpowers/specs/2026-12-07-generic-sites-design.md`. `generic.js
 **Benchmark:** `tests/generic_bench.py` opens each page in `tests/fixtures/sites/` at a host no adapter knows, injects the content scripts like "Try it anyway", and mocks the AI with the key's answers. It scores found, labels, filled, wrong, area, submit, confirmed, and that the page didn't send itself, against `floors.json`. A wrong fill is worse than an empty field: every page has `maxWrong: 0`. Fixtures are look-alikes with made-up companies; each header comment names the system and the date its structure was copied. Never commit a real page.
 
 ### Fill pipeline (`fillPage` in content.js)
-1. Tailor the resume if `autoTailor` is on and no tailored PDF exists for this job.
+1. Tailor the resume if no tailored PDF exists for this job and the switch for how the fill started is on (`OA.tailorSwitch`): `autoTailor` ("Tailor in Autopilot", on the Autopilot page) for a queue run, a parked queue job, or Autofill pressed in the run's tab (`queueRun`); `tailorOnFill` ("Tailor when I autofill", Settings → Applying; off for new installs, copied from `autoTailor` for older setups by `getSettings`) for the side panel's Autofill, the dashboard's Apply, and the shortcut. The side panel's Tailor button always tailors.
 2. Upload files first (resume, cover letter), then wait `afterResumeUploadDelay` because Lever, Ashby, and Workday parse resumes and overwrite fields.
    On adapters with no `afterResumeUploadDelay` that aren't generic (`overlap` in fillPage; today Greenhouse), tailoring runs while sections and rules fill, then files are uploaded (`uploadFiles`). A cover letter to write (`coverLetter()`) runs alongside the AI answers and always waits for tailoring. The upload code is shared, so both orders stay the same otherwise.
 3. Fill repeatable sections (`OA.fillSections`): click "Add another" until there's one entry per profile item, then fill each. Fields inside a filled entry (`[data-oa-section]`) are skipped by the rules and the AI.
@@ -183,6 +184,7 @@ Design: `docs/superpowers/specs/2026-12-07-generic-sites-design.md`. `generic.js
 - Jobs are cached for 6 hours in IndexedDB (`readJobsCache` / `writeJobsCache` in jobs.js, database `openapply-jobs`; chrome.storage.local only without IndexedDB, as in node tests), so a rewrite doesn't copy megabytes into every page's `storage.onChanged`. A source that fails keeps its rows from the last cache (rows carry `src`) and the cache retries after 15 minutes. Community lists are ~13 MB each, so only active postings from the last 120 days are kept, slimmed down.
 - Posting HTML from ATS APIs is rebuilt through an allowlist in `job-detail.js` (`sanitize`). Keep it that way.
 - Streak: a day counts with 5 match views (`activity` in storage) or an application.
+- Degree level (jobs.js, no AI): levels 0 no degree (high school), 1 Associate, 2 Bachelor's, 3 Master's, 4 PhD. `userDegreeLevel(profile)` is the highest listed degree, finished or in progress; nothing readable is `null` and nothing is filtered. `degreeRequirement(job, text)` gives `{ min, preferred, equivalent }`: a list's `degrees` field wins, else sentences under headings ("preferred", "a plus" don't count; "BS/MS" is the lowest named; "or equivalent experience" accepts anyone; "City, MS" is Mississippi), and "PhD" in the title sets 4. `degreeFits` leaves out jobs above the user's level in Matches (`forYouList`, alerted jobs too), Add best matches (`candidates`, and `scoreJob` re-checks with the fetched posting), job alerts (`newAlertJobs`), and `nextMatch`. Jobs hides them behind "N hidden: require a higher degree" (`splitByDegree`). `quickFit` and job-detail's Education glance read the same requirement. Limit: list rows have no description, so Matches only sees the title and the `degrees` field.
 
 ### Tailoring and cover letters
 Design and plan: `docs/superpowers/specs/2026-12-06-cv-tailoring-cover-letter-design.md`, `docs/superpowers/plans/2026-12-06-cv-tailoring-cover-letter.md`. `tailor` in background.js has three modes:
