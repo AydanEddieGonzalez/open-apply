@@ -1789,3 +1789,28 @@ test("profiles: matchScore from OpenApply's pages uses the profileId it's given"
   await send({ type: "matchScore", url: url3, job: { title: "Data Scientist Intern", company: "Acme" }, profileId: "gone" }, extSender);
   assert.equal(store[artKey(url3)].profileId, "ds");
 });
+
+// The same for cover letters: one written for another profile isn't attached (Autofill then writes a
+// new one when it may), and getArtifacts says it's out of date. One the user edited stays theirs.
+test("profiles: a cover letter from another profile isn't attached; an edited one is", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/cl1";
+  store[artKey(url)] = { profileId: "pm" };
+  captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."] }));
+  await send({ type: "coverLetter", url, job: { title: "Product Manager Intern", company: "Acme" } }, extSender);
+  assert.equal(store[artKey(url)].coverLetterProfileId, "pm");
+  assert.ok(await send({ type: "getCoverLetterFile", url }, pageOf(url)), "same profile: attached");
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).coverLetterStale, undefined);
+  await send({ type: "setJobProfile", url, profileId: "ds" }, extSender);
+  assert.equal(await send({ type: "getCoverLetterFile", url }, pageOf(url)), null, "another profile's letter: nothing");
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).coverLetterStale, true);
+  // Letters from before (no coverLetterProfileId) aren't another profile's.
+  delete store[artKey(url)].coverLetterProfileId;
+  assert.ok(await send({ type: "getCoverLetterFile", url }, pageOf(url)));
+  store[artKey(url)].coverLetterProfileId = "pm";
+  // A hand edit is the user's own words: attached whatever the profile.
+  await send({ type: "saveArtifacts", url, patch: { coverLetter: store[artKey(url)].coverLetter + "\nP.S." } }, extSender);
+  assert.equal(store[artKey(url)].coverLetterEdited, true);
+  store[artKey(url)].coverLetterProfileId = "pm";
+  assert.ok(await send({ type: "getCoverLetterFile", url }, pageOf(url)), "edited: attached");
+});

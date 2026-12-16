@@ -552,12 +552,18 @@ function renderReadd(art, profile) {
   const onForm = !!current.info?.isApplicationPage;
   const resume = onForm && !!(art.tailoredPdf || profile?.resumePdf?.base64 || profile?.resumeText);
   const cover = onForm && !!art.coverLetterPdf;
+  // Written for another profile (and not edited by hand): Re-add says so instead of attaching it.
+  current.coverStale = !!art.coverLetterStale && !art.coverLetterEdited;
   $("readd-resume").hidden = !resume;
   $("readd-cover").hidden = !cover;
   $("readd").hidden = !resume && !cover;
 }
 const readd = (what, btn) =>
   busy(btn, "Adding…", async () => {
+    if (what === "cover" && current.coverStale) {
+      const name = current.profile?.profileName;
+      return setStatus(`The cover letter was written for another profile, so it wasn't added. Write a new one for ${name || "this one"}.`, "err");
+    }
     const ok = await attachToForm(what, { again: true });
     setStatus(ok, /^Couldn't/.test(ok) ? "err" : "ok");
   });
@@ -589,7 +595,8 @@ $("profile-select").onchange = async (e) => {
     await drawProfilePick();
     if (art) autoFit(art).catch(() => {});
     const name = sel.selectedOptions[0]?.textContent || "";
-    setStatus(art?.tailoredStale ? `Using ${name}. Tailor again to match it.` : `Using ${name} for this job.`, "ok");
+    const redo = [art?.tailoredStale && "Tailor", art?.coverLetterStale && !art?.coverLetterEdited && "write the cover letter"].filter(Boolean);
+    setStatus(redo.length ? `Using ${name}. ${redo.join(" and ").replace(/^w/, "W")} again to match it.` : `Using ${name} for this job.`, "ok");
   } catch (err) {
     setStatus(err?.message || String(err), "err");
     drawProfilePick().catch(() => {});

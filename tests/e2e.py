@@ -1118,14 +1118,22 @@ def two_profiles(ctx, sw, ext_id, check, app, base):
         check("Product Analyst Intern" in tailor and "Data Engineer Intern" not in tailor,
               f"two profiles: after switching to Product, Tailor sends Product's jobs only ({bool(tailor)})")
         pnl.wait_for_function("() => /Tailored resume|added to the form/.test(document.getElementById('apply-status').textContent)", timeout=15000)
+        # A cover letter written for Product too (the panel's own message, with its tab).
+        pnl.evaluate("([u, t]) => chrome.runtime.sendMessage({ type: 'coverLetter', url: u, tabId: t, job: { title: 'Data Science Intern', company: 'Northwind' } })", [ds_url + "/apply", tid])
         # Back to DS: the Product-tailored resume is out of date, so Re-add attaches DS's own resume.
         pnl.select_option("#profile-select", "p-ds")
         pnl.wait_for_function("() => /Using DS/.test(document.getElementById('apply-status').textContent)", timeout=8000)
-        check("Tailor again" in status(), f"two profiles: switching back says the tailored resume is out of date ({status()!r})")
+        check("Tailor and write the cover letter again" in status(), f"two profiles: switching back says the tailored resume and the letter are out of date ({status()!r})")
         pnl.wait_for_selector("#readd-resume:not([hidden])", timeout=5000)
         pnl.click("#readd-resume")
         pnl.wait_for_function("() => /another profile/.test(document.getElementById('apply-status').textContent)", timeout=10000)
         check(resume_name() == "DS_Resume.pdf", f"two profiles: Re-add resume attaches DS's resume, not Product's tailored one ({resume_name()!r}, {status()!r})")
+        cl = pnl.evaluate("(u) => chrome.runtime.sendMessage({ type: 'getCoverLetterFile', url: u })", ds_url + "/apply") or {}
+        check(cl.get("ok") and cl.get("data") is None, f"two profiles: Product's cover letter isn't handed out for DS ({str(cl)[:80]})")
+        pnl.wait_for_selector("#readd-cover:not([hidden])", timeout=5000)
+        pnl.click("#readd-cover")
+        pnl.wait_for_function("() => /written for another profile/.test(document.getElementById('apply-status').textContent)", timeout=5000)
+        check("Write a new one for DS" in status(), f"two profiles: Re-add cover letter says the letter is another profile's ({status()!r})")
     except Exception as e:
         check(False, f"two profiles: side panel flow ({e})")
     pnl.close(); job.close()

@@ -471,6 +471,8 @@ const handlers = {
   async getArtifacts(msg, sender) {
     const { url } = msg;
     let [art, profile, settings] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender)), getSettings()]);
+    // coverLetterStale: the letter was written for another profile than the job's now.
+    if (letterForOtherProfile(art, profile, { evenEdited: true })) art = { ...art, coverLetterStale: true };
     if (!art.tailoredText) return art;
     const made = art.tailoredMode || "resume";
     if (tailoredOutdated(art, profile, settings)) return { ...art, tailoredStale: true };
@@ -506,6 +508,8 @@ const handlers = {
         // In the letter's own template, so an edited letter keeps its look.
         const template = patch.coverLetterTemplate || (await getJobArtifacts(url)).coverLetterTemplate;
         patch.coverLetterPdf = await letterPdf(patch.coverLetter, profile, template);
+        patch.coverLetterEdited = true; // the user's own words: attached whatever profile the job uses later
+        patch.coverLetterProfileId = profile.profileId || null;
       }
     }
     return saveJobArtifacts(url, patch);
@@ -539,7 +543,7 @@ const handlers = {
     const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia, options: opts }), maxTokens: 4000, effort: "medium" });
     if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
     const { text } = assembleLetter({ profile, job, contacts, out, options: opts });
-    const art2 = await saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template, coverLetterMadeBy: madeBy(settings) });
+    const art2 = await saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template, coverLetterMadeBy: madeBy(settings), coverLetterProfileId: profile.profileId || null, coverLetterEdited: false });
     // A profile deleted meanwhile keeps nothing; the letter is saved all the same.
     if (options) await updateProfile((v) => ({ ...v, letter: savedLetterOptions(opts) }), { profileId: profile.profileId }).catch(() => {});
     return art2;
@@ -654,7 +658,9 @@ const handlers = {
   async getCoverLetterFile(msg, sender) {
     const { url } = msg;
     const [art, profile] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender))]);
-    if (!art.coverLetterPdf) return null;
+    // Written for another profile (the job's was switched since): not attached, like a tailored resume.
+    // Autofill then writes a new one when it may; one the user edited stays theirs.
+    if (!art.coverLetterPdf || letterForOtherProfile(art, profile)) return null;
     // A letter Chrome's built-in model wrote, about to go into the run's form: hold the job for review.
     if (art.coverLetterMadeBy === "chrome") await holdForLocalAI(sender);
     return {
@@ -1838,6 +1844,14 @@ function tailoredOutdated(art, profile, settings) {
   const made = art.tailoredMode || "resume";
   if (made !== tailorMode(settings, profile) || (made === "cv" && art.tailoredCvHash !== cvHash(profile))) return true;
   return !!art.tailoredProfileId && !!profile.profileId && art.tailoredProfileId !== profile.profileId;
+}
+// A cover letter written with another profile than the job's now. Letters from before profiles were
+// recorded (no coverLetterProfileId) aren't. evenEdited: count a hand-edited one too (for the outdated
+// flag; it's still attached).
+function letterForOtherProfile(art, profile, { evenEdited = false } = {}) {
+  if (!art.coverLetter && !art.coverLetterPdf) return false;
+  if (art.coverLetterEdited && !evenEdited) return false;
+  return !!art.coverLetterProfileId && !!profile.profileId && art.coverLetterProfileId !== profile.profileId;
 }
 const hasCv = (profile) => !!(profile.cv && (profile.cv.experience?.length || profile.cv.projects?.length || profile.cv.other?.length));
 // Which way a resume is tailored now: from the CV when the setting is on and there is one.
