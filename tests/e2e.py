@@ -116,6 +116,34 @@ PROFILE = {
 }
 SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "autoTailor": True, "tailorOnFill": True, "autoSubmit": False}
 
+# The profile is stored as a shared history (`profile`, the base) plus the profiles that pick from it
+# (`profiles`; src/lib/profiles.js). SET_VIEW_JS sets fields on the active profile the way writing them
+# onto the old single profile did: an entry list replaces that part of the history and is what the
+# profile picks; skills, preferences (except companies), and extraContext are the profile's; anything
+# else is shared.
+SET_VIEW_JS = """async (patch) => {
+    const { profile, profiles } = await chrome.storage.local.get(['profile', 'profiles']);
+    const p = profiles.list.find((x) => x.id === profiles.active) || profiles.list[0];
+    for (const [k, v] of Object.entries(patch)) {
+        if (['education', 'experience', 'projects', 'other'].includes(k)) {
+            const list = v.map((e, i) => ({ ...e, id: e.id || `e2e-${k}-${i}-${Date.now().toString(36)}` }));
+            profile[k] = list;
+            p.picks = { ...(p.picks || {}), [k]: list.map((e) => e.id) };
+            for (const e of list) if (p.bullets) delete p.bullets[e.id];
+        } else if (k === 'skills') { p.skills = v; profile.skills = [...(profile.skills || []), ...v]; }
+        else if (k === 'preferences') { const { companies, ...own } = v; p.preferences = { ...(p.preferences || {}), ...own };
+            if (companies) profile.preferences = { ...(profile.preferences || {}), companies }; }
+        else if (k === 'extraContext') p.notes = v;
+        else profile[k] = v;
+    }
+    await chrome.storage.local.set({ profile, profiles });
+}"""
+# Both keys, to put back after a test changes the profile.
+SNAPSHOT_JS = "() => chrome.storage.local.get(['profile', 'profiles'])"
+RESTORE_JS = "(snap) => chrome.storage.local.set(snap)"
+# The active profile's view (what every reader gets), asked from an OpenApply page.
+VIEW_JS = "async () => (await chrome.runtime.sendMessage({ type: 'getProfile' })).data"
+
 llm_calls = []
 llm_models = []
 llm_prompts = []  # whole prompts, for checks on what was asked
@@ -876,11 +904,10 @@ def success_factors(sw, ctx, check):
     whose lists open at the end of <body> and load 100 options per page, Race after Ethnicity, Gender radios
     with "No Selection" ticked, the "+" upload dialog, UI5 dates in shadow roots, Work / Education rows,
     "Other" plus the name for an Area of Study the list lacks, consent fields per auto-consent, Save never pressed."""
-    before = sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile'); const before = JSON.parse(JSON.stringify(profile));
-        Object.assign(profile, { state: 'CA', gender: 'Male',
-            experience: [{ company: 'Contoso Robotics', title: 'Robotics Intern', start: 'Jun 2026', end: 'Aug 2026', bullets: [] }],
-            education: [{ school: 'UC Berkeley', degree: 'Bachelor of Science', major: 'Cognitive Science', start: '', end: 'May 2030', gpa: '', bullets: [] }] });
-        await chrome.storage.local.set({ profile }); return before; }""")
+    before = sw.evaluate(SNAPSHOT_JS)
+    sw.evaluate(SET_VIEW_JS, { "state": "CA", "gender": "Male",
+        "experience": [{ "company": "Contoso Robotics", "title": "Robotics Intern", "start": "Jun 2026", "end": "Aug 2026", "bullets": [] }],
+        "education": [{ "school": "UC Berkeley", "degree": "Bachelor of Science", "major": "Cognitive Science", "start": "", "end": "May 2030", "gpa": "", "bullets": [] }] })
     auto_consent = bool(sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings.autoConsent"))
     page = ctx.new_page()
     page.goto(f"https://{SF_HOST}/portalcareer?company=NorthwindLive&career_ns=job_application&career_job_req_id=4021&_s.crb=abc%253d")
@@ -939,7 +966,7 @@ def success_factors(sw, ctx, check):
     sub = sm({"type": "oa:submit", "confirm": False})
     check(sub and (sub.get("ok") or "Fill these in first" in (sub.get("error") or "")), f"successfactors: Apply is the submit button ({str(sub)[:120]})")
     page.close()
-    sw.evaluate("async (p) => chrome.storage.local.set({ profile: p })", before)
+    sw.evaluate(RESTORE_JS, before)
 
 def big_tech(ctx, sw, check):
     def msg(host, m):
@@ -1083,9 +1110,14 @@ def main():
 
         sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
         ext_id = sw.url.split("/")[2]
-        sw.evaluate("([s, p]) => chrome.storage.local.set({settings: s, profile: p})", [SETTINGS, PROFILE])
         for pg in ctx.pages:
             if pg.url.startswith("chrome-extension://"): pg.close()
+        # The seed is an old single profile: its first read migrates it, as after an update. Twice, so a
+        # migration of the empty install profile that was under way can't write over the seed.
+        seed = "async ([s, p]) => { await chrome.storage.local.set({settings: s, profile: p}); await chrome.storage.local.remove('profiles'); }"
+        sw.evaluate(seed, [SETTINGS, PROFILE])
+        sw.evaluate("() => new Promise((r) => setTimeout(r, 300))")
+        sw.evaluate(seed, [SETTINGS, PROFILE])
 
         # ---------- Greenhouse: manual fill via the side panel message ----------
         page = ctx.new_page()
@@ -1646,12 +1678,12 @@ def main():
             app.click(".doc-card.new")
         fc.value.set_files(pdf_path)
         app.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('Profile filled')", timeout=15000)
-        prof = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile")
+        prof = app.evaluate(VIEW_JS)
         check(prof["experience"][0]["company"] == "IPick.AI" and prof["school"] == "UC Berkeley", "resume PDF parsed into profile sections")
         check("## Experience" in prof["resumeText"] and "Built an LLM portfolio tool" in prof["resumeText"], "resume text generated from sections")
         docs = sw.evaluate("async () => (await chrome.storage.local.get('documents')).documents")
         check(len(docs) == 1 and docs[0]["isDefault"], "uploaded resume is the default document")
-        check(bool(prof.get("resumePdf")) and prof["resumePdf"]["name"] == "Aydan_Resume", "default resume mirrored for autofill uploads")
+        check(bool(prof.get("resumePdf")) and prof["resumePdf"]["name"] == "Aydan_Resume", "the default resume is the profile's resume for autofill uploads")
         # A CV: its own kind of document, read into profile.cv (the resume's sections stay as they are).
         app.goto(base + "#documents/cv"); app.wait_for_selector(".doc-card.new")
         check("CVs" in app.inner_text(".docs-top"), "Documents has a CVs tab")
@@ -1662,7 +1694,7 @@ def main():
             app.click(".doc-card.new")
         fc.value.set_files(cv_path)
         app.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('CV read')", timeout=15000)
-        prof = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile")
+        prof = app.evaluate(VIEW_JS)
         check(prof["cv"]["experience"][0]["company"] == "IPick.AI" and prof["experience"][0]["company"] == "IPick.AI", "the CV is read into its own place on the profile")
         # The setting, and a tailored resume built from the CV.
         app.goto(base + "#profile/settings"); app.wait_for_selector(".setting-row:has-text('Pick the best experiences from my CV')")
@@ -1685,7 +1717,7 @@ def main():
         app.once("dialog", lambda d: d.accept())
         app.click(".menu button:has-text('Delete')")
         app.wait_for_timeout(800)
-        cv_now = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.cv")
+        cv_now = app.evaluate(VIEW_JS)["cv"]
         check(not cv_now.get("experience"), f"deleting the CV in use clears it when the next can't be read ({len(cv_now.get('experience') or [])} entries left)")
         sw.evaluate("""async (keys) => { const { settings, documents } = await chrome.storage.local.get(['settings', 'documents']);
             await chrome.storage.local.set({ settings: { ...settings, keys }, documents: documents.filter((d) => d.kind !== 'cv') }); }""", keys)
@@ -1727,7 +1759,7 @@ def main():
         inp.type("Go")  # typed but not Entered: should still be kept on Save
         app.click("dialog .modal-actions button:has-text('Save')")
         app.wait_for_timeout(600)
-        skills = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.skills")
+        skills = app.evaluate(VIEW_JS)["skills"]
         flat = [x for g in skills for x in g["items"]]
         check("Rust" in flat and "Go" in flat, f"skills editor saves new skills ({flat})")
         shot("profile")
@@ -2079,18 +2111,16 @@ def main():
         check(app.evaluate("() => document.querySelector('.topnav-inner')?.dataset.probe") is None, "#40 nav still refreshes when the streak data changes")
 
         # ---------- Repeatable sections: every experience and school gets its own entry ----------
-        sw.evaluate("""async () => {
-            const { profile } = await chrome.storage.local.get('profile');
-            profile.experience = [
-              { title: 'ML Intern', company: 'IPick.AI', start: 'Sep 2026', end: 'Present', bullets: [] },
-              { title: 'Tutor', company: 'Berkeley Tutoring', start: 'Jan 2025', end: 'May 2026', bullets: [] },
-            ];
-            profile.education = [
-              { school: 'UC Berkeley', degree: 'Bachelor of Arts', major: 'Data Science', start: 'Aug 2026', end: 'May 2030' },
-              { school: 'De Anza College', degree: 'Associate of Science', major: 'Math', start: '2024', end: '2026' },
-            ];
-            await chrome.storage.local.set({ profile });
-        }""")
+        sw.evaluate(SET_VIEW_JS, {
+            "experience": [
+              { "title": "ML Intern", "company": "IPick.AI", "start": "Sep 2026", "end": "Present", "bullets": [] },
+              { "title": "Tutor", "company": "Berkeley Tutoring", "start": "Jan 2025", "end": "May 2026", "bullets": [] },
+            ],
+            "education": [
+              { "school": "UC Berkeley", "degree": "Bachelor of Arts", "major": "Data Science", "start": "Aug 2026", "end": "May 2030" },
+              { "school": "De Anza College", "degree": "Associate of Science", "major": "Math", "start": "2024", "end": "2026" },
+            ],
+        })
         sec = ctx.new_page()
         sec.goto("https://job-boards.greenhouse.io/acme/jobs/2")
         sec.wait_for_timeout(1200)
@@ -2445,8 +2475,11 @@ def main():
 
         # Workday My Experience: MM / YYYY dates entered once, not scrambled.
         # "React" on the profile: the catalog only has "React Native", a different skill, so nothing is added for it.
-        sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get("profile");
-            await chrome.storage.local.set({ profile: { ...profile, skills: [...(profile.skills || []), { label: "Frameworks", items: ["React"] }] } }); }""")
+        sw.evaluate("""async () => { const { profile, profiles } = await chrome.storage.local.get(["profile", "profiles"]);
+            const p = profiles.list.find((x) => x.id === profiles.active) || profiles.list[0];
+            const react = { label: "Frameworks", items: ["React"] };
+            p.skills = [...(p.skills || []), react];
+            await chrome.storage.local.set({ profile: { ...profile, skills: [...(profile.skills || []), react] }, profiles }); }""")
         exp, res = fill("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Exp_R4/apply")
         check(res and res.get("ok"), "workday my-experience fill returned ok")
         dates = exp.evaluate("""() => [...document.querySelectorAll('.wd-entry')].map((e) => ['startDate', 'endDate'].map((f) => {
@@ -2859,10 +2892,10 @@ def main():
         check(app.locator(".nudge.floating").count() == 1 and app.locator(".nudge.floating").get_attribute("data-id") == shown, "a save doesn't make the corner reminder slide in again")
 
         # A step moves on by itself once it's done: saving preferences goes on to Matches.
-        real_profile = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile")
-        sw.evaluate("""async (p) => { const { guide } = await chrome.storage.local.get('guide');
-            await chrome.storage.local.set({ profile: { ...p, preferences: { ...(p.preferences || {}), roles: [], jobTypes: [] } },
-                guide: { ...guide, tour: 'active', step: 'prefs', replay: false } }); }""", real_profile)
+        real_profile = sw.evaluate(SNAPSHOT_JS)
+        sw.evaluate(SET_VIEW_JS, { "preferences": { "roles": [], "jobTypes": [] } })
+        sw.evaluate("""async () => { const { guide } = await chrome.storage.local.get('guide');
+            await chrome.storage.local.set({ guide: { ...guide, tour: 'active', step: 'prefs', replay: false } }); }""")
         app.goto(base + "#profile/preferences"); app.reload()
         app.wait_for_selector("[data-tour=prefs].tour-target", timeout=8000)
         check("4 of 5" in app.inner_text(".tour-pop").lower(), "tour: the preferences step points at the preferences")
@@ -2878,7 +2911,7 @@ def main():
             app.click(".tour-pop button:has-text('Finish tour')")
             app.wait_for_function("() => !document.querySelector('.tour-pop')", timeout=3000)
             check(guide()["tour"] == "done", "tour: Finish tour ends it")
-        sw.evaluate("async (p) => chrome.storage.local.set({ profile: p })", real_profile)
+        sw.evaluate(RESTORE_JS, real_profile)
 
         ext.reload(); ext.wait_for_timeout(600)
         ext.click("nav button[data-tab=tracker]"); ext.wait_for_timeout(400)
