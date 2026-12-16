@@ -401,3 +401,61 @@ test("profiles: with two profiles, a new resume leaves the entries it dropped in
   assert.deepEqual(store.profiles.list[0].picks.experience, ["x-2"]);
   assert.deepEqual(store.profiles.list[1].picks.experience, ["x-1"]);
 });
+
+// One profile (migrated from an old single profile) with an older untagged default resume.
+async function oneProfileWithOldResume() {
+  store.profile = { firstName: "Sam", email: "sam@example.com", answers: [], education: [], projects: [], other: [], experience: [] };
+  store.documents = [{ id: "d-old", kind: "resume", name: "old.pdf", base64: "O", isDefault: true }];
+  const { list } = await S.getProfiles();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].resumeDocId, "d-old");
+  return list[0].id;
+}
+const stars = () => store.documents.filter((d) => d.kind === "resume" && d.isDefault).map((d) => d.id);
+
+for (const tagged of [false, true]) {
+  test(`one profile: a new upload (${tagged ? "tagged, from this branch" : "untagged"}), then Set as default on the old one: one star, and autofill uploads it`, async () => {
+    const pid = await oneProfileWithOldResume();
+    const onlyProfile = true;
+    // The upload: the new resume is the default (Documents' uploadDocument / the Career hub's).
+    const up = { id: "d-new", kind: "resume", name: "new.pdf", base64: "N", isDefault: true, ...(tagged ? { profileId: pid } : {}) };
+    await S.saveDocuments(S.withDefaultDocument([up, ...store.documents], "d-new", { onlyProfile }));
+    assert.deepEqual(stars(), ["d-new"]);
+    assert.equal((await S.getProfiles()).list[0].resumeDocId, "d-new");
+    assert.equal((await S.getProfile()).resumePdf.name, "new.pdf");
+    // Set as default on the old one.
+    await S.saveDocuments(S.withDefaultDocument(store.documents, "d-old", { onlyProfile }));
+    assert.deepEqual(stars(), ["d-old"], "exactly one star");
+    assert.equal((await S.getProfiles()).list[0].resumeDocId, "d-old");
+    assert.equal((await S.getProfile()).resumePdf.name, "old.pdf", "autofill uploads the starred resume");
+    // Deleting the starred resume hands the star to the next one in the same (single) group.
+    await S.saveDocuments(S.withoutDocument(store.documents, "d-old", { onlyProfile }));
+    assert.deepEqual(stars(), ["d-new"]);
+    assert.equal((await S.getProfile()).resumePdf.name, "new.pdf");
+  });
+}
+
+test("one profile: a resume tagged with a profile id still counts as the profile's when resumeDocId is gone", async () => {
+  const pid = await oneProfileWithOldResume();
+  store.documents = [
+    { id: "d-t", kind: "resume", name: "tagged.pdf", base64: "T", profileId: pid, isDefault: true },
+    { id: "d-u", kind: "resume", name: "untagged.pdf", base64: "U", isDefault: false },
+  ];
+  store.profiles.list[0].resumeDocId = "gone";
+  assert.equal((await S.getProfile()).resumePdf.name, "tagged.pdf");
+  assert.equal(S.resumeDocFor(store.documents, store.profiles.list[0], { onlyProfile: true }).id, "d-t");
+});
+
+test("two profiles: Set as default and delete stay in the resume's own group", () => {
+  const docs = [
+    { id: "a1", kind: "resume", profileId: "p-a", isDefault: true },
+    { id: "a2", kind: "resume", profileId: "p-a", isDefault: false },
+    { id: "b1", kind: "resume", profileId: "p-b", isDefault: true },
+    { id: "c1", kind: "cover", isDefault: true },
+  ];
+  const set = S.withDefaultDocument(docs, "a2");
+  assert.deepEqual(set.filter((d) => d.isDefault).map((d) => d.id), ["a2", "b1", "c1"]);
+  const del = S.withoutDocument(docs, "b1");
+  assert.deepEqual(del.filter((d) => d.isDefault).map((d) => d.id), ["a1", "c1"], "b's group had no other resume");
+  assert.deepEqual(S.withoutDocument(docs, "a1").filter((d) => d.isDefault).map((d) => d.id), ["a2", "b1", "c1"]);
+});

@@ -225,18 +225,19 @@ function profileById(profiles, id) {
 }
 
 // A profile's resume: its resumeDocId document, else its own default resume, else (resumes from
-// before they belonged to a profile) the default resume no profile owns.
-export function resumeDocFor(documents, profile) {
+// before they belonged to a profile) the default resume no profile owns. onlyProfile (one profile):
+// every resume is its, whatever profileId it carries.
+export function resumeDocFor(documents, profile, { onlyProfile = false } = {}) {
   const resumes = (documents || []).filter((d) => d?.kind === "resume");
   const picked = profile?.resumeDocId && resumes.find((d) => d.id === profile.resumeDocId);
   if (picked) return picked;
   const own = resumes.filter((d) => d.profileId && d.profileId === profile?.id);
-  const pool = own.length ? own : resumes.filter((d) => !d.profileId);
+  const pool = onlyProfile ? resumes : own.length ? own : resumes.filter((d) => !d.profileId);
   return pool.find((d) => d.isDefault) || pool[0] || null;
 }
 
 function viewOf(base, profiles, profile, documents) {
-  const doc = resumeDocFor(documents, profile);
+  const doc = resumeDocFor(documents, profile, { onlyProfile: profiles.list.length === 1 });
   const resumePdf = doc ? { name: doc.name, base64: doc.base64 } : null;
   return profileView(base, profile, { resumePdf, onlyProfile: profiles.list.length === 1 });
 }
@@ -820,13 +821,40 @@ export function saveDocuments(documents) {
     const { profiles } = await chrome.storage.local.get("profiles");
     if (!profiles?.list?.length) return; // not migrated yet: the migration reads the default
     await updateProfiles((ps) => {
+      // One profile: every resume is its own, tagged or not.
+      const only = ps.list.length === 1;
       for (const p of ps.list) {
         const owns = documents.some((d) => d.kind === "resume" && d.profileId === p.id);
-        const doc = made.find((d) => (owns ? d.profileId === p.id : !d.profileId));
+        const doc = only ? made[0] : made.find((d) => (owns ? d.profileId === p.id : !d.profileId));
         if (doc) p.resumeDocId = doc.id;
       }
     });
   });
+}
+
+// Resumes that share one default: one profile's, or (no profileId) the ones from before profiles.
+// With one profile (onlyProfile) every resume is in one group, whatever profileId it carries.
+export function sameResumeGroup(a, b, { onlyProfile = false } = {}) {
+  return onlyProfile || (a?.profileId || "") === (b?.profileId || "");
+}
+
+// documents with id as its group's default (one star per group); other kinds keep theirs.
+export function withDefaultDocument(documents, id, { onlyProfile = false } = {}) {
+  const d = documents.find((x) => x.id === id);
+  if (!d) return documents;
+  return documents.map((x) => (x.kind === d.kind && (d.kind !== "resume" || sameResumeGroup(x, d, { onlyProfile })) ? { ...x, isDefault: x.id === id } : x));
+}
+
+// documents without id. A deleted default hands its star to the next one of its kind (a resume's, in
+// its group).
+export function withoutDocument(documents, id, { onlyProfile = false } = {}) {
+  const d = documents.find((x) => x.id === id);
+  let docs = documents.filter((x) => x.id !== id);
+  if (d?.isDefault) {
+    const next = docs.find((x) => x.kind === d.kind && (d.kind !== "resume" || sameResumeGroup(x, d, { onlyProfile })));
+    if (next) docs = docs.map((x) => (x.id === next.id ? { ...x, isDefault: true } : x));
+  }
+  return docs;
 }
 
 // ---- Activity (for the daily streak) ----

@@ -3,7 +3,7 @@
 
 import { h, icon, send, toast, menu, modal, field, timeAgo, companyLogo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
 import { store, multiProfile, profileName, reloadProfiles, hasAi } from "../app.js";
-import { saveDocuments, updateBase, getDocuments, setActiveProfile, resumeDocFor, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
+import { saveDocuments, updateBase, getDocuments, setActiveProfile, getProfiles, resumeDocFor, withDefaultDocument, withoutDocument, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
 import { sectionsFromParsed, profileToResumeText } from "../../lib/resume.js";
 import { addToHistory } from "../../lib/profiles.js";
 import { segmented } from "./job-detail.js";
@@ -86,8 +86,8 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
     createdAt: Date.now(),
     isDefault,
   };
-  // A resume belongs to the profile shown (its default resume when isDefault).
-  if (kind === "resume" && store.profile?.profileId) doc.profileId = store.profile.profileId;
+  // With 2+ profiles a resume belongs to the profile shown. With one, resumes stay untagged as before.
+  if (kind === "resume" && multiProfile() && store.profile?.profileId) doc.profileId = store.profile.profileId;
   const others = isDefault ? store.documents.map((d) => (d.kind === kind ? { ...d, isDefault: false } : d)) : store.documents;
   store.documents = [doc, ...others];
   await saveDocuments(store.documents);
@@ -167,9 +167,11 @@ export async function uploadResumeFor({ profileId, newProfileName }) {
     return false;
   }
   const pid = view.profileId;
-  const doc = { id: "doc-" + Date.now().toString(36), kind: "resume", name, base64, createdAt: Date.now(), isDefault: true, profileId: pid, text: view.resumeText };
-  const docs = (await getDocuments()).map((d) => (d.kind === "resume" && d.profileId === pid ? { ...d, isDefault: false } : d));
-  store.documents = [doc, ...docs];
+  // Tagged with its profile only with 2+ profiles; with one, every resume is its (one default).
+  const onlyProfile = (await getProfiles()).list.length === 1;
+  const doc = { id: "doc-" + Date.now().toString(36), kind: "resume", name, base64, createdAt: Date.now(), isDefault: true, text: view.resumeText };
+  if (!onlyProfile) doc.profileId = pid;
+  store.documents = withDefaultDocument([doc, ...(await getDocuments())], doc.id, { onlyProfile });
   await saveDocuments(store.documents); // makes it this profile's resume (resumeDocId)
   if (newProfileName) await setActiveProfile(pid);
   await reloadProfiles({ view: true });
@@ -354,7 +356,7 @@ function tailoredCard(j, ctx) {
 function docCard(d, ctx) {
   // No text of its own: the resume of the profile shown borrows that profile's resume text.
   const shownProfile = store.profiles?.list?.find((p) => p.id === store.profile?.profileId);
-  const text = d.text || (d.kind === "resume" && resumeDocFor(store.documents, shownProfile)?.id === d.id ? store.profile.resumeText : "");
+  const text = d.text || (d.kind === "resume" && resumeDocFor(store.documents, shownProfile, { onlyProfile: !multiProfile() })?.id === d.id ? store.profile.resumeText : "");
   const more = h("button", { class: "icon-btn", "aria-label": `Actions for ${d.name}` }, icon("kebab"));
   const items = [
     { label: "Preview", onClick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
@@ -394,11 +396,8 @@ async function markCvInUse(d) {
   return true;
 }
 
-// Resumes in the same group: one profile's, or the ones from before profiles. Each group has its own default.
-const sameGroup = (a, b) => (a.profileId || "") === (b.profileId || "");
-
 async function setDefault(d, ctx) {
-  store.documents = store.documents.map((x) => (x.kind === "resume" && sameGroup(x, d) ? { ...x, isDefault: x.id === d.id } : x));
+  store.documents = withDefaultDocument(store.documents, d.id, { onlyProfile: !multiProfile() });
   await saveDocuments(store.documents);
   toast("Default resume updated.");
   // The profile follows the default resume, so tailoring starts from the same resume autofill uploads.
@@ -428,11 +427,7 @@ function rename(d, ctx) {
 async function remove(d, ctx) {
   const cv = d.kind === "cv";
   if (!confirm(cv ? `Delete "${d.name}"? Its entries stay in your history.` : `Delete "${d.name}"?`)) return;
-  let docs = store.documents.filter((x) => x.id !== d.id);
-  if (d.isDefault) {
-    const next = docs.find((x) => x.kind === d.kind && (d.kind !== "resume" || sameGroup(x, d)));
-    if (next) docs = docs.map((x) => (x.id === next.id ? { ...x, isDefault: true } : x));
-  }
+  const docs = withoutDocument(store.documents, d.id, { onlyProfile: !multiProfile() });
   store.documents = docs;
   await saveDocuments(docs);
   toast(cv ? "Deleted. Its entries stay in your history." : "Deleted.");

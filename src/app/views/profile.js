@@ -217,7 +217,7 @@ function profileSection(ctx) {
   const p = store.profile;
   const s = store.settings;
   // This profile's own resume: the one autofill uploads for it.
-  const resume = resumeDocFor(store.documents, activeProfile());
+  const resume = resumeDocFor(store.documents, activeProfile(), { onlyProfile: !multiProfile() });
   const upload = () => (multiProfile() ? uploadResumeFor({ profileId: p.profileId }) : uploadDocument("resume", { makeDefault: true })).then((d) => d && ctx.refresh());
   const covers = store.documents.filter((d) => d.kind === "cover").length;
   const extra = h("textarea", { rows: 4, value: p.extraContext, placeholder: "Why you like certain domains, availability, projects not on your resume…" });

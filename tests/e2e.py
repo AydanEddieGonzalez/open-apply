@@ -1782,6 +1782,9 @@ def main():
         alt = next(d for d in docs if d["name"] == "Hardware_Resume")
         check(not alt["isDefault"] and sum("Read the attached resume" in c for c in llm_calls) == parses_before,
               "#24 a second resume is stored without overwriting the profile")
+        resumes = [d for d in docs if d["kind"] == "resume"]
+        check(not any(d.get("profileId") for d in resumes) and sum(1 for d in resumes if d["isDefault"]) == 1,
+              f"with one profile, resumes stay untagged with one default ({[(d['name'], d.get('profileId'), d['isDefault']) for d in resumes]})")
         shot("documents")
 
         app.goto(base + "#profile"); app.wait_for_selector(".profile-name")
