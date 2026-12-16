@@ -376,3 +376,28 @@ test("profiles: removing an entry deletes it with one profile, only unpicks it w
   assert.equal(v.currentCompany, "", "a deleted current job never fills Current employer");
   assert.ok(!v.cv.experience.some((e) => e.id === "x-1"));
 });
+
+test("profiles: with one profile, a new resume replaces the entries it used; CV-only entries stay", async () => {
+  twoProfiles();
+  await S.deleteProfile("p-b");
+  // An entry the profile never picked (read from a CV).
+  store.profile.experience.push({ id: "x-cv", title: "Volunteer", company: "Food Bank", start: "2022", end: "2022", bullets: ["Sorted food"] });
+  // The new resume has Intern (matched) and a new job; Analyst (the old "Present" job) is gone from it.
+  const parsed = { experience: [{ title: "Intern", company: "Globex", start: "2023", end: "2023", bullets: ["Wrote tests"] }, { title: "Engineer", company: "Initech", start: "2025", end: "Present", bullets: ["Built APIs"] }], education: [], projects: [], skills: ["SQL"] };
+  const v = await S.mergeResume(parsed);
+  const ids = store.profile.experience.map((e) => e.id);
+  assert.ok(!ids.includes("x-1"), "the dropped job is gone from the history");
+  assert.ok(ids.includes("x-2") && ids.includes("x-cv"), "the matched job and the CV-only one stay");
+  assert.equal(store.profile.experience.length, 3);
+  assert.equal(v.currentCompany, "Initech", "Current employer follows the new resume");
+  assert.ok(!v.cv.experience.some((e) => e.id === "x-1"), "and CV tailoring no longer sees it");
+});
+
+test("profiles: with two profiles, a new resume leaves the entries it dropped in the history", async () => {
+  twoProfiles();
+  const parsed = { experience: [{ title: "Intern", company: "Globex", start: "2023", end: "2023", bullets: ["Wrote tests"] }], education: [], projects: [], skills: [] };
+  await S.mergeResume(parsed, { profileId: "p-a" });
+  assert.ok(store.profile.experience.some((e) => e.id === "x-1"), "DS still uses it");
+  assert.deepEqual(store.profiles.list[0].picks.experience, ["x-2"]);
+  assert.deepEqual(store.profiles.list[1].picks.experience, ["x-1"]);
+});

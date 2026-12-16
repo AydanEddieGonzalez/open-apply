@@ -1623,11 +1623,15 @@ test("profiles: queue Start with best fit tags each item", async () => {
   store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending" }, { url: u2, title: "Data Scientist Intern", status: "pending" }], running: false, currentIndex: -1, tabId: null };
   const q2 = await send({ type: "queueStart", profileChoice: "ds" }, extSender);
   assert.deepEqual(q2.items.map((i) => i.profileId), ["ds", "ds"]);
-  // An item already tagged (Add best matches, or by hand) keeps its tag through a best-fit Start.
-  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending", profileId: "ds" }, { url: u2, title: "Data Scientist Intern", status: "pending" }], running: false, currentIndex: -1, tabId: null };
+  // Start's choice is saved on every pending item, earlier tags included, except one picked by hand
+  // for that row (queueSetProfile).
+  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending", profileId: "ds" }, { url: u2, title: "Data Scientist Intern", status: "pending", profileId: "pm", profileSet: true }], running: false, currentIndex: -1, tabId: null };
   delete store[artKey(u1)];
   const q3 = await send({ type: "queueStart" }, extSender);
-  assert.deepEqual(q3.items.map((i) => i.profileId), ["ds", "ds"]);
+  assert.deepEqual(q3.items.map((i) => i.profileId), ["pm", "pm"], "best fit retags the first; the hand pick stays");
+  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending", profileId: "pm" }, { url: u2, title: "Data Scientist Intern", status: "pending", profileId: "pm", profileSet: true }], running: false, currentIndex: -1, tabId: null };
+  const q4 = await send({ type: "queueStart", profileChoice: "ds" }, extSender);
+  assert.deepEqual(q4.items.map((i) => i.profileId), ["ds", "pm"], "an explicit choice retags, except the hand pick");
   // Only OpenApply's own pages may change a job's or an item's profile.
   for (const type of ["setJobProfile", "queueSetProfile"]) {
     assert.ok(!bg.CONTENT_MESSAGES.has(type), type);

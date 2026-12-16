@@ -388,6 +388,10 @@ function blankProfile(id, name) {
 // matched entries are updated, not added again, and the profile picks the resume's entries): profileId's
 // profile, else a new one named newProfileName (not made active), else the active one. Returns that
 // profile's view. A profile deleted meanwhile is refused, like updateProfile.
+// With one profile the new resume replaces the old one: entries the profile used that the new resume
+// doesn't have leave the history (a past "Present" job must not keep filling Current employer, or feed
+// CV tailoring). Entries it never used (read from a CV) stay. With more profiles they stay, unpicked:
+// another profile may use them.
 export async function mergeResume(parsed, { profileId, newProfileName } = {}) {
   await ensureProfiles();
   return withLock("profile", async () => {
@@ -403,6 +407,15 @@ export async function mergeResume(parsed, { profileId, newProfileName } = {}) {
       profile = profileById(profiles, profileId);
     }
     const out = mergeResumeIntoHistory(base, profile, parsed, { onlyProfile: list.length === 1 });
+    if (list.length === 1) {
+      for (const kind of KINDS) {
+        const kept = new Set(out.profile.picks?.[kind] || []);
+        const dropped = new Set((profile.picks?.[kind] || []).filter((id) => !kept.has(id)));
+        if (!dropped.size) continue;
+        out.base[kind] = (out.base[kind] || []).filter((e) => !dropped.has(e.id));
+        if (out.profile.bullets) for (const id of dropped) delete out.profile.bullets[id];
+      }
+    }
     const nextProfiles = { active: profiles.active, list: list.map((p) => (p.id === profile.id ? out.profile : p)) };
     await writeState(state, { base: out.base, profiles: nextProfiles });
     return viewOf(out.base, nextProfiles, out.profile, documents);

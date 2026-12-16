@@ -1115,8 +1115,8 @@ const handlers = {
   },
   // tabId: a tab the Start click just made (with its side panel open); the first job loads there.
   // profileChoice: "best" (each job's best-fit profile: the job's own choice, else profileForJob) or a
-  // profile's id. It's saved on each pending job that has no profile yet (Add best matches and
-  // queueSetProfile tag theirs). An id that's gone counts as "best".
+  // profile's id. It's saved on every pending job, earlier tags included, except one picked by hand
+  // for that row (queueSetProfile's profileSet). An id that's gone counts as "best".
   async queueStart({ tabId, profileChoice = "best" } = {}) {
     let started = false;
     const [tracker, profiles, before] = await Promise.all([getTracker(), getProfiles(), getQueue()]);
@@ -1140,7 +1140,7 @@ const handlers = {
           delete item.parked;
         }
         delete item.note;
-        if (item.status === "pending" && !known(item.profileId)) item.profileId = known(profileChoice) ? profileChoice : bestFor(item);
+        if (item.status === "pending" && !(item.profileSet && known(item.profileId))) item.profileId = known(profileChoice) ? profileChoice : bestFor(item);
       }
       q.running = true;
       q.currentIndex = -1;

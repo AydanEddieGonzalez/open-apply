@@ -774,11 +774,16 @@ function applyingCard(ctx) {
   );
 }
 
-// The defaults the cover letter pop-up starts with (and autofill uses). The pop-up saves the last
-// choices here too.
+// The defaults the cover letter pop-up starts with (and autofill uses): the shown profile's (the
+// settings' only before a profile has its own). The pop-up saves the last choices there too.
 function lettersCard() {
-  const o = letterOptions(store.settings.letter);
-  const save = (patch) => saveSetting({ letter: savedLetterOptions({ ...letterOptions(store.settings.letter), ...patch }) });
+  const current = () => store.profile?.letter ?? store.settings.letter;
+  const o = letterOptions(current());
+  const save = async (patch) => {
+    const letter = savedLetterOptions({ ...letterOptions(current()), ...patch });
+    store.profile = await saveProfilePatch((v) => ({ ...v, letter }), { profileId: store.profile?.profileId });
+    toast("Saved.", "ok");
+  };
   const select = (id, label, entries, value, key) =>
     field(label, h("select", { id, value, onchange: (e) => save({ [key]: e.target.value }) }, entries.map(([v, text]) => h("option", { value: v }, text))));
   return settingsCard("letters", "documents", "Cover letters", "Defaults for new letters. Your last choices in the cover letter window are saved here.",

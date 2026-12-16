@@ -1632,6 +1632,7 @@ def main():
             closed = False
         check(closed, "the pop-up closes once the letter is written")
         app.click("button:has-text('Write a cover letter')"); app.wait_for_selector(".lf-dialog[open]")
+        check("T-format" in app.inner_text(".lf-card[aria-pressed=true]"), "the pop-up reopens with the job's profile's last template")
         app.keyboard.press("Escape"); app.wait_for_timeout(200)
         check(app.locator(".lf-dialog").count() == 0, "Escape closes the pop-up")
         cover_prompt = next((p for p in reversed(llm_prompts) if p.startswith("Write the body of a cover letter")), "")
@@ -1820,7 +1821,8 @@ def main():
         shot("settings-models")
         app.select_option("#letter-template", "story"); app.wait_for_timeout(300)
         st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
-        check(st.get("letter", {}).get("template") == "story" and st["keys"]["anthropic"] == "sk-ant-test", "settings: the default letter template saves")
+        prof = sw.evaluate("async () => { const { profiles } = await chrome.storage.local.get('profiles'); return profiles.list.find((p) => p.id === profiles.active); }")
+        check((prof.get("letter") or {}).get("template") == "story" and st["keys"]["anthropic"] == "sk-ant-test", "settings: the default letter template saves on the profile")
         shot("settings")
         app.evaluate("() => document.getElementById('set-applying').scrollIntoView()"); shot("settings-2")
         # Toggle a behavior, then save the AI card: the toggle must survive.

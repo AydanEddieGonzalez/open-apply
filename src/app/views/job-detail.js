@@ -334,16 +334,19 @@ function sidebar(job, text) {
   // The button opens the cover letter pop-up (template, look and tone, what to say); Write sends them.
   const coverBox = h("div", { class: "tailor-out" });
   const coverBtn = h("button", { class: "btn block", "aria-haspopup": "dialog" }, icon("documents", "sm"), "Write a cover letter");
-  coverBtn.onclick = () =>
+  // The job's profile (the one the letter is written with) gives the defaults.
+  coverBtn.onclick = async () => {
+    const profile = await send("getProfile", { url: job.url }).catch(() => store.profile);
     openLetterDialog({
-      profile: store.profile,
-      saved: store.settings?.letter,
+      profile,
+      saved: profile?.letter ?? store.settings?.letter,
       onWrite: async (options) => {
         const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
         showCover(coverBox, art, job);
         toast("Cover letter saved. It'll be uploaded when you autofill this job.");
       },
     });
+  };
   out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn, coverBox)));
   artifacts.then((art) => art.coverLetterPdf && showCover(coverBox, art, job)).catch(() => {});
   return out;
