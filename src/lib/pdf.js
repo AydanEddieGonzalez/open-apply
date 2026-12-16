@@ -8,6 +8,7 @@ import { templateOf } from "./letter-templates.js";
 import { hasHeader } from "./letter.js";
 import { parseMarks } from "./marks.js";
 import { readTtf, subsetTtf } from "./ttf.js";
+import { resumeTemplate } from "./resume-templates.js";
 
 // Glyph widths (1/1000 em) for WinAnsi codes 32..255, from the standard Adobe AFM files.
 // Helvetica.
@@ -243,7 +244,7 @@ function wrap(text, size, maxWidth, bold = false, font = "helvetica") {
 }
 
 // Runs: { text, bold?, italic?, underline?, href? } (marks.js). Text in runs is already WinAnsi.
-const STYLE_KEYS = ["bold", "italic", "underline", "href"];
+const STYLE_KEYS = ["bold", "italic", "underline", "href", "size"];
 const sameStyle = (a, b) => STYLE_KEYS.every((k) => (a[k] || false) === (b[k] || false));
 function pushSeg(segs, text, style) {
   if (!text) return;
@@ -262,7 +263,7 @@ function markRuns(text, base = {}) {
 }
 
 export function runsWidth(runs, size, font = "helvetica") {
-  return runs.reduce((w, r) => w + textWidth(r.text, size, r, font), 0);
+  return runs.reduce((w, r) => w + textWidth(r.text, r.size || size, r, font), 0);
 }
 
 // Splits a word (a list of runs) wider than the line into pieces that fit.
@@ -273,7 +274,7 @@ function breakLongRuns(word, size, maxWidth, font) {
   let w = 0;
   for (const r of word) {
     for (const c of r.text) {
-      const cw = textWidth(c, size, r, font);
+      const cw = textWidth(c, r.size || size, r, font);
       if (cur.length && w + cw > maxWidth) {
         parts.push(cur);
         cur = [];
@@ -343,7 +344,7 @@ export function wrapRuns(runs, size, maxWidth, font = "helvetica", firstWidth = 
 // One line of runs as a page op: a plain line stays the old text op, so plain text draws as before.
 function lineOp(x, y, size, runs, extra = {}) {
   const only = runs[0];
-  if (runs.length === 1 && !only.italic && !only.underline && !only.href) return { kind: "text", x, y, size, bold: !!only.bold, s: only.text, ...extra };
+  if (runs.length === 1 && !only.italic && !only.underline && !only.href && !only.size) return { kind: "text", x, y, size, bold: !!only.bold, s: only.text, ...extra };
   return { kind: "runs", x, y, size, runs, ...extra };
 }
 
@@ -760,6 +761,192 @@ function layout(blocks, base, font) {
   return pages;
 }
 
+// Capitals at full size and lower-case letters as capitals at 80%, as one line of runs.
+function smallCaps(text, size, bold = false) {
+  const runs = [];
+  for (const part of String(text || "").match(/\p{Ll}+|[^\p{Ll}]+/gu) || []) {
+    const lower = /^\p{Ll}/u.test(part);
+    pushSeg(runs, toWinAnsi(lower ? part.toUpperCase() : part), { size: lower ? size * 0.8 : size, bold });
+  }
+  return runs;
+}
+
+// An entry's heading parts for the templates: what leads, what follows, dates, location.
+function headingOf(e) {
+  const f = e.fields || {};
+  const dates = [f.start, f.end].filter(Boolean).join(" - ");
+  if (e.heading) {
+    const parts = e.heading.length >= 3 ? e.heading.slice(0, -1) : e.heading;
+    return { primary: parts[0] || "", secondary: parts.slice(1).join(", "), dates: e.heading.length >= 3 ? e.heading[e.heading.length - 1] : "", location: "", parts };
+  }
+  if (e.kind === "education") {
+    const degree = [f.degree, f.major && (f.degree ? `in ${f.major}` : f.major)].filter(Boolean).join(" ");
+    return { primary: f.school || degree, secondary: f.school ? degree : "", dates, location: f.location, parts: [degree || f.school, degree ? f.school : ""].filter(Boolean) };
+  }
+  if (e.kind === "projects") return { primary: f.name, secondary: f.tech, dates, location: "", parts: [f.name, f.tech].filter(Boolean) };
+  return { primary: f.title, secondary: f.company, dates, location: f.location, parts: [f.title, f.company].filter(Boolean) };
+}
+
+const LABEL_RE = /^([^:*_[\]]{1,40}):\s+(.+)$/;
+
+function layoutDoc(doc, look, base, font) {
+  const m = look.margins;
+  const left = m.x;
+  const right = PAGE_W - m.x;
+  const maxW = right - left;
+  const lh = base * (look.leading || 1.28);
+  const top = PAGE_H - m.top;
+  const pages = [[]];
+  let y = top;
+  const page = () => pages[pages.length - 1];
+  const ensure = (h) => {
+    if (y - h < m.bottom) {
+      pages.push([]);
+      y = top;
+    }
+  };
+  const W = toWinAnsi;
+  const width = (runs, size) => runsWidth(runs, size, font);
+  const linkStyle = (r) => (r.href && look.linkStyle === "underline" ? { ...r, underline: true } : r);
+  const put = (x, size, runs, extra) => runs.length && page().push(lineOp(x, y - size, size, runs.map(linkStyle), extra));
+  const rule = () => page().push({ kind: "line", x1: left, x2: right, y });
+  const centered = look.name !== "left";
+
+  // A line with runs on the left (wrapped) and runs on the right of its first line.
+  const row = (l, r, size) => {
+    const rw = r.length ? width(r, size) : 0;
+    const lines = wrapRuns(l, size, maxW - (rw ? rw + 12 : 0), font);
+    if (!lines.length) lines.push([]);
+    lines.forEach((line, i) => {
+      ensure(lh);
+      put(left, size, line);
+      if (i === 0 && rw) put(right - rw, size, r);
+      y -= lh;
+    });
+  };
+  const bullet = (text) => {
+    const indent = 12;
+    wrapRuns(markRuns(text), base, maxW - indent, font).forEach((line, i) => {
+      ensure(lh);
+      if (i === 0) put(left + 2, base, [{ text: "\x95" }]);
+      put(left + indent, base, line);
+      y -= lh;
+    });
+    y -= look.bulletGap || 0;
+  };
+  const para = (runs, size = base) => {
+    for (const line of wrapRuns(runs, size, maxW, font)) {
+      ensure(lh);
+      put(left, size, line);
+      y -= lh;
+    }
+  };
+
+  const { name = "", contact = [] } = doc.header || {};
+  if (name) {
+    const size = look.name === "centered-caps" ? base * 2.3 : base * (centered ? 1.9 : 2);
+    const runs = look.name === "centered-caps" ? smallCaps(name, size) : [{ text: W(name), bold: true }];
+    ensure(size);
+    put(centered ? (PAGE_W - width(runs, size)) / 2 : left, size, runs);
+    y -= size * 1.25;
+  }
+  if (contact.length) {
+    const size = base * 0.92;
+    const runs = [];
+    contact.forEach((c, i) => {
+      if (i) runs.push({ text: " | " });
+      runs.push(c.href ? { text: W(c.text), href: c.href } : { text: W(c.text) });
+    });
+    for (const line of wrapRuns(runs, size, maxW, font)) {
+      ensure(lh);
+      put(centered ? (PAGE_W - width(line, size)) / 2 : left, size, line);
+      y -= lh;
+    }
+    y -= base * 0.3;
+  }
+  if (doc.summary) {
+    y -= base * 0.2;
+    para(markRuns(doc.summary));
+    y -= base * 0.2;
+  }
+
+  for (const s of doc.sections || []) {
+    y -= base * 0.55;
+    const style = look.sectionTitle;
+    if (style === "smallcaps-rule") {
+      const size = base * 1.2;
+      ensure(size + 6 + lh * 2);
+      put(left, size, smallCaps(s.title, size));
+      y -= size + 2;
+      rule();
+      y -= base * 0.4;
+    } else if (style === "light") {
+      const size = base * 0.95;
+      ensure(size + 6 + lh * 2);
+      put(left, size, [{ text: W(s.title.toUpperCase()), bold: true }], { gray: 0.45, spacing: 1.2 });
+      y -= size + 6;
+    } else {
+      const caps = style === "rule";
+      const size = base * (caps ? 1.12 : 1.15);
+      ensure(size + 6 + lh * 2);
+      put(left, size, [{ text: W(caps ? s.title.toUpperCase() : s.title), bold: true }]);
+      y -= size + 3;
+      if (look.rule) {
+        rule();
+        y -= base * 0.45;
+      } else y -= base * 0.25;
+    }
+
+    for (const e of s.entries || []) {
+      const h = headingOf(e);
+      const dates = h.dates ? [{ text: W(h.dates) }] : [];
+      if (look.heading === "two-line") {
+        if (e.kind === "projects" && !e.heading) {
+          const l = [{ text: W(h.primary), bold: true }];
+          if (h.secondary) l.push({ text: W(" | " + h.secondary), italic: true });
+          row(l, dates, base);
+        } else {
+          row([{ text: W(h.primary), bold: true }], dates, base);
+          if (h.secondary || h.location) row(h.secondary ? [{ text: W(h.secondary), italic: true }] : [], h.location ? [{ text: W(h.location), italic: true }] : [], base);
+        }
+      } else {
+        const l = [{ text: W(h.parts.join(", ")), bold: true }];
+        if (h.location) l.push({ text: W(", " + h.location) });
+        row(l, dates, base);
+      }
+      if (e.fields?.gpa && !e.heading) bullet(`GPA: ${e.fields.gpa}`);
+      for (const b of e.bullets || []) bullet(b);
+      y -= look.entryGap || 0;
+    }
+    for (const it of s.items || []) {
+      if (s.bulleted) bullet(it);
+      else {
+        const label = it.match(LABEL_RE);
+        para(label ? [{ text: W(label[1] + ": "), bold: true }, ...markRuns(label[2])] : markRuns(it));
+      }
+    }
+  }
+  pages.remaining = Math.max(0, y - m.bottom);
+  return pages;
+}
+
+/**
+ * A resume doc (resume-doc.js) drawn in a template (resume-templates.js). With fit, the size steps
+ * down by 0.5 from the template's size (or the given one) to its floor until it's one page.
+ * font: one of the template's fonts, instead of its own. Returns { bytes, pages, size }.
+ */
+export function renderResume(doc, { template, size = null, fit = true, title = "Resume", font = null } = {}) {
+  const { look } = resumeTemplate(template);
+  const family = font || look.font;
+  let s = size ?? look.size;
+  let pages = layoutDoc(doc, look, s, family);
+  while (fit && pages.length > 1 && s - 0.5 >= look.floor) {
+    s = Math.round((s - 0.5) * 2) / 2;
+    pages = layoutDoc(doc, look, s, family);
+  }
+  return { bytes: buildPdf(pages, title, family), pages: pages.length, size: s };
+}
+
 function buildPdf(pages, title, font) {
   const objs = [];
   const add = (s) => {
@@ -844,8 +1031,8 @@ function buildPdf(pages, title, font) {
         else {
           let x = op.x;
           for (const r of op.runs) {
-            shown += shownRun(r.text, resOf(r), op.size);
-            const w = textWidth(r.text, op.size, r, font);
+            shown += shownRun(r.text, resOf(r), r.size || op.size);
+            const w = textWidth(r.text, r.size || op.size, r, font);
             if (r.underline) {
               const uy = (op.y - op.size * 0.12).toFixed(2);
               deco += `${(op.size * 0.05).toFixed(2)} w ${op.gray ?? 0} G ${x.toFixed(2)} ${uy} m ${(x + w).toFixed(2)} ${uy} l S 0 G\n`;
