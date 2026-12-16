@@ -159,6 +159,20 @@ PARSED_RESUME = {
     "skills": [{"label": "Languages", "items": ["Python", "Java"]}],
     "other": [],
 }
+# The CV (a PDF holding "% cv"): the resume plus a past job the resume leaves out. Past, so the flat
+# Current employer and school later tests read stay the same.
+PARSED_CV = {**PARSED_RESUME, "experience": PARSED_RESUME["experience"] + [
+    {"title": "Research Assistant", "company": "Berkeley Lab", "location": "Berkeley", "start": "Jan 2025", "end": "Jun 2025", "bullets": ["Cleaned survey data in R"]}]}
+
+def is_cv_pdf(content):
+    import base64
+    for c in content if isinstance(content, list) else []:
+        if c.get("type") == "document":
+            try:
+                if b"% cv" in base64.b64decode(c["source"]["data"]): return True
+            except Exception:
+                pass
+    return False
 
 def mock_anthropic(route):
     body = json.loads(route.request.post_data or "{}")
@@ -172,7 +186,7 @@ def mock_anthropic(route):
     llm_prompts.append(prompt)
     llm_models.append((prompt[:40], body.get("model")))
     if "Read the attached resume PDF" in prompt:
-        text = json.dumps(PARSED_RESUME) if has_pdf else "{}"
+        text = json.dumps(PARSED_CV if is_cv_pdf(content) else PARSED_RESUME) if has_pdf else "{}"
     elif prompt.startswith("Rewrite the bullets"):
         ids = re.findall(r'"id": ?"([^"]+)"', full)
         text = json.dumps({"entries": [], "notes": [f"kept {len(ids)} entries as they are"]})
@@ -1685,7 +1699,9 @@ def main():
         docs = sw.evaluate("async () => (await chrome.storage.local.get('documents')).documents")
         check(len(docs) == 1 and docs[0]["isDefault"], "uploaded resume is the default document")
         check(bool(prof.get("resumePdf")) and prof["resumePdf"]["name"] == "Aydan_Resume", "the default resume is the profile's resume for autofill uploads")
-        # A CV: its own kind of document, read into profile.cv (the resume's sections stay as they are).
+        # A CV: its own kind of document, read into the shared history unpicked (the profile's entries
+        # stay as they are). Put back after the CV checks, so its extra job doesn't reach later tests.
+        before_cv = app.evaluate(SNAPSHOT_JS)
         app.goto(base + "#documents/cv"); app.wait_for_selector(".doc-card.new")
         check("CVs" in app.inner_text(".docs-top"), "Documents has a CVs tab")
         cv_path = os.path.join(udd, "Aydan_CV.pdf")
@@ -1696,7 +1712,20 @@ def main():
         fc.value.set_files(cv_path)
         app.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('CV read')", timeout=15000)
         prof = app.evaluate(VIEW_JS)
-        check(prof["cv"]["experience"][0]["company"] == "IPick.AI" and prof["experience"][0]["company"] == "IPick.AI", "the CV is read into its own place on the profile")
+        hist = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.experience")
+        cv_cos = [e["company"] for e in prof["cv"]["experience"]]
+        check([e["company"] for e in hist] == ["IPick.AI", "Berkeley Lab"] and cv_cos == ["IPick.AI", "Berkeley Lab"],
+              f"the CV's new job joins the history, the job it shares with the resume isn't added twice ({[e['company'] for e in hist]})")
+        check([e["company"] for e in prof["experience"]] == ["IPick.AI"] and prof["currentCompany"] == "IPick.AI",
+              f"the CV changes no profile's picks ({[e['company'] for e in prof['experience']]})")
+        # Reading the same CV again adds nothing.
+        app.wait_for_selector(".doc-card .default-star"); app.wait_for_timeout(300)
+        app.evaluate("() => { const t = document.querySelector('#toast'); if (t) t.textContent = ''; }")
+        app.locator(".doc-card", has=app.locator(".default-star")).locator(".icon-btn").click()
+        app.click(".menu button:has-text('Read this CV again')")
+        app.wait_for_function("() => document.querySelector('#toast')?.textContent.includes('CV read')", timeout=15000)
+        hist = sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.experience")
+        check(len(hist) == 2 and "already in your history" in app.inner_text("#toast"), f"reading the CV again adds no duplicates ({len(hist)} jobs)")
         # The setting, and a tailored resume built from the CV.
         app.goto(base + "#profile/settings"); app.wait_for_selector(".setting-row:has-text('Tailor from my whole history')")
         app.click(".setting-row:has-text('Tailor from my whole history') label.switch")
@@ -1707,21 +1736,27 @@ def main():
         check(art.get("tailoredMode") == "cv" and "### ML Intern" in (art.get("tailoredText") or ""), f"with it on, the tailored resume is built from the CV ({(r or {}).get('error')})")
         sw.evaluate("""async () => { const { settings } = await chrome.storage.local.get('settings');
             await chrome.storage.local.set({ settings: { ...settings, tailorFromCv: false } }); }""")
-        # Deleting the CV in use when the next one can't be read (no AI key): the deleted CV must not
-        # keep driving tailoring.
+        # Deleting the CV: its entries stay in the history (they're the user's), and the next CV isn't read.
         keys = sw.evaluate("""async () => { const { settings, documents } = await chrome.storage.local.get(['settings', 'documents']);
             await chrome.storage.local.set({ settings: { ...settings, keys: {} },
               documents: [...documents, { id: 'doc-cv2', kind: 'cv', name: 'Old_CV', base64: btoa('%PDF-1.4'), createdAt: 1, isDefault: false }] });
             return settings.keys; }""")
         app.goto(base + "#documents/cv"); app.wait_for_selector(".doc-card .default-star")
         app.locator(".doc-card", has=app.locator(".default-star")).locator(".icon-btn").click()
-        app.once("dialog", lambda d: d.accept())
+        cv_msgs = []
+        parses_before = sum("Read the attached resume" in c for c in llm_calls)
+        app.once("dialog", lambda d: (cv_msgs.append(d.message), d.accept()))
         app.click(".menu button:has-text('Delete')")
         app.wait_for_timeout(800)
         cv_now = app.evaluate(VIEW_JS)["cv"]
-        check(not cv_now.get("experience"), f"deleting the CV in use clears it when the next can't be read ({len(cv_now.get('experience') or [])} entries left)")
+        docs_now = sw.evaluate("async () => (await chrome.storage.local.get('documents')).documents")
+        check(cv_msgs and "stay in your history" in cv_msgs[0], f"deleting a CV says its entries stay ({cv_msgs})")
+        check([e["company"] for e in cv_now.get("experience") or []] == ["IPick.AI", "Berkeley Lab"] and sum("Read the attached resume" in c for c in llm_calls) == parses_before,
+              f"deleting the CV keeps its entries in the history and reads nothing ({len(cv_now.get('experience') or [])} entries)")
+        check(not any(d["kind"] == "cv" and d["id"] != "doc-cv2" for d in docs_now) and any(d["id"] == "doc-cv2" and d["isDefault"] for d in docs_now), "the star moves to the next CV")
         sw.evaluate("""async (keys) => { const { settings, documents } = await chrome.storage.local.get(['settings', 'documents']);
             await chrome.storage.local.set({ settings: { ...settings, keys }, documents: documents.filter((d) => d.kind !== 'cv') }); }""", keys)
+        app.evaluate(RESTORE_JS, before_cv)
         app.goto(base + "#documents")
         app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
         check(app.locator(".doc-grid .doc-card").count() == 2, "your resumes: the New card and the upload")

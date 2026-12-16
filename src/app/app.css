@@ -508,6 +508,8 @@ textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .docs-top .search { min-width: 260px; }
 .docs-top .segmented button { font-size: 0.9375rem; padding: 8px 18px; }
 .doc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px; }
+.doc-group + .doc-group { margin-top: 28px; }
+.doc-group-head { display: flex; align-items: baseline; gap: 10px; font-size: 1rem; margin-bottom: 12px; }
 .doc-card { display: flex; flex-direction: column; gap: 12px; background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; }
 .doc-card.new { cursor: pointer; }
 .paper-btn { position: relative; padding: 0; border: 0; background: none; cursor: pointer; display: block; transition: transform var(--t-press) var(--ease); }

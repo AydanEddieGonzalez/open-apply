@@ -261,19 +261,32 @@ export function mergeResumeIntoHistory(base, profile, parsed = {}, { onlyProfile
   return { base: b, profile: p };
 }
 
+// A CV's sections join the history without any profile picking them: an entry the history already has
+// (matchEntry) stays as it is, so reading the same CV again adds nothing. Its skills join the union.
+// Returns the next base and how many entries were added.
+export function addToHistory(base, sections = {}) {
+  const b = withIds(clone(base));
+  let added = 0;
+  for (const kind of KINDS) {
+    const history = arr(b[kind]).slice();
+    for (const entry of arr(sections[kind])) {
+      if (matchEntry(history, kind, entry)) continue;
+      history.push({ ...clone(entry), id: newId(kind[0]) });
+      added++;
+    }
+    b[kind] = history;
+  }
+  if (arr(sections.skills).length) b.skills = unionSkills(b.skills, sections.skills);
+  return { base: b, added };
+}
+
 // The first read after the update: one profile, "My profile", showing everything the user had.
 export function migrateToProfiles(base = {}, settings = {}, documents = []) {
   const b = withIds(clone(base));
   const picks = Object.fromEntries(KINDS.map((k) => [k, arr(b[k]).map((e) => e.id)]));
   // The CV's entries join the history unpicked; the history's own entry wins on a match.
   const cv = base.cv || {};
-  for (const kind of KINDS) {
-    const history = arr(b[kind]).slice();
-    for (const entry of arr(cv[kind])) {
-      if (!matchEntry(history, kind, entry)) history.push({ ...clone(entry), id: newId(kind[0]) });
-    }
-    b[kind] = history;
-  }
+  for (const kind of KINDS) b[kind] = addToHistory(b, { [kind]: cv[kind] }).base[kind];
   const { companies, ...prefs } = clone(base.preferences || {});
   const resume = arr(documents).find((d) => d?.kind === "resume" && d.isDefault) || arr(documents).find((d) => d?.kind === "resume");
   const profile = {

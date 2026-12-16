@@ -1,15 +1,15 @@
 // Profile: the career hub. Left column is your card and section nav; right column is
 // the section: Profile (resume sections), Personal Info, Job Preferences, or Settings.
 
-import { h, icon, send, toast, modal, menu, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, fileToBase64, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
+import { h, icon, send, toast, modal, menu, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
 import { openFeedbackDialog } from "../feedback-form.js";
-import { store, go, multiProfile } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, removeEntry, resumeDocFor, deleteHistoryEntry, updateProfiles, createProfile, renameProfile, deleteProfile, setActiveProfile, getProfiles, getBase, saveDocuments, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { store, go, multiProfile, reloadProfiles, hasAi } from "../app.js";
+import { saveProfile, updateProfile as saveProfilePatch, removeEntry, resumeDocFor, deleteHistoryEntry, updateProfiles, createProfile, renameProfile, deleteProfile, setActiveProfile, saveDocuments, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { keepSectionIds } from "../../lib/profiles.js";
 import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
 import { companyFromLink, followCompany, followedLabel, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
-import { uploadDocument, importResume, providerName, pickFile } from "./documents.js";
+import { uploadDocument, importResume, providerName, uploadResumeFor } from "./documents.js";
 import { startTour } from "../guide-ui.js";
 import { localAiBox } from "../local-ai-ui.js";
 import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
@@ -37,15 +37,10 @@ async function updateProfile(patch, msg = "Saved.") {
 
 // The profiles list and the history as stored now: the page reads picks, wording, and the history
 // from them, and the storage listener that also reloads them may not have run before the redraw.
-async function reloadProfiles({ view = false } = {}) {
-  [store.profiles, store.base] = await Promise.all([getProfiles(), getBase()]);
-  if (view) store.profile = await getProfile();
-}
 
 const activeProfile = () => store.profiles?.list?.find((p) => p.id === store.profile?.profileId) || null;
 const shownName = () => store.profile?.profileName || activeProfile()?.name || "this profile";
 const sharedNote = () => (multiProfile() ? h("p", { class: "shared-note muted small" }, icon("user", "sm"), "Shared by all profiles") : null);
-const hasAi = () => !!store.settings.keys?.[store.settings.provider] || store.aiLocal?.state === "available";
 
 export async function render(ctx, params) {
   const section = SECTIONS.some((s) => s[0] === params[0]) ? params[0] : "profile";
@@ -195,37 +190,6 @@ function newProfileDialog(ctx) {
     h("div", { class: "choice-list" }, upload, copy)
   ), [{ label: "Cancel" }]);
   setTimeout(() => input.focus(), 0);
-}
-
-// Picks a resume PDF and reads it into a profile: profileId's (the one shown), or a new one named
-// newProfileName, which then becomes the one shown. The PDF becomes that profile's resume; other
-// profiles' resumes stay as they are. Returns false when nothing was read.
-async function uploadResumeFor({ profileId, newProfileName }) {
-  if (!hasAi()) return toast("Reading a resume needs an AI key, or Chrome's built-in AI. Add one in Settings.", "err", 6000), false;
-  const file = await pickFile();
-  if (!file) return false;
-  if (file.type !== "application/pdf") return toast("Upload a PDF file.", "err"), false;
-  const base64 = await fileToBase64(file);
-  const name = file.name.replace(/\.pdf$/i, "");
-  toast("Reading your resume…", "", 60000);
-  let view, madeBy;
-  try {
-    ({ madeBy, ...view } = await send("parseResume", { base64, name, profileId, newProfileName }));
-  } catch (e) {
-    toast(e.message, "err");
-    return false;
-  }
-  const pid = view.profileId;
-  const doc = { id: "doc-" + Date.now().toString(36), kind: "resume", name, base64, createdAt: Date.now(), isDefault: true, profileId: pid, text: view.resumeText };
-  const docs = (await getDocuments()).map((d) => (d.kind === "resume" && d.profileId === pid ? { ...d, isDefault: false } : d));
-  store.documents = [doc, ...docs];
-  await saveDocuments(store.documents); // makes it this profile's resume (resumeDocId)
-  if (newProfileName) await setActiveProfile(pid);
-  await reloadProfiles({ view: true });
-  const n = (k) => store.profile[k]?.length || 0;
-  const local = madeBy === "chrome" ? " Read with Chrome's built-in AI, which is less accurate than an API key: check your profile." : "";
-  toast(`${newProfileName ? `Made "${newProfileName}"` : "Read your resume"}: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("education")} school${n("education") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}.${local}`, "ok", local ? 9000 : 5000);
-  return true;
 }
 
 function aiCard(ctx) {

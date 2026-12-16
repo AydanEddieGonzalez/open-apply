@@ -75,6 +75,13 @@ export const streak = () => computeStreak(store.activity, store.tracker.map((a) 
 // More than one profile: the views show profile tags, filters, and pickers.
 export const multiProfile = () => (store.profiles?.list?.length || 0) > 1;
 export const profileName = (id) => store.profiles?.list?.find((p) => p.id === id)?.name || "";
+// The profiles and the base read again, and with view the profile shown too (after a change to them).
+export async function reloadProfiles({ view = false } = {}) {
+  [store.profiles, store.base] = await Promise.all([getProfiles(), getBase()]);
+  if (view) store.profile = await getProfile();
+}
+// AI is there: a key for the chosen provider, or Chrome's built-in model.
+export const hasAi = () => !!store.settings.keys?.[store.settings.provider] || store.aiLocal?.state === "available";
 // The preferences Matches, Jobs, and Add best matches search with: every profile's (a job fits when
 // any profile's do, ranked by its best), or with one profile exactly what it has always been.
 export const searchPrefs = () => (multiProfile() ? prefsList(store.profiles) : store.profile?.preferences || {});

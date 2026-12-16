@@ -368,3 +368,26 @@ test("other sections: a save keeps each section's id, by heading, else by positi
   assert.equal(res.base.other.length, 3, "only the new section is added");
   assert.equal(res.base.other.find((s) => s.id === "o-1").heading, "Honors");
 });
+
+test("addToHistory: a CV adds only what the history lacks, unpicked; reading it again adds nothing", () => {
+  const { base } = fixture();
+  const cv = {
+    experience: [
+      { title: "data analyst", company: "ACME", start: "", end: "", bullets: ["Other wording"] },
+      { title: "Research Assistant", company: "Lab", start: "2023", end: "2024", bullets: ["Ran studies"] },
+    ],
+    projects: [{ name: "Ranker", tech: "PyTorch", bullets: [] }],
+    skills: [{ label: "Tools", items: ["Docker", "python"] }],
+  };
+  const once = P.addToHistory(base, cv);
+  assert.equal(once.added, 2);
+  assert.equal(once.base.experience.length, 3);
+  // The history's own entry wins on a match.
+  assert.deepEqual(once.base.experience[0], base.experience[0]);
+  assert.ok(once.base.experience[2].id && once.base.experience[2].company === "Lab");
+  assert.ok(once.base.skills.flatMap((g) => g.items).includes("Docker"));
+  assert.equal(once.base.skills.flatMap((g) => g.items).filter((s) => s.toLowerCase() === "python").length, 1);
+  const twice = P.addToHistory(once.base, cv);
+  assert.equal(twice.added, 0);
+  assert.deepEqual(twice.base, once.base);
+});

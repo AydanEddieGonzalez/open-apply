@@ -2,9 +2,10 @@
 // card per job holding the resume and cover letter OpenApply made for it.
 
 import { h, icon, send, toast, menu, modal, field, timeAgo, companyLogo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
-import { store } from "../app.js";
-import { saveDocuments, updateProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
+import { store, multiProfile, profileName, reloadProfiles, hasAi } from "../app.js";
+import { saveDocuments, updateBase, getDocuments, setActiveProfile, resumeDocFor, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
 import { sectionsFromParsed, profileToResumeText } from "../../lib/resume.js";
+import { addToHistory } from "../../lib/profiles.js";
 import { segmented } from "./job-detail.js";
 
 const state = { kind: "resume", q: "" };
@@ -29,7 +30,10 @@ async function tailoredJobs() {
   return jobs.sort((a, b) => b.at - a.at);
 }
 
-// Ask the AI to read a resume PDF and fill the profile's resume sections.
+// The profile a resume document belongs to: its own (if that profile is still there), else the one shown.
+const profileOf = (doc) => (doc?.profileId && store.profiles?.list?.some((p) => p.id === doc.profileId) ? doc.profileId : store.profile?.profileId);
+
+// Ask the AI to read a resume PDF and fill its profile's resume sections.
 export async function importResume(doc) {
   const s = store.settings;
   if (!s.keys[s.provider] && store.aiLocal?.state !== "available") {
@@ -42,8 +46,9 @@ export async function importResume(doc) {
   toast("Reading your resume and filling your profile…", "", 60000);
   // Read into the profile shown (background mergeResume): entries already in the history are updated,
   // never added twice.
-  const { madeBy, ...profile } = await send("parseResume", { base64: doc.base64, name: doc.name, profileId: store.profile?.profileId });
-  store.profile = profile;
+  const { madeBy, ...profile } = await send("parseResume", { base64: doc.base64, name: doc.name, profileId: profileOf(doc) });
+  // The view returned is the document's profile, which may not be the one shown.
+  await reloadProfiles({ view: true });
   // Keep the extracted text with the document for its thumbnail.
   store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, text: profile.resumeText, pendingImport: false } : d));
   await saveDocuments(store.documents);
@@ -81,6 +86,8 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
     createdAt: Date.now(),
     isDefault,
   };
+  // A resume belongs to the profile shown (its default resume when isDefault).
+  if (kind === "resume" && store.profile?.profileId) doc.profileId = store.profile.profileId;
   const others = isDefault ? store.documents.map((d) => (d.kind === kind ? { ...d, isDefault: false } : d)) : store.documents;
   store.documents = [doc, ...others];
   await saveDocuments(store.documents);
@@ -95,23 +102,104 @@ export async function uploadDocument(kind, { autoImport = true, makeDefault = fa
   return doc;
 }
 
-// Reads a CV PDF with the user's AI provider into profile.cv (the resume's sections are untouched).
-export async function importCv(doc) {
-  const s = store.settings;
-  if (!s.keys[s.provider] && store.aiLocal?.state !== "available") {
-    toast("CV saved. Add your AI key, or turn on Chrome's built-in AI, in Settings, then use Use this CV to read it.", "", 6000);
+// Resumes from Documents: with one profile, uploadDocument as always. With more, the user says whose
+// it is first: the profile shown (the default) or a new profile made from it.
+export function uploadResume() {
+  if (!multiProfile()) return uploadDocument("resume");
+  return new Promise((resolve) => {
+    let done = false;
+    const shown = store.profile?.profileName || profileName(store.profile?.profileId) || "this profile";
+    const input = h("input", { placeholder: "e.g. Data Science", maxlength: 60, "aria-label": "New profile name" });
+    const use = h("button", { class: "choice-btn", "data-choice": "use" },
+      h("strong", {}, `Use for ${shown}`),
+      h("span", { class: "muted small" }, "It becomes this profile's resume and fills its entries."));
+    const make = h("button", { class: "choice-btn", "data-choice": "new" },
+      h("strong", {}, "New profile from this resume"),
+      h("span", { class: "muted small" }, "Name it below. Jobs already in your history aren't added twice."));
+    // Both choices are off while one runs, so a second press can't read the resume twice. Nothing is
+    // awaited before uploadResumeFor's file picker: Chrome only opens it during the click.
+    const run = async (args) => {
+      if (use.disabled) return;
+      use.disabled = make.disabled = true;
+      try {
+        if (await uploadResumeFor(args)) {
+          done = true;
+          d.close();
+        }
+      } finally {
+        use.disabled = make.disabled = false;
+      }
+    };
+    use.onclick = () => run({ profileId: store.profile?.profileId });
+    make.onclick = () => {
+      const name = input.value.trim();
+      if (!name) {
+        toast("Give the new profile a name first.", "err");
+        input.focus();
+        return;
+      }
+      run({ newProfileName: name });
+    };
+    const d = modal("Upload a resume", h("div", { class: "stack" },
+      h("div", { class: "choice-list" }, use, make),
+      field("New profile name", input)
+    ), [{ label: "Cancel" }]);
+    d.addEventListener("close", () => resolve(done));
+  });
+}
+
+// Picks a resume PDF and reads it into a profile: profileId's, or a new one named newProfileName, which
+// then becomes the one shown. The PDF becomes that profile's resume (its default); other profiles'
+// resumes stay as they are. Returns false when nothing was read. Documents and the Career hub share it.
+export async function uploadResumeFor({ profileId, newProfileName }) {
+  if (!hasAi()) return toast("Reading a resume needs an AI key, or Chrome's built-in AI. Add one in Settings.", "err", 6000), false;
+  const file = await pickFile();
+  if (!file) return false;
+  if (file.type !== "application/pdf") return toast("Upload a PDF file.", "err"), false;
+  const base64 = await fileToBase64(file);
+  const name = file.name.replace(/\.pdf$/i, "");
+  toast("Reading your resume…", "", 60000);
+  let view, madeBy;
+  try {
+    ({ madeBy, ...view } = await send("parseResume", { base64, name, profileId, newProfileName }));
+  } catch (e) {
+    toast(e.message, "err");
+    return false;
+  }
+  const pid = view.profileId;
+  const doc = { id: "doc-" + Date.now().toString(36), kind: "resume", name, base64, createdAt: Date.now(), isDefault: true, profileId: pid, text: view.resumeText };
+  const docs = (await getDocuments()).map((d) => (d.kind === "resume" && d.profileId === pid ? { ...d, isDefault: false } : d));
+  store.documents = [doc, ...docs];
+  await saveDocuments(store.documents); // makes it this profile's resume (resumeDocId)
+  if (newProfileName) await setActiveProfile(pid);
+  await reloadProfiles({ view: true });
+  const n = (k) => view[k]?.length || 0;
+  const local = madeBy === "chrome" ? " Read with Chrome's built-in AI, which is less accurate than an API key: check your profile." : "";
+  toast(`${newProfileName ? `Made "${newProfileName}"` : "Read your resume"}: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("education")} school${n("education") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}.${local}`, "ok", local ? 9000 : 5000);
+  return true;
+}
+
+// Reads a CV PDF with the user's AI provider into the shared history: entries the history doesn't have
+// yet are added, none picked by any profile (each profile's entries stay as they are). Reading the same
+// CV again adds nothing. Returns the CV's text for its thumbnail (markCvInUse saves it), or false.
+async function importCv(doc) {
+  if (!hasAi()) {
+    toast("CV saved. Add your AI key, or turn on Chrome's built-in AI, in Settings, then use Read into my history.", "", 6000);
     return false;
   }
   toast("Reading your CV…", "", 60000);
   const parsed = await send("parseResume", { base64: doc.base64, name: doc.name });
   const cv = sectionsFromParsed(parsed);
-  const profile = await updateProfile((latest) => ({ ...latest, cv }));
-  store.profile = profile;
-  store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, text: profileToResumeText({ ...profile, ...cv }) } : d));
-  await saveDocuments(store.documents);
-  const n = (k) => cv[k]?.length || 0;
-  toast(`CV read: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}. Turn on "Tailor from my whole history" in Settings to build resumes from it.`, "ok", 7000);
-  return true;
+  let added = 0;
+  await updateBase((base) => {
+    const out = addToHistory(base, cv);
+    added = out.added;
+    return out.base;
+  });
+  await reloadProfiles({ view: true });
+  const what = added ? `${added} new entr${added === 1 ? "y" : "ies"} added to your history` : "everything in it was already in your history";
+  toast(`CV read: ${what}. Turn on "Tailor from my whole history" in Settings to build resumes from it.`, "ok", 7000);
+  return profileToResumeText({ ...store.profile, ...cv });
 }
 
 export const providerName = () => ({ anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini" })[store.settings.provider] || store.settings.provider;
@@ -154,18 +242,18 @@ export async function render(ctx, params) {
   };
 
   // Your uploads: the "New" card, then each upload (paper thumbnails).
-  const grid = h("div", { class: "doc-grid" });
   const uploadsBody = h("div", {});
+  const add = () => (isResume ? uploadResume() : uploadDocument(state.kind)).then((d) => d && ctx.refresh());
   const drawUploads = () => {
     const shown = uploads.filter((d) => matches(d.name));
-    grid.replaceChildren(
-      h("button", { class: "doc-card new", "data-tour": isResume ? "new-resume" : null, onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) },
-        h("div", { class: "paper new" }, icon("plus", "xxl")),
-        h("div", { class: "doc-name" }, { resume: "New resume", cover: "New cover letter", cv: "New CV" }[state.kind])
-      ),
-      ...shown.map((d) => docCard(d, ctx))
+    const newCard = h("button", { class: "doc-card new", "data-tour": isResume ? "new-resume" : null, onclick: add },
+      h("div", { class: "paper new" }, icon("plus", "xxl")),
+      h("div", { class: "doc-name" }, { resume: "New resume", cover: "New cover letter", cv: "New CV" }[state.kind])
     );
-    uploadsBody.replaceChildren(state.q.trim() && !shown.length && uploads.length ? h("p", { class: "muted" }, "None of your uploads match your search.") : grid);
+    if (state.q.trim() && !shown.length && uploads.length) return uploadsBody.replaceChildren(h("p", { class: "muted" }, "None of your uploads match your search."));
+    // With 2+ profiles, resumes show under the profile they belong to.
+    if (isResume && multiProfile()) return uploadsBody.replaceChildren(...resumeGroups(shown, newCard, ctx));
+    uploadsBody.replaceChildren(h("div", { class: "doc-grid" }, newCard, ...shown.map((d) => docCard(d, ctx))));
   };
 
   // Tailored for jobs: one card per job with its tailored resume and cover letter.
@@ -197,7 +285,7 @@ export async function render(ctx, params) {
       segmented(["Resumes", "Cover letters", "CVs"], kindIndex, (i) => {
         ctx.go(["#documents", "#documents/cover", "#documents/cv"][i]);
       }, { from: segFrom }),
-      h("button", { class: "btn", onclick: () => uploadDocument(state.kind).then((d) => d && ctx.refresh()) }, icon("plus", "sm"), "Add")
+      h("button", { class: "btn", onclick: add }, icon("plus", "sm"), "Add")
     ),
     h("section", { class: "docs-sec", "aria-labelledby": "docs-yours" },
       h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-yours" }, { resume: "Your resumes", cover: "Your cover letters", cv: "Your CV" }[state.kind])),
@@ -209,6 +297,23 @@ export async function render(ctx, params) {
       tailoredBody
     )
   );
+}
+
+// Resumes grouped by profile, the one shown first (it holds the New card even with no resume yet).
+// Resumes from before profiles serve every profile without its own; a deleted profile's stay unused.
+function resumeGroups(docs, newCard, ctx) {
+  const shownId = store.profile?.profileId;
+  const list = [...store.profiles.list].sort((a, b) => (b.id === shownId) - (a.id === shownId));
+  const ids = new Set(list.map((p) => p.id));
+  const groups = list.map((p) => ({ id: p.id, title: p.name, docs: docs.filter((d) => d.profileId === p.id) }));
+  groups.push({ title: "Older uploads", note: "Used by any profile without its own resume.", docs: docs.filter((d) => !d.profileId) });
+  groups.push({ title: "Not on a profile", note: "Its profile was deleted.", docs: docs.filter((d) => d.profileId && !ids.has(d.profileId)) });
+  return groups
+    .filter((g) => g.docs.length || g.id === shownId)
+    .map((g) => h("div", { class: "doc-group" },
+      h("h3", { class: "doc-group-head" }, g.title, g.note ? h("span", { class: "muted small" }, g.note) : null),
+      h("div", { class: "doc-grid" }, g.id === shownId ? newCard : null, ...g.docs.map((d) => docCard(d, ctx)))
+    ));
 }
 
 // One job's tailored documents: which job (logo, company, title), a button per file, and actions.
@@ -247,7 +352,9 @@ function tailoredCard(j, ctx) {
 }
 
 function docCard(d, ctx) {
-  const text = d.text || (d.isDefault && d.kind === "resume" ? store.profile.resumeText : "");
+  // No text of its own: the resume of the profile shown borrows that profile's resume text.
+  const shownProfile = store.profiles?.list?.find((p) => p.id === store.profile?.profileId);
+  const text = d.text || (d.kind === "resume" && resumeDocFor(store.documents, shownProfile)?.id === d.id ? store.profile.resumeText : "");
   const more = h("button", { class: "icon-btn", "aria-label": `Actions for ${d.name}` }, icon("kebab"));
   const items = [
     { label: "Preview", onClick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
@@ -255,14 +362,14 @@ function docCard(d, ctx) {
   ];
   if (d.kind === "resume" && !d.isDefault) items.push({ label: "Set as default", onClick: () => setDefault(d, ctx) });
   if (d.kind === "resume") items.push({ label: "Fill profile from this resume", onClick: () => importResume(d).then(() => ctx.refresh()).catch((e) => toast(e.message, "err")) });
-  if (d.kind === "cv") items.push({ label: d.isDefault ? "Read this CV again" : "Use this CV", onClick: () => useCv(d, ctx) });
+  if (d.kind === "cv") items.push({ label: d.isDefault ? "Read this CV again" : "Read into my history", onClick: () => useCv(d, ctx) });
   items.push({ label: "Rename", onClick: () => rename(d, ctx) });
   items.push({ label: "Delete", danger: true, onClick: () => remove(d, ctx) });
   more.onclick = () => menu(more, items);
   return h("div", { class: "doc-card" },
     h("button", { class: "paper-btn", "aria-label": `Preview ${d.name}`, onclick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
       paper(text, d.kind),
-      d.isDefault ? h("span", { class: "default-star", title: d.kind === "cv" ? "The CV in use" : "Default resume" }, icon("star", "sm")) : null
+      d.isDefault ? h("span", { class: "default-star", title: d.kind === "cv" ? "The CV read last" : multiProfile() ? "This profile's resume" : "Default resume" }, icon("star", "sm")) : null
     ),
     h("div", { class: "doc-foot" },
       h("div", { class: "grow" }, h("div", { class: "doc-name" }, d.name), h("div", { class: "muted small" }, [timeAgo(d.createdAt), "PDF"].filter(Boolean).join(" · "))),
@@ -271,25 +378,27 @@ function docCard(d, ctx) {
   );
 }
 
-// The CV tailoring reads: this one (the others stay stored).
+// Reads this CV into the history (the others' entries stay there too).
 async function useCv(d, ctx) {
   await markCvInUse(d);
   ctx.refresh();
 }
 
-// Reads the CV, and only when that worked makes it the one in use (the star).
+// Reads the CV, and only when that worked gives it the star (the CV read last).
 async function markCvInUse(d) {
-  const ok = await importCv(d).catch((e) => (toast(e.message, "err"), false));
-  if (!ok) return false;
-  store.documents = store.documents.map((x) => (x.kind === "cv" ? { ...x, isDefault: x.id === d.id } : x));
+  const text = await importCv(d).catch((e) => (toast(e.message, "err"), false));
+  if (text === false) return false;
+  // One write for the text and the star: a second could be undone by the page's reload of the first.
+  store.documents = store.documents.map((x) => (x.kind === "cv" ? { ...x, isDefault: x.id === d.id, ...(x.id === d.id ? { text } : {}) } : x));
   await saveDocuments(store.documents);
   return true;
 }
 
-const EMPTY_CV = { education: [], experience: [], projects: [], skills: [], other: [] };
+// Resumes in the same group: one profile's, or the ones from before profiles. Each group has its own default.
+const sameGroup = (a, b) => (a.profileId || "") === (b.profileId || "");
 
 async function setDefault(d, ctx) {
-  store.documents = store.documents.map((x) => (x.kind === "resume" ? { ...x, isDefault: x.id === d.id } : x));
+  store.documents = store.documents.map((x) => (x.kind === "resume" && sameGroup(x, d) ? { ...x, isDefault: x.id === d.id } : x));
   await saveDocuments(store.documents);
   toast("Default resume updated.");
   // The profile follows the default resume, so tailoring starts from the same resume autofill uploads.
@@ -313,26 +422,20 @@ function rename(d, ctx) {
   ]);
 }
 
+// A CV's entries were read into the shared history, so deleting the PDF leaves them there (they're
+// removed from the Career hub). The star moves to the next document of its kind (a resume's, within
+// its profile), without reading anything.
 async function remove(d, ctx) {
-  if (!confirm(`Delete "${d.name}"?`)) return;
+  const cv = d.kind === "cv";
+  if (!confirm(cv ? `Delete "${d.name}"? Its entries stay in your history.` : `Delete "${d.name}"?`)) return;
   let docs = store.documents.filter((x) => x.id !== d.id);
   if (d.isDefault) {
-    const next = docs.find((x) => x.kind === d.kind);
+    const next = docs.find((x) => x.kind === d.kind && (d.kind !== "resume" || sameGroup(x, d)));
     if (next) docs = docs.map((x) => (x.id === next.id ? { ...x, isDefault: true } : x));
   }
   store.documents = docs;
   await saveDocuments(docs);
-  toast("Deleted.");
-  // The CV in use was deleted: the next one is read instead, or the profile's CV is cleared.
-  // The CV in use was deleted: its sections go first, then the next CV is read if there is one (if
-  // that fails, there's simply no CV, never the deleted one).
-  if (d.kind === "cv" && d.isDefault) {
-    store.profile = await updateProfile((latest) => ({ ...latest, cv: EMPTY_CV }));
-    store.documents = store.documents.map((x) => (x.kind === "cv" ? { ...x, isDefault: false } : x));
-    await saveDocuments(store.documents);
-    const next = store.documents.find((x) => x.kind === "cv");
-    if (next) await markCvInUse(next);
-  }
+  toast(cv ? "Deleted. Its entries stay in your history." : "Deleted.");
   ctx.refresh();
 }
 
