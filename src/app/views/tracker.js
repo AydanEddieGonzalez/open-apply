@@ -1,16 +1,23 @@
 // Tracker: every job you saved or applied to. Three views of the same list (Board by stage, List,
 // and Flow: where applications went), a pipeline summary on top, and a drawer per job with notes.
 
-import { h, icon, companyLogo, fmtDate, timeAgo, send, toast, modal, field, tempObjectUrl, pageTitle, downloadBase64, checkEmailButton } from "../ui.js";
+import { h, icon, companyLogo, fmtDate, timeAgo, send, toast, modal, field, tempObjectUrl, pageTitle, downloadBase64, checkEmailButton, menu } from "../ui.js";
 import { trackerCsv, CSV_BOM } from "../../lib/csv.js";
-import { store } from "../app.js";
+import { store, multiProfile, profileName } from "../app.js";
 import { slug } from "./home.js";
 import { STAGES, pipelineStats, flowData } from "../../lib/tracker.js";
 import { jobKey } from "../../lib/storage.js";
 import { segmented } from "./job-detail.js";
 
 const VIEWS = ["Board", "List", "Flow"];
-const state = { view: "Board", tab: "All", q: "", open: null, showArchived: false, flowTable: false, segFrom: null };
+// profile: "all", or a profile's id (the jobs applied to with it; only with 2+ profiles).
+const state = { view: "Board", tab: "All", q: "", open: null, showArchived: false, flowTable: false, segFrom: null, profile: "all" };
+
+// The profile a job was filled or applied with, as a tag (nothing with one profile).
+function profileTag(a) {
+  const name = multiProfile() ? profileName(a.profileId) : "";
+  return name ? h("span", { class: "profile-tag", title: "Profile used" }, name) : null;
+}
 
 // A job without a scraped title shows its site ("jobs.lever.co"), never the whole link: a long URL
 // has no spaces to wrap at and stretched cards to many lines.
@@ -30,12 +37,15 @@ async function setStatus(url, status, ctx) {
 }
 
 export async function render(ctx, params = []) {
-  const list = store.tracker;
+  if (!multiProfile() || !store.profiles.list.some((p) => p.id === state.profile)) state.profile = "all";
+  const byProfile = () => (state.profile === "all" ? store.tracker : store.tracker.filter((a) => a.profileId === state.profile));
+  let list = byProfile();
   // #tracker/<job link> (the "Application sent" pop-up's Open tracker) opens that job's details once.
   // The link is dropped from the address so later redraws don't reopen a drawer you closed.
   if (params[0]) {
     const want = jobKey(params[0]);
-    const hit = list.find((a) => jobKey(a.url) === want);
+    const hit = store.tracker.find((a) => jobKey(a.url) === want);
+    if (hit && !list.includes(hit)) list = byProfile((state.profile = "all"));
     if (hit) {
       state.open = hit.url;
       state.view = state.view === "Flow" ? "Board" : state.view;
@@ -50,10 +60,21 @@ export async function render(ctx, params = []) {
   }, { from: state.segFrom ?? viewIndex });
   state.segFrom = viewIndex;
 
+  const profileBtn = multiProfile()
+    ? h("button", { class: "btn", "aria-label": "Show jobs for" }, state.profile === "all" ? "All profiles" : profileName(state.profile), icon("down", "sm"))
+    : null;
+  if (profileBtn)
+    profileBtn.onclick = () =>
+      menu(profileBtn, [
+        { label: "All profiles", onClick: () => ((state.profile = "all"), ctx.refresh()) },
+        ...store.profiles.list.map((p) => ({ label: p.name, onClick: () => ((state.profile = p.id), ctx.refresh()) })),
+      ]);
+
   const body = { Board: boardView, List: listView, Flow: flowView }[state.view](list, ctx);
   const page = h("div", { class: "page wide tracker-page" },
     pageTitle("Tracker", "Every job you saved or applied to, and where each one stands.",
       seg,
+      profileBtn,
       checkEmailButton(ctx),
       h("button", { class: "btn", onclick: exportCsv }, "Export CSV"),
       h("button", { class: "btn primary", onclick: () => addJob() }, icon("plus", "sm"), "Add job")
@@ -267,6 +288,7 @@ function boardCard(a, ctx) {
       h("div", { class: "board-card-title", title: a.title || a.url }, titleOf(a)),
       h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")),
       when ? h("div", { class: "muted small" }, `${a.status === "Saved" ? "Saved" : "Updated"} ${timeAgo(when)}`) : null,
+      profileTag(a),
       a.notes ? h("div", { class: "board-card-note" }, icon("pencil", "sm"), a.notes.split("\n")[0].slice(0, 60)) : null,
       aiFlag(a, ctx)
     )
@@ -318,7 +340,7 @@ function listView(list, ctx) {
               STAGES.map((s) => h("option", { value: s }, s)));
             const row = h("tr", { class: "row-link" + (state.open === a.url ? " selected" : "") },
               h("td", {}, h("div", { class: "job-cell" }, companyLogo(a.company || a.title, "sm", { url: a.url, logo: !!a.company }),
-                h("div", {}, h("button", { class: "link strong row-open", "data-url": a.url, onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, titleOf(a)), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")), aiFlag(a, ctx)))),
+                h("div", {}, h("button", { class: "link strong row-open", "data-url": a.url, onclick: (e) => (e.stopPropagation(), openDrawer(a, ctx)) }, titleOf(a)), h("div", { class: "muted small" }, [a.company, a.location].filter(Boolean).join(" · ")), profileTag(a), aiFlag(a, ctx)))),
               h("td", {}, sel),
               h("td", { class: "muted nowrap" }, fmtDate(a.appliedAt || a.updatedAt || a.createdAt)),
               h("td", { class: "num" }, h("button", { class: "icon-btn", title: "Remove", "aria-label": `Remove ${a.title || "job"}`, onclick: (e) => (e.stopPropagation(), remove(a, ctx)) }, icon("trash")))
@@ -589,7 +611,8 @@ function drawer(a, ctx, { animate }) {
     h("dl", { class: "drawer-dates" },
       h("dt", {}, "Saved"), h("dd", {}, fmtDate(a.createdAt) || "–"),
       h("dt", {}, "Applied"), h("dd", {}, fmtDate(a.appliedAt) || "Not yet"),
-      h("dt", {}, "Last update"), h("dd", {}, fmtDate(a.updatedAt) || "–")
+      h("dt", {}, "Last update"), h("dd", {}, fmtDate(a.updatedAt) || "–"),
+      profileTag(a) ? [h("dt", {}, "Profile"), h("dd", {}, profileName(a.profileId))] : null
     ),
     lastCheck(a) ? h("section", { class: "ai-section" }, h("h3", {}, "Checked by AI"), aiDetails(a, ctx)) : null,
     peopleSection(a),

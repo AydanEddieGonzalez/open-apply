@@ -326,6 +326,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .pager.floating .btn:disabled { opacity: 0.4; }
 .pager-hint { font-size: 0.75rem; color: var(--muted); padding: 0 8px 0 4px; }
 .new-tag { display: inline-block; margin-bottom: 8px; padding: 2px 10px; border-radius: 999px; background: var(--info-soft); color: var(--info-ink); font-size: 0.75rem; font-weight: 650; }
+/* The profile that fits a job best (only with 2+ profiles): Matches, Jobs rows, the tracker. */
+.profile-tag { display: inline-block; margin: 0 6px 8px 0; padding: 2px 10px; border-radius: 999px; background: var(--sunken); color: var(--ink); font-size: 0.75rem; font-weight: 600; }
+.job-row .profile-tag, .board-card .profile-tag, .job-cell .profile-tag { margin: 4px 0 0; padding: 1px 8px; }
+.profile-pick { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
 .hint-bar { display: flex; align-items: center; gap: 10px; background: var(--info-soft); color: var(--info-ink); border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; }
 .hint-bar a { margin-left: auto; font-weight: 600; }
 

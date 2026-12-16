@@ -3,9 +3,9 @@
 // Requirements at a glance, Skills (with resume match and tailoring), and AI tools.
 
 import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64, setChildren } from "../ui.js";
-import { store } from "../app.js";
+import { store, multiProfile, profileName, bestFitId } from "../app.js";
 import { localNote } from "../local-ai-ui.js";
-import { jobKey, updateHiddenJobs } from "../../lib/storage.js";
+import { jobKey, updateHiddenJobs, getProfile } from "../../lib/storage.js";
 import { fetchJobDetails, experienceLevel, sponsorshipFromText, degreeRequirement, userDegreeLevel, DEGREE_NAMES } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
 import { quickFit } from "../../lib/fit.js";
@@ -255,18 +255,51 @@ export function renderJobDetail(job, { onHide } = {}) {
       );
       seg.hidden = true;
     }
-    side.replaceChildren(...sidebar(job, text));
+    await drawSide(side, job, text);
   })().catch(() => {});
 
   return el;
 }
 
-function sidebar(job, text) {
-  const profile = store.profile;
-  // One request for this job's saved resume, letter, and fit score, shared by the parts below.
+// The sidebar, read with the job's profile. With one profile that's the profile, as always. With 2+
+// it's the job's own choice (saved on the job), else its best fit, and "Profile: <name>" changes it
+// (setJobProfile: tailoring, letters, autofill, and the fit score then use it too).
+async function drawSide(side, job, text) {
+  if (!multiProfile()) return side.replaceChildren(...sidebar(job, text));
   const artifacts = send("getArtifacts", { url: job.url });
   artifacts.catch(() => {});
-  const out = [fitSection(job, text, artifacts)].filter(Boolean);
+  const art = await artifacts.catch(() => ({}));
+  const known = (id) => store.profiles.list.some((p) => p.id === id);
+  const id = known(art?.profileId) ? art.profileId : bestFitId(job);
+  const profile = await getProfile({ profileId: id }).catch(() => store.profile);
+  side.replaceChildren(profilePicker(side, job, text, profile.profileId || id), ...sidebar(job, text, { profile, artifacts }));
+}
+
+function profilePicker(side, job, text, id) {
+  const btn = h("button", { class: "sort-btn", "aria-label": "Profile for this job" }, `Profile: ${profileName(id) || "Best fit"}`, icon("down", "sm"));
+  btn.onclick = () =>
+    menu(btn, store.profiles.list.map((p) => ({
+      label: p.name,
+      onClick: async () => {
+        if (p.id === id) return;
+        try {
+          await send("setJobProfile", { url: job.url, profileId: p.id });
+          await drawSide(side, job, text);
+        } catch (e) {
+          toast(e.message, "err");
+        }
+      },
+    })));
+  return h("div", { class: "profile-pick" }, btn);
+}
+
+function sidebar(job, text, { profile = store.profile, artifacts = null } = {}) {
+  // One request for this job's saved resume, letter, and fit score, shared by the parts below.
+  if (!artifacts) {
+    artifacts = send("getArtifacts", { url: job.url });
+    artifacts.catch(() => {});
+  }
+  const out = [fitSection(job, text, artifacts, profile)].filter(Boolean);
 
   // Requirements at a Glance
   const level = experienceLevel(job);
@@ -391,8 +424,7 @@ function showTailored(box, art, job) {
 // The AI call waits for a short dwell so flicking through Matches doesn't spend a call per job.
 const FIT_DWELL_MS = 900;
 
-function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url })) {
-  const profile = store.profile;
+function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url }), profile = store.profile) {
   const s = store.settings;
   const box = h("div", { class: "fit-box", "aria-live": "polite" });
   const sec = h("section", { class: "side-sec" }, h("h2", {}, "Your fit"), box);

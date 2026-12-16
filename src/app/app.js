@@ -1,9 +1,10 @@
 // OpenApply dashboard: Home, Matches, Jobs, Autopilot, Tracker, Documents, Profile.
 // Hash router; each view module exports render(ctx, params) -> Node.
 
-import { getSettings, getProfile, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, getGuide, getAiLocal, computeStreak } from "../lib/storage.js";
+import { getSettings, getProfile, getProfiles, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, getGuide, getAiLocal, computeStreak } from "../lib/storage.js";
 import { refreshAiLocal } from "./local-ai-ui.js";
 import { loadJobs } from "../lib/jobs.js";
+import { prefsList, profileForJob } from "../lib/profiles.js";
 import { h, icon, logoMark, initials, menu, send } from "./ui.js";
 
 const VIEWS = {
@@ -30,6 +31,7 @@ const NAV = [
 export const store = {
   settings: null,
   profile: null,
+  profiles: { active: null, list: [] }, // every profile ({ active, list }); tags and filters show with 2+
   tracker: [],
   queue: null,
   documents: [],
@@ -42,9 +44,10 @@ export const store = {
 };
 
 async function loadAll() {
-  [store.settings, store.profile, store.tracker, store.queue, store.documents, store.activity, store.hidden, store.guide, store.aiLocal] = await Promise.all([
+  [store.settings, store.profile, store.profiles, store.tracker, store.queue, store.documents, store.activity, store.hidden, store.guide, store.aiLocal] = await Promise.all([
     getSettings(),
     getProfile(),
+    getProfiles(),
     getTracker(),
     getQueue(),
     getDocuments(),
@@ -66,6 +69,20 @@ export function jobs({ force = false } = {}) {
 
 // Every application counts toward its day, whatever stage it has moved on to since.
 export const streak = () => computeStreak(store.activity, store.tracker.map((a) => a.appliedAt));
+
+// More than one profile: the views show profile tags, filters, and pickers.
+export const multiProfile = () => (store.profiles?.list?.length || 0) > 1;
+export const profileName = (id) => store.profiles?.list?.find((p) => p.id === id)?.name || "";
+// The preferences Matches, Jobs, and Add best matches search with: every profile's (a job fits when
+// any profile's do, ranked by its best), or with one profile exactly what it has always been.
+export const searchPrefs = () => (multiProfile() ? prefsList(store.profiles) : store.profile?.preferences || {});
+// The id of the profile that fits a job best ("" with one profile: no tags then).
+export const bestFitId = (job) => (multiProfile() ? profileForJob(job, store.profiles) || "" : "");
+// A profile tag for a job: its best fit's name, or null with one profile.
+export function fitTag(job) {
+  const name = profileName(bestFitId(job));
+  return name ? h("span", { class: "profile-tag", title: "The profile that fits this job best" }, name) : null;
+}
 
 export const trackerEntry = (url, jobKeyFn) => store.tracker.find((a) => jobKeyFn(a.url) === jobKeyFn(url));
 
@@ -175,7 +192,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   const keys = Object.keys(changes);
   if (keys.includes("settings")) store.settings = await getSettings();
   // The view is made from the base (profile), the profiles, and the resume documents.
-  if (keys.some((k) => ["profile", "profiles", "documents"].includes(k))) store.profile = await getProfile();
+  if (keys.some((k) => ["profile", "profiles", "documents"].includes(k))) {
+    [store.profile, store.profiles] = await Promise.all([getProfile(), getProfiles()]);
+  }
   if (keys.includes("tracker")) store.tracker = await getTracker();
   if (keys.includes("queue")) store.queue = await getQueue();
   if (keys.includes("documents")) store.documents = await getDocuments();

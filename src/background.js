@@ -1058,8 +1058,12 @@ const handlers = {
   },
   // urls: plain links; items: [{ url, title, company }] when the dashboard already knows the job.
   // Jobs already applied to (in the tracker) are left out; alreadyApplied counts them.
+  // An item may carry profileId (Add best matches: the profile it was scored with), shown on its row
+  // until Start sets the run's choice (queueStart), as for any tag not picked by hand.
   async queueSet({ urls = [], items = [] }) {
-    const applied = appliedMatcher(await getTracker(), jobKey);
+    const [tracker, profiles] = await Promise.all([getTracker(), getProfiles()]);
+    const applied = appliedMatcher(tracker, jobKey);
+    const known = (id) => !!id && profiles.list.some((p) => p.id === id);
     let alreadyApplied = 0;
     const queue = await updateQueue((q) => {
       // By job key: the same posting with tracking params, or under both Greenhouse hosts, goes in once.
@@ -1073,7 +1077,7 @@ const handlers = {
           continue;
         }
         existing.add(key);
-        q.items.push({ url: it.url, title: it.title, company: it.company, status: "pending" });
+        q.items.push({ url: it.url, title: it.title, company: it.company, status: "pending", ...(known(it.profileId) ? { profileId: it.profileId } : {}) });
       }
     });
     broadcast({ type: "queueChanged" });

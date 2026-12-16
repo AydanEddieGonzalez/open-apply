@@ -50,3 +50,11 @@ test("candidates leave out jobs above your degree level", () => {
   assert.deepEqual(candidates({ jobs, degreeLevel: 2 }).map((j) => j.id), ["2"]);
   assert.equal(candidates({ jobs, degreeLevel: null }).length, 2);
 });
+
+test("candidates with several profiles keep a job only the second profile matches", () => {
+  const a = { jobTypes: ["Full-time"] };
+  const b = { jobTypes: ["Internship"], categories: ["Data Science"] };
+  const jobs = [job("1", { title: "Data Science Intern", category: "Data Science" }), job("2", { type: "Part-time" })];
+  assert.deepEqual(candidates({ jobs, prefs: [a, b] }).map((j) => j.id), ["1"]);
+  assert.equal(candidates({ jobs, prefs: a }).length, 0, "the first profile alone doesn't match it");
+});

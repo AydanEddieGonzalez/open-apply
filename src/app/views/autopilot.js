@@ -2,8 +2,8 @@
 // (unless the user turned on auto-submit).
 
 import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle, modal } from "../ui.js";
-import { store, jobs as loadJobs } from "../app.js";
-import { jobKey, updateSettings } from "../../lib/storage.js";
+import { store, jobs as loadJobs, multiProfile, searchPrefs, bestFitId, fitTag } from "../app.js";
+import { jobKey, updateSettings, getProfile } from "../../lib/storage.js";
 import { fetchJobDetails, degreeFits, userDegreeLevel } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
 import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
@@ -186,13 +186,21 @@ function bestMatchesDialog() {
     try {
       status.textContent = "Loading your matches…";
       const cache = await loadJobs();
-      const pool = candidates({ jobs: cache?.jobs || [], tracker: store.tracker, hidden: store.hidden, queue: store.queue?.items || [], prefs: profile.preferences || {}, limit: poolSize(pick.n), degreeLevel: userDegreeLevel(profile) });
+      const pool = candidates({ jobs: cache?.jobs || [], tracker: store.tracker, hidden: store.hidden, queue: store.queue?.items || [], prefs: searchPrefs(), limit: poolSize(pick.n), degreeLevel: userDegreeLevel(profile) });
       if (!pool.length) return (status.textContent = "No new matches to add. Check your job preferences, or refresh jobs in Settings.");
       let done = 0;
       const scored = [];
       status.textContent = `Scoring ${pool.length} jobs…`;
+      // With 2+ profiles each job is scored with its best-fit profile's view, and queued with it.
+      const views = new Map();
+      const viewOf = (id) => {
+        if (!views.has(id)) views.set(id, getProfile({ profileId: id }).catch(() => profile));
+        return views.get(id);
+      };
       await inBatches(pool, 6, async (job) => {
-        scored.push(await scoreJob(job, profile));
+        const profileId = multiProfile() ? bestFitId(job) : "";
+        const s = await scoreJob(job, profileId ? await viewOf(profileId) : profile);
+        scored.push(profileId ? { ...s, profileId } : s);
         status.textContent = `Scoring ${pool.length} jobs… ${++done} done`;
       });
       picks = pickBest(scored, pick);
@@ -209,7 +217,7 @@ function bestMatchesDialog() {
           h("input", { type: "checkbox", id: `ap-pick-${i}`, checked: true, onchange: (e) => ((p.off = !e.target.checked), sync()) }),
           h("label", { for: `ap-pick-${i}` },
             companyLogo(p.job.company || "?", "sm", { url: p.job.url }),
-            h("span", { class: "grow ap-pick-text" }, h("strong", {}, p.job.title), h("span", { class: "muted small" }, p.job.company)),
+            h("span", { class: "grow ap-pick-text" }, h("strong", {}, p.job.title), h("span", { class: "muted small" }, p.job.company), p.profileId ? fitTag(p.job) : null),
             h("span", { class: "ap-score" + (p.score >= 70 ? " good" : p.score >= 45 ? " ok" : ""), title: p.ai ? "AI fit score" : "Instant fit estimate" }, p.score)))
       )));
       sync();
@@ -230,7 +238,7 @@ function bestMatchesDialog() {
     const chosen = picks.filter((p) => !p.off);
     add.disabled = true;
     try {
-      await send("queueSet", { items: chosen.map((p) => ({ url: p.job.url, title: p.job.title, company: p.job.company })) });
+      await send("queueSet", { items: chosen.map((p) => ({ url: p.job.url, title: p.job.title, company: p.job.company, ...(p.profileId ? { profileId: p.profileId } : {}) })) });
       toast(`Added ${chosen.length} job${chosen.length === 1 ? "" : "s"} to Autopilot.`, "ok");
       body.closest("dialog")?.close();
     } catch (e) {
