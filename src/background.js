@@ -28,7 +28,7 @@ import {
 } from "./lib/storage.js";
 import { loadJobs, readAlertsSeen, writeAlertsSeen } from "./lib/jobs.js";
 import { newAlertJobs, alertText, nextSeen } from "./lib/alerts.js";
-import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting, readJobsCache } from "./lib/jobs.js";
+import { relevance, matchesPrefs, fetchWorkdayPosting, fetchSmartRecruitersPosting, readJobsCache, degreeFits, userDegreeLevel } from "./lib/jobs.js";
 import { companyDomain, logoUrl } from "./lib/logos.js";
 import { completeJSON, complete, aiBackend } from "./lib/llm.js";
 import { TOO_LONG } from "./lib/localai.js";
@@ -184,6 +184,7 @@ async function runJobAlerts(fetchJobs) {
     knownSrcs: seen.srcs ? new Set(seen.srcs) : null,
     srcOf,
     followedNames: (profile.preferences?.companies || []).map((c) => c.name),
+    degreeLevel: userDegreeLevel(profile),
   });
   const ids = [...found.followed, ...found.matches].map((j) => j.id);
   await writeAlertsSeen({ keys: nextSeen(seen.keys, jobs), srcs });
@@ -1567,9 +1568,10 @@ async function nextMatch(currentUrl, tracker) {
   if (!jobs.length) return null;
   const hiddenIds = new Set(hidden);
   const prefs = profile.preferences || {};
+  const level = userDegreeLevel(profile);
   const ranked = [];
   for (const j of jobs) {
-    if (hiddenIds.has(j.id) || !matchesPrefs(j, prefs)) continue;
+    if (hiddenIds.has(j.id) || !matchesPrefs(j, prefs) || !degreeFits(j, level)) continue;
     ranked.push({ j, r: relevance(j, prefs) });
   }
   ranked.sort((a, b) => b.r - a.r || (b.j.posted || 0) - (a.j.posted || 0));

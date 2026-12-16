@@ -69,3 +69,10 @@ test("fit prompt stays small and keeps the truth rule", () => {
   assert.match(system, /Never invent/);
   assert.ok(prompt.length < 10000, `prompt ${prompt.length} chars`);
 });
+
+test("quickFit: a preferred degree is no gap; a required one above yours is", () => {
+  const pref = quickFit({ title: "ML Intern", type: "Internship" }, `${filler}\nPython. Bachelor's degree required. Master's degree preferred.`, profile({ degree: "BS" }));
+  assert.ok(!pref.gaps.some((g) => /degree|master|bachelor/i.test(g)), pref.gaps.join("; "));
+  const req = quickFit({ title: "ML Intern", type: "Internship" }, `${filler}\nPython. Master's degree required.`, profile({ degree: "BS" }));
+  assert.ok(req.gaps.includes("Requires a Master's"), req.gaps.join("; "));
+});

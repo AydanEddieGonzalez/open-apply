@@ -1,7 +1,7 @@
 // Job alerts (pure): which new jobs are worth a notification, what it says, and the seen list.
 // background.js runs the check every 6 hours (checkJobAlerts); nothing here touches chrome.*.
 
-import { groupOpenings, matchesPrefs, relevance, roleMatchers } from "./jobs.js";
+import { groupOpenings, matchesPrefs, relevance, roleMatchers, degreeFits } from "./jobs.js";
 import { jobKey } from "./storage.js";
 
 export const SEEN_CAP = 20000;
@@ -18,9 +18,10 @@ const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").
 // still counts as followed, by its company name (followedNames).
 // knownSrcs: the sources the last check had (null: all known). A source new since then (a company
 // just followed, a list just turned on or moved) is remembered silently, not alerted all at once.
-export function newAlertJobs({ jobs = [], seen = new Set(), prefs = {}, isApplied = () => false, hidden = new Set(), knownSrcs = null, followedNames = [], srcOf = (j) => j.src }) {
+// degreeLevel: the user's; a job requiring a higher degree never alerts (null: no filtering).
+export function newAlertJobs({ jobs = [], seen = new Set(), prefs = {}, isApplied = () => false, hidden = new Set(), knownSrcs = null, followedNames = [], srcOf = (j) => j.src, degreeLevel = null }) {
   const known = (j) => !knownSrcs || !srcOf(j) || knownSrcs.has(srcOf(j));
-  const fresh = groupOpenings(jobs.filter((j) => j?.id && known(j) && !seen.has(seenKey(j)) && !hidden.has(j.id) && !isApplied(j)));
+  const fresh = groupOpenings(jobs.filter((j) => j?.id && known(j) && !seen.has(seenKey(j)) && !hidden.has(j.id) && !isApplied(j) && degreeFits(j, degreeLevel)));
   const roles = roleMatchers(prefs);
   const names = new Set(followedNames.map(squash).filter(Boolean));
   const isFollowed = (j) => j.source === "followed" || names.has(squash(j.company));
@@ -60,8 +61,9 @@ export function nextSeen(prev = [], jobs = []) {
 // Matches' For you list: jobs not skipped (hidden, tracked, applied), one per role, ranked. Jobs the
 // last alert named (isFresh) come first, even outside the job type / category filters, so a followed
 // company's alert always leads to its job.
-export function forYouList(all = [], { prefs = {}, skip = () => false, isFresh = () => false, limit = 300 } = {}) {
-  return groupOpenings(all.filter((j) => !skip(j) && (isFresh(j) || matchesPrefs(j, prefs))))
+// A job above the user's degree level (degreeLevel) is left out, fresh or not.
+export function forYouList(all = [], { prefs = {}, skip = () => false, isFresh = () => false, limit = 300, degreeLevel = null } = {}) {
+  return groupOpenings(all.filter((j) => !skip(j) && degreeFits(j, degreeLevel) && (isFresh(j) || matchesPrefs(j, prefs))))
     .map((j) => ({ j, s: relevance(j, prefs), f: isFresh(j) || (j.openings || []).some(isFresh) ? 1 : 0 }))
     .sort((a, b) => b.f - a.f || b.s - a.s || b.j.posted - a.j.posted)
     .slice(0, limit)

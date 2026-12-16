@@ -44,3 +44,9 @@ test("a role posted several times takes one place in the pool, not one per posti
   const pool = candidates({ jobs: [same("1", 1), same("2", 3), same("3", 2)], limit: 10 });
   assert.deepEqual(pool.map((j) => j.id), ["2"], "the newest posting");
 });
+
+test("candidates leave out jobs above your degree level", () => {
+  const jobs = [job("1", { title: "Data Scientist", degrees: ["Master's"] }), job("2", { degrees: ["Bachelor's"] })];
+  assert.deepEqual(candidates({ jobs, degreeLevel: 2 }).map((j) => j.id), ["2"]);
+  assert.equal(candidates({ jobs, degreeLevel: null }).length, 2);
+});

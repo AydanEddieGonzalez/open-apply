@@ -90,3 +90,16 @@ test("For you: a just-alerted job leads even outside the job type filter", () =>
   assert.deepEqual(ids, ["b", "a"]);
   assert.deepEqual(forYouList(all, { prefs, skip: (j) => j.id === "b", isFresh: (j) => j.id === "b" }).map((j) => j.id), ["a"]);
 });
+
+test("jobs above your degree level never alert, even from a followed company", () => {
+  const phd = job("p", "Research Scientist", "Stripe", { source: "followed", degrees: ["PhD"] });
+  const r = run([phd, job("b", "Software Engineer", "Acme", { degrees: ["Bachelor's"] })], { prefs: { roles: ["Software Engineer"] }, degreeLevel: 2 });
+  assert.equal(r.followed.length, 0);
+  assert.deepEqual(r.matches.map((j) => j.id), ["b"]);
+});
+
+test("For you leaves out jobs above your degree level, alerted ones too", () => {
+  const phd = job("p", "Research Scientist", "Stripe", { degrees: ["PhD"] });
+  const list = forYouList([phd, job("b", "Engineer", "Acme")], { isFresh: (j) => j.id === "p", degreeLevel: 2 });
+  assert.deepEqual(list.map((j) => j.id), ["b"]);
+});

@@ -83,7 +83,10 @@
       const stale = artifacts.tailoredStale && !artifacts.tailoredEdited;
       // Automatic tailoring needs a key: without one it would run on Chrome's slower built-in model
       // unasked (the side panel's Tailor button still uses it).
-      const wantTailor = settings.autoTailor && settings.hasKey && (!artifacts.tailoredPdf || stale) && profile.resumeText;
+      // Part of an Autopilot run (stepping on, a parked job, or Autofill pressed in the run's tab):
+      // "Tailor in Autopilot" decides. Any other fill: "Tailor when I autofill".
+      const inRun = auto || parkedTab || (await OA.send("queueRun").catch(() => false));
+      const wantTailor = OA.tailorSwitch(settings, inRun) && settings.hasKey && (!artifacts.tailoredPdf || stale) && profile.resumeText;
       // Settles (never rejects) once the tailored resume is saved, or tailoring failed. The AI answers
       // and the cover letter read the tailored resume, so both wait for it.
       let tailoring = Promise.resolve();

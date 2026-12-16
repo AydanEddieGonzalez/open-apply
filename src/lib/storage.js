@@ -20,7 +20,8 @@ export const DEFAULT_SETTINGS = {
   keys: { anthropic: "", openai: "", gemini: "" },
   showLogos: true, // company icons from DuckDuckGo's icon service (it sees company names); off = initials
   autoFitScore: true, // score fit with AI automatically when a job is opened (once per job, cached)
-  autoTailor: true, // tailor resume automatically before filling
+  autoTailor: true, // Autopilot: tailor the resume before filling each queued job
+  tailorOnFill: false, // manual fills (side panel Autofill, dashboard Apply, the shortcut): tailor first
   autoCoverLetter: false, // generate a cover letter when a field asks for one
   // Cover letter template and options, the last ones used (letter-templates.js). Autofill uses these.
   letter: { ...LETTER_DEFAULTS, header: { ...LETTER_DEFAULTS.header } },
@@ -135,6 +136,8 @@ export async function getSettings() {
   const { settings } = await chrome.storage.local.get("settings");
   // A model its provider has retired is read as the replacement (models.js).
   const merged = withCurrentModels(deepMerge(structuredClone(DEFAULT_SETTINGS), settings || {}));
+  // autoTailor used to cover every fill: an older setup keeps that for manual fills too.
+  if (settings && !Object.hasOwn(settings, "tailorOnFill")) merged.tailorOnFill = merged.autoTailor;
   merged.jobFeeds = withNewDefaultFeeds(merged.jobFeeds);
   return merged;
 }

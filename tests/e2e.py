@@ -114,7 +114,7 @@ PROFILE = {
     "gender": "Decline to self-identify", "hispanic": "Yes", "race": "Decline to self-identify", "currentCompany": "IPick.AI",
     "resumeText": "Aydan Gonzalez\naydan@example.com\n## Experience\n### ML Intern | IPick.AI | 2026\n- Built LLM portfolio tool in Python\n## Skills\nPython, PyTorch",
 }
-SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "autoTailor": True, "autoSubmit": False}
+SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "autoTailor": True, "tailorOnFill": True, "autoSubmit": False}
 
 llm_calls = []
 llm_models = []
@@ -735,6 +735,9 @@ LISTINGS = [
     {"id": "in-9", "company_name": "Initech", "title": "Software Engineer Intern", "active": True, "is_visible": True,
      "date_posted": NOW - 86400, "url": "https://initech.example.com/jobs/9", "locations": ["Austin, TX"],
      "category": "Software", "sponsorship": "Other", "terms": [], "degrees": []},
+    {"id": "hx-3", "company_name": "Hooli Research", "title": "Research Scientist Intern", "active": True, "is_visible": True,
+     "date_posted": NOW - 7200, "url": "https://hooli.example.com/jobs/3", "locations": ["Palo Alto, CA"],
+     "category": "AI/ML/Data", "sponsorship": "Other", "terms": [], "degrees": ["PhD"]},
     {"id": "old-1", "company_name": "Old Co", "title": "Closed Intern", "active": False, "is_visible": True,
      "date_posted": NOW - 3600, "url": "https://old.example.com/1", "locations": [], "category": "Software"},
 ]
@@ -1088,6 +1091,14 @@ def main():
         page = ctx.new_page()
         page.goto("https://job-boards.greenhouse.io/acme/jobs/1")
         page.wait_for_timeout(1200)
+        # Only "Tailor in Autopilot" on: a manual Autofill fills but never tailors.
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: {...s, tailorOnFill: false}})", [SETTINGS])
+        sw.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
+            return await chrome.tabs.sendMessage(tab.id, {type: "oa:fill"});
+        }""")
+        check(not any("Tailor" in c for c in llm_calls), "manual fill with only the Autopilot switch on doesn't tailor")
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: s})", [SETTINGS])
         res = sw.evaluate("""async () => {
             const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
             return await chrome.tabs.sendMessage(tab.id, {type: "oa:fill"});
@@ -1204,6 +1215,9 @@ def main():
             page.close()
 
         # ---------- Lever: queue / auto-apply run ----------
+        # Only "Tailor in Autopilot" on: the run still tailors.
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: {...s, tailorOnFill: false}})", [SETTINGS])
+        tailors_before_run = sum("Tailor" in c for c in llm_calls)
         q = sw.evaluate("""async () => {
             const q = {items: [{url: "https://jobs.lever.co/acme/abc-123", status: "pending"}], running: false, currentIndex: -1, tabId: null};
             await chrome.storage.local.set({queue: q});
@@ -1228,6 +1242,8 @@ def main():
             check(lv("input[name=org]") == "IPick.AI", "lever current company")
             check(lv("input[name='urls[GitHub]']") == "https://github.com/AydanEddieGonzalez", "lever github")
             check(lever.eval_on_selector("input[name=resume]", "e => e.files.length") == 1, "lever resume attached")
+            check(sum("Tailor" in c for c in llm_calls) > tailors_before_run, "Autopilot tailors with only the Autopilot switch on")
+            sw.evaluate("([s]) => chrome.storage.local.set({settings: s})", [SETTINGS])
             qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
             check(qstate["items"][0]["status"] == "review", "queue item waiting for review (no auto-submit)")
             check("/apply" in lever.url, "lever not auto-submitted")
@@ -1479,11 +1495,23 @@ def main():
         shot("home")
 
         fit_calls_before = sum(1 for p, _ in llm_models if p.startswith("Score how well"))  # Autopilot's Now card scores its jobs too
+        # A Bachelor's on the profile, so a PhD-only job is above its level (restored after the Jobs checks).
+        degree_before = sw.evaluate("""async () => { const { profile } = await chrome.storage.local.get('profile');
+            const before = profile.degree || ''; await chrome.storage.local.set({ profile: { ...profile, degree: 'Bachelor of Arts' } }); return before; }""")
         app.goto(base + "#jobs"); app.wait_for_selector(".job-row", timeout=15000)
         check(app.locator(".job-row", has_text="Umbrella").count() == 1 and app.locator(".job-row", has_text="Globex").count() == 1,
               f"jobs: a second list adds its jobs, and one already in Simplify's isn't shown twice (Globex rows: {app.locator('.job-row', has_text='Globex').count()})")
         titles = app.locator(".jr-title").all_inner_texts()
         check("Machine Learning Intern" in titles and "Closed Intern" not in titles, "jobs list loads community feed, skips inactive")
+        # A PhD-only job is above the profile's Bachelor's: hidden behind a link that shows it.
+        link = app.locator(".degree-link")
+        check("Research Scientist Intern" not in titles and link.count() == 1 and "1 hidden: require a higher degree" in link.inner_text(),
+              f"jobs: a job that requires a higher degree is hidden behind a link ({link.all_inner_texts()}, {titles})")
+        link.click(); app.wait_for_timeout(200)
+        check("Research Scientist Intern" in app.locator(".jr-title").all_inner_texts(), "jobs: the link shows jobs that require a higher degree")
+        app.locator(".degree-link").click(); app.wait_for_timeout(200)
+        check("Research Scientist Intern" not in app.locator(".jr-title").all_inner_texts(), "jobs: and hides them again")
+        sw.evaluate("""async (d) => { const { profile } = await chrome.storage.local.get('profile'); await chrome.storage.local.set({ profile: { ...profile, degree: d } }); }""", degree_before)
         app.evaluate("""() => { window.__fitSeen = []; new MutationObserver(() => {
             const t = document.querySelector('.fit-box')?.innerText || '';
             if (t && window.__fitSeen[window.__fitSeen.length - 1] !== t) window.__fitSeen.push(t);
