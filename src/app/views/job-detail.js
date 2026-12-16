@@ -3,12 +3,13 @@
 // Requirements at a glance, Skills (with resume match and tailoring), and AI tools.
 
 import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64, setChildren } from "../ui.js";
-import { store, multiProfile, profileName, bestFitId } from "../app.js";
+import { store, multiProfile, profileName, bestFitId, degreeLevel } from "../app.js";
 import { localNote } from "../local-ai-ui.js";
 import { jobKey, updateHiddenJobs, getProfile } from "../../lib/storage.js";
-import { fetchJobDetails, experienceLevel, sponsorshipFromText, degreeRequirement, userDegreeLevel, DEGREE_NAMES } from "../../lib/jobs.js";
+import { fetchJobDetails, experienceLevel, sponsorshipFromText, degreeRequirement, DEGREE_NAMES } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
 import { quickFit } from "../../lib/fit.js";
+import { fitInputs } from "../../lib/profiles.js";
 import { APPLIED_STAGES } from "../../lib/tracker.js";
 import { openLetterDialog } from "../letter-form.js";
 import { templateOf } from "../../lib/letter-templates.js";
@@ -245,7 +246,7 @@ export function renderJobDetail(job, { onHide } = {}) {
       showAbout(0);
       // Remember the description so tailoring and autofill can use it later.
       // Posted date and pay too, so the side panel's job card can show them on the application page.
-      send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations[0] || "", description: text.slice(0, 20000), posted: job.posted || 0, salary: details?.salary || job.salary || "" } }).catch(() => {});
+      send("saveJob", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, location: job.locations[0] || "", description: text.slice(0, 20000), posted: job.posted || 0, salary: details?.salary || job.salary || "" } }).catch(() => {});
     } else {
       about.replaceChildren(
         h("div", { class: "empty-inline" },
@@ -307,7 +308,7 @@ function sidebar(job, text, { profile = store.profile, artifacts = null } = {}) 
   const levelOk = !wantType.length || wantType.includes(job.type);
   // The same reading as the fit score and the Matches filter: required, preferred, equivalent.
   const deg = degreeRequirement(job, text);
-  const myDegree = userDegreeLevel(profile);
+  const myDegree = degreeLevel(); // the whole history's, not this profile's schools
   const degText = deg.min != null
     ? DEGREE_NAMES[deg.min] + (deg.equivalent ? " or equivalent experience" : "") + (deg.preferred > deg.min ? ` (${DEGREE_NAMES[deg.preferred]} preferred)` : "")
     : deg.preferred != null ? `${DEGREE_NAMES[deg.preferred]} preferred` : "";
@@ -337,7 +338,7 @@ function sidebar(job, text, { profile = store.profile, artifacts = null } = {}) 
   const tailorBtn = h("button", { class: "btn primary block" }, "Tailor my resume");
   tailorBtn.onclick = () =>
     busy(tailorBtn, "Tailoring…", async () => {
-      const art = await send("tailor", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
+      const art = await send("tailor", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, description: text.slice(0, 20000) } });
       showTailored(tailorBox, art, job);
       toast("Tailored resume saved. It'll be uploaded when you autofill this job.");
     });
@@ -374,7 +375,7 @@ function sidebar(job, text, { profile = store.profile, artifacts = null } = {}) 
       profile,
       saved: profile?.letter ?? store.settings?.letter,
       onWrite: async (options) => {
-        const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
+        const art = await send("coverLetter", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
         showCover(coverBox, art, job);
         toast("Cover letter saved. It'll be uploaded when you autofill this job.");
       },
@@ -428,7 +429,7 @@ function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url }
   const s = store.settings;
   const box = h("div", { class: "fit-box", "aria-live": "polite" });
   const sec = h("section", { class: "side-sec" }, h("h2", {}, "Your fit"), box);
-  const quick = quickFit(job, text, profile);
+  const quick = quickFit(job, text, profile, { degreeLevel: degreeLevel() });
   const aiOn = !!(s.autoFitScore && s.keys[s.provider] && text && profile.resumeText);
 
   // With the AI score on, show "Loading" until it arrives instead of the quick estimate first:
@@ -440,7 +441,7 @@ function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url }
   if (!aiOn) return sec;
 
   const run = () =>
-    send("matchScore", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } })
+    send("matchScore", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, description: text.slice(0, 20000) } })
       .then((m) => box.isConnected && showFit(box, m))
       .catch((e) => {
         if (!box.isConnected) return;
@@ -549,7 +550,7 @@ export async function addToAutopilot(job) {
 // before it: the tab starts blank, its panel opens in the create callback, then the background marks
 // the tab for autofill and sends it to the job.
 export function apply(job) {
-  send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations?.[0] || "", posted: job.posted || 0, salary: job.salary || "" } }).catch(() => {});
+  send("saveJob", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, location: job.locations?.[0] || "", posted: job.posted || 0, salary: job.salary || "" } }).catch(() => {});
   chrome.tabs.create({ url: "about:blank" }, (tab) => {
     // Same per-tab panel the background sets up on new tabs; set here too in case that hasn't run yet.
     chrome.sidePanel.setOptions({ tabId: tab.id, path: `src/sidepanel/sidepanel.html?tabId=${tab.id}`, enabled: true }).catch(() => {});

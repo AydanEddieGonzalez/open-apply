@@ -1,10 +1,9 @@
 // Matches: one recommended job at a time, ranked from your job preferences.
 
 import { h, icon, menu, setChildren, pageTitle } from "../ui.js";
-import { store, jobs, go, multiProfile, profileName, searchPrefs, bestFitId, fitTag } from "../app.js";
+import { store, jobs, go, multiProfile, profileName, searchPrefs, bestFitId, fitTag, degreeLevel } from "../app.js";
 import { jobKey, logMatchView, STREAK_VIEWS, getJobAlerts, updateJobAlerts } from "../../lib/storage.js";
 import { forYouList } from "../../lib/alerts.js";
-import { userDegreeLevel } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail } from "./job-detail.js";
 
@@ -28,7 +27,7 @@ document.addEventListener("keydown", (e) => {
 // objects when they change) and on every visit to the page.
 let memo = null;
 function list() {
-  const deps = [store.jobsCache, store.tracker, store.hidden, store.profile, store.profile.preferences, store.profiles, state.mode, state.profileFilter];
+  const deps = [store.jobsCache, store.tracker, store.hidden, store.profile, store.profile.preferences, store.profiles, store.base, state.mode, state.profileFilter];
   if (memo && memo.deps.every((d, i) => d === deps[i])) return memo.items;
   memo = { deps, items: buildList() };
   return memo.items;
@@ -46,7 +45,7 @@ function buildList() {
   // last alert named come first, even outside the job type / category filters.
   // One profile picked: the jobs that fit it best, filtered before the list's cap.
   const one = multiProfile() && state.profileFilter !== "all" ? state.profileFilter : null;
-  const items = forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id), degreeLevel: userDegreeLevel(store.profile), limit: one ? Infinity : 300 });
+  const items = forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id), degreeLevel: degreeLevel(), limit: one ? Infinity : 300 });
   return one ? items.filter((j) => bestFitId(j) === one).slice(0, 300) : items;
 }
 

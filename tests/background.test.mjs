@@ -1639,6 +1639,25 @@ test("profiles: queue Start with best fit tags each item", async () => {
   }
 });
 
+// The job page picks a best fit from the list row (type, category, places); the background must see
+// the same inputs (fitInputs, sent with saveJob and matchScore) and land on the same profile.
+test("profiles: the background's best fit matches the job page's for a row with no role match", async () => {
+  const { profileForJob, fitInputs } = await import("../src/lib/profiles.js");
+  twoProfiles();
+  profileOf("pm").preferences = { roles: ["Product Manager"], jobTypes: ["Full-time"] };
+  profileOf("ds").preferences = { roles: ["Data Scientist"], jobTypes: ["Internship"], categories: ["Data Science"] };
+  const row = { id: "r1", url: "https://jobs.lever.co/acme/r1", title: "Analyst Intern", company: "Acme", type: "Internship", category: "Data Science", locations: ["Remote"], remote: true, posted: Date.now() - 86400000 };
+  const page = profileForJob(row, store.profiles);
+  assert.equal(page, "ds", "the page's pick from the row");
+  assert.equal(profileForJob({ title: row.title }, store.profiles), "pm", "a title alone picks the other profile");
+  await send({ type: "saveJob", url: row.url, job: { ...fitInputs(row), description: "x" } }, extSender);
+  assert.equal((await send({ type: "getProfile", url: row.url }, extSender)).profileId, page);
+  captureReply(JSON.stringify({ score: 70, verdict: "apply", strengths: [], gaps: [] }));
+  const url2 = "https://jobs.lever.co/acme/r2";
+  await send({ type: "matchScore", url: url2, job: { ...fitInputs({ ...row, url: url2 }), description: "SQL" } }, extSender);
+  assert.equal(store[artKey(url2)].profileId, page, "the score saves the same profile");
+});
+
 test("profiles: a deleted profile falls back to best fit", async () => {
   twoProfiles();
   const url = "https://jobs.lever.co/acme/d1";

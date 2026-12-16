@@ -1,10 +1,10 @@
 // OpenApply dashboard: Home, Matches, Jobs, Autopilot, Tracker, Documents, Profile.
 // Hash router; each view module exports render(ctx, params) -> Node.
 
-import { getSettings, getProfile, getProfiles, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, getGuide, getAiLocal, computeStreak } from "../lib/storage.js";
+import { getSettings, getProfile, getProfiles, getBase, getTracker, getQueue, getDocuments, getActivity, getHiddenJobs, getGuide, getAiLocal, computeStreak } from "../lib/storage.js";
 import { refreshAiLocal } from "./local-ai-ui.js";
 import { loadJobs } from "../lib/jobs.js";
-import { prefsList, profileForJob } from "../lib/profiles.js";
+import { prefsList, profileForJob, historyDegreeLevel } from "../lib/profiles.js";
 import { h, icon, logoMark, initials, menu, send } from "./ui.js";
 
 const VIEWS = {
@@ -32,6 +32,7 @@ export const store = {
   settings: null,
   profile: null,
   profiles: { active: null, list: [] }, // every profile ({ active, list }); tags and filters show with 2+
+  base: {}, // the shared fields and the whole history (the degree filter reads its education)
   tracker: [],
   queue: null,
   documents: [],
@@ -44,10 +45,11 @@ export const store = {
 };
 
 async function loadAll() {
-  [store.settings, store.profile, store.profiles, store.tracker, store.queue, store.documents, store.activity, store.hidden, store.guide, store.aiLocal] = await Promise.all([
+  [store.settings, store.profile, store.profiles, store.base, store.tracker, store.queue, store.documents, store.activity, store.hidden, store.guide, store.aiLocal] = await Promise.all([
     getSettings(),
     getProfile(),
     getProfiles(),
+    getBase(),
     getTracker(),
     getQueue(),
     getDocuments(),
@@ -78,6 +80,9 @@ export const profileName = (id) => store.profiles?.list?.find((p) => p.id === id
 export const searchPrefs = () => (multiProfile() ? prefsList(store.profiles) : store.profile?.preferences || {});
 // The id of the profile that fits a job best ("" with one profile: no tags then).
 export const bestFitId = (job) => (multiProfile() ? profileForJob(job, store.profiles) || "" : "");
+// The user's highest degree, from the whole history: every profile shares one education, and a
+// profile's view only holds the schools it picks (design: "The degree filter uses the history's").
+export const degreeLevel = () => historyDegreeLevel(store.base || {});
 // A profile tag for a job: its best fit's name, or null with one profile.
 export function fitTag(job) {
   const name = profileName(bestFitId(job));
@@ -193,7 +198,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (keys.includes("settings")) store.settings = await getSettings();
   // The view is made from the base (profile), the profiles, and the resume documents.
   if (keys.some((k) => ["profile", "profiles", "documents"].includes(k))) {
-    [store.profile, store.profiles] = await Promise.all([getProfile(), getProfiles()]);
+    [store.profile, store.profiles, store.base] = await Promise.all([getProfile(), getProfiles(), getBase()]);
   }
   if (keys.includes("tracker")) store.tracker = await getTracker();
   if (keys.includes("queue")) store.queue = await getQueue();

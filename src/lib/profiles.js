@@ -10,7 +10,7 @@
 // edited view back onto the base and the profile. Design: docs/superpowers/specs/2026-12-15-profiles-design.md
 
 import { profileToResumeText, hasStructuredResume, sectionsFromParsed, keepOwnSkills } from "./resume.js";
-import { roleMatchers, relevance } from "./jobs.js";
+import { roleMatchers, relevance, userDegreeLevel } from "./jobs.js";
 
 export const KINDS = ["education", "experience", "projects", "other"];
 
@@ -332,4 +332,20 @@ export function profileForJob(job = {}, profiles = {}, text = "") {
   const top = Math.max(...scores);
   const best = list.filter((_, i) => scores[i] === top);
   return best.length === 1 ? best[0].id : active;
+}
+
+// The user's highest degree for the degree filter, from the whole history (every profile shares one
+// education; a view holds only the schools its profile picks). With no history, the base's typed
+// degree, as a view would show it. With one profile that picks every school, the same as the view's.
+export function historyDegreeLevel(base = {}) {
+  return userDegreeLevel(arr(base.education).length ? { education: base.education } : base);
+}
+
+// What profileForJob reads from a job, for OpenApply's pages to send with saveJob, matchScore, tailor,
+// and coverLetter: the background then picks the same best fit as the page that showed the job.
+export function fitInputs(job = {}) {
+  const out = {};
+  for (const k of ["title", "company", "type", "category", "remote", "posted"]) if (job[k]) out[k] = job[k];
+  if (Array.isArray(job.locations) && job.locations.length) out.locations = [...job.locations];
+  return out;
 }

@@ -2,9 +2,9 @@
 // (unless the user turned on auto-submit).
 
 import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle, modal } from "../ui.js";
-import { store, jobs as loadJobs, multiProfile, searchPrefs, bestFitId, fitTag } from "../app.js";
+import { store, jobs as loadJobs, multiProfile, searchPrefs, bestFitId, fitTag, degreeLevel } from "../app.js";
 import { jobKey, updateSettings, getProfile } from "../../lib/storage.js";
-import { fetchJobDetails, degreeFits, userDegreeLevel } from "../../lib/jobs.js";
+import { fetchJobDetails, degreeFits } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
 import { candidates, poolSize, pickBest } from "../../lib/autopick.js";
 import { startAutopilot } from "../autopilot-start.js";
@@ -159,8 +159,9 @@ async function scoreJob(job, profile) {
     const d = await fetchJobDetails(job);
     const text = htmlText(d?.html || "");
     // The list row had no description: now that the posting is read, check the degree again.
-    if (!degreeFits(job, userDegreeLevel(profile), text)) return { job, score: null, ai: false, aboveLevel: true };
-    const q = quickFit(job, text, profile);
+    const level = degreeLevel();
+    if (!degreeFits(job, level, text)) return { job, score: null, ai: false, aboveLevel: true };
+    const q = quickFit(job, text, profile, { degreeLevel: level });
     return { job, score: q?.score ?? null, ai: false };
   } catch {
     return { job, score: null, ai: false };
@@ -186,7 +187,7 @@ function bestMatchesDialog() {
     try {
       status.textContent = "Loading your matches…";
       const cache = await loadJobs();
-      const pool = candidates({ jobs: cache?.jobs || [], tracker: store.tracker, hidden: store.hidden, queue: store.queue?.items || [], prefs: searchPrefs(), limit: poolSize(pick.n), degreeLevel: userDegreeLevel(profile) });
+      const pool = candidates({ jobs: cache?.jobs || [], tracker: store.tracker, hidden: store.hidden, queue: store.queue?.items || [], prefs: searchPrefs(), limit: poolSize(pick.n), degreeLevel: degreeLevel() });
       if (!pool.length) return (status.textContent = "No new matches to add. Check your job preferences, or refresh jobs in Settings.");
       let done = 0;
       const scored = [];

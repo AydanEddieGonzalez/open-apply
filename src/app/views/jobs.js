@@ -1,9 +1,9 @@
 // Jobs: search + filters, results list on the left, full job on the right.
 
 import { h, icon, companyLogo, timeAgo, locationLabel, menu, toast, pageTitle } from "../ui.js";
-import { store, jobs, searchPrefs, fitTag } from "../app.js";
+import { store, jobs, searchPrefs, fitTag, degreeLevel } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
-import { relevance, groupOpenings, JOB_TYPES, CATEGORIES, splitByDegree, userDegreeLevel } from "../../lib/jobs.js";
+import { relevance, groupOpenings, JOB_TYPES, CATEGORIES, splitByDegree } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail, trackPayload } from "./job-detail.js";
 import { send } from "../ui.js";
@@ -57,7 +57,7 @@ function filtered() {
     return true;
   });
   // Jobs that require a higher degree than yours sit behind a link (Matches leaves them out).
-  const split = splitByDegree(out, userDegreeLevel(store.profile));
+  const split = splitByDegree(out, degreeLevel());
   aboveLevel = split.hidden.length;
   if (!state.showAboveLevel) out = split.shown;
   // After the filters, so a hidden or applied posting leaves its group, not the whole role.

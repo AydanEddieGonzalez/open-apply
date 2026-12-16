@@ -14,7 +14,9 @@ export function degreeOk(degrees, profile) {
 
 // job: { title, type, degrees?, sponsorship? }, text: plain-text description.
 // Returns { score, verdict, strengths, gaps, source: "quick" } or null when there's nothing to score.
-export function quickFit(job, text, profile) {
+// degreeLevel: the user's level from the whole history (a profile's view holds only its own schools);
+// left out, it's read from the profile.
+export function quickFit(job, text, profile, { degreeLevel } = {}) {
   text = text || "";
   if (text.length < 200 || !(profile.resumeText || profile.skills?.length)) return null;
 
@@ -45,7 +47,7 @@ export function quickFit(job, text, profile) {
 
   // The required degree only: "preferred" is no gap, and equivalent experience counts.
   const { min, equivalent } = degreeRequirement(job, text);
-  const mine = userDegreeLevel(profile);
+  const mine = degreeLevel !== undefined ? degreeLevel : userDegreeLevel(profile);
   if (min != null && mine != null) {
     const a = (l) => `${/^[AEIOU]/.test(DEGREE_NAMES[l]) ? "an" : "a"} ${DEGREE_NAMES[l]}`;
     if (min <= mine) {
