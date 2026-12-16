@@ -1658,6 +1658,27 @@ test("profiles: the background's best fit matches the job page's for a row with 
   assert.equal(store[artKey(url2)].profileId, page, "the score saves the same profile");
 });
 
+// The side panel names its tab: in Autopilot's tab, the run's item decides, as it does for the page's
+// own fill, so the panel's Tailor and the run's Autofill can't land on different profiles.
+test("profiles: the side panel's tabId in Autopilot's tab resolves to the run's item", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/sp1";
+  store[artKey(url)] = { profileId: "ds" };
+  store.queue = { items: [{ url, title: "Data Scientist", status: "running", profileId: "pm" }], running: true, currentIndex: 0, tabId: 12 };
+  assert.equal((await send({ type: "getProfile", url, tabId: 12 }, extSender)).profileName, "Product");
+  assert.equal((await send({ type: "getProfile", url }, extSender)).profileName, "DS", "without the tab: the job's own choice");
+  assert.equal((await send({ type: "getProfile", url, tabId: 13 }, extSender)).profileName, "DS", "another tab: the job's own choice");
+  // Switching from that panel changes the run's item too (it comes first in that tab).
+  await send({ type: "setJobProfile", url, tabId: 12, profileId: "ds" }, extSender);
+  assert.equal(store.queue.items[0].profileId, "ds");
+  assert.equal(store.queue.items[0].profileSet, true);
+  assert.equal((await send({ type: "getProfile", url, tabId: 12 }, extSender)).profileName, "DS");
+  // From another tab, the queue is left alone.
+  await send({ type: "setJobProfile", url, tabId: 13, profileId: "pm" }, extSender);
+  assert.equal(store.queue.items[0].profileId, "ds");
+  assert.equal(store[artKey(url)].profileId, "pm");
+});
+
 test("profiles: a deleted profile falls back to best fit", async () => {
   twoProfiles();
   const url = "https://jobs.lever.co/acme/d1";

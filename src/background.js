@@ -414,9 +414,25 @@ const handlers = {
     return rest;
   },
   // The profile a job uses, chosen on OpenApply's pages (the side panel's or job page's switcher).
-  async setJobProfile({ url, profileId }) {
+  // From the side panel of Autopilot's tab (or a parked job's tab), the queue item's profile changes
+  // too: it comes first there (resolveProfileId), so the switch would do nothing otherwise.
+  async setJobProfile(msg, sender) {
+    const { url, profileId } = msg;
     const { list } = await getProfiles();
     if (!list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
+    const tabId = tabOf(msg, sender);
+    if (tabId != null) {
+      const tab = { tab: { id: tabId } };
+      let changed = false;
+      await updateQueue((q) => {
+        const item = (isQueueTab(q, tab) && q.items[q.currentIndex]) || parkedItem(q, tab);
+        if (!item || item.profileId === profileId) return;
+        item.profileId = profileId;
+        item.profileSet = true;
+        changed = true;
+      });
+      if (changed) broadcast({ type: "queueChanged" });
+    }
     return saveJobArtifacts(url, { profileId });
   },
   async testKey() {

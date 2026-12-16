@@ -1209,6 +1209,19 @@ def main():
             check("First Name · text · changed" in preview and rp.is_enabled("#fb-download"), f"report: the side panel shows the outline with a download ({preview[:80]!r})")
         except Exception as e:
             check(False, f"report: the side panel's report link works ({e})")
+        # Re-add resume puts the job's resume back into the form's upload box; no cover letter here, so
+        # no Re-add cover letter. With one profile there's no switcher.
+        try:
+            rp.reload()
+            rp.wait_for_selector("#readd-resume:not([hidden])", timeout=5000)
+            check(rp.eval_on_selector("#readd-cover", "e => e.hidden") and rp.eval_on_selector("#profile-pick", "e => e.hidden"),
+                  "side panel: Re-add cover letter hidden without a letter, and no profile switcher with one profile")
+            page.evaluate("() => { const i = document.getElementById('resume'); i.value = ''; }")
+            rp.click("#readd-resume")
+            rp.wait_for_function("() => /added to the form/.test(document.getElementById('apply-status').textContent)", timeout=8000)
+            check(page.eval_on_selector("#resume", "e => e.files.length") == 1, f"side panel: Re-add resume attaches the file ({rp.inner_text('#apply-status')!r})")
+        except Exception as e:
+            check(False, f"side panel: Re-add resume works ({e})")
         rp.close()
         page.fill("#first_name", "Aydan")
 

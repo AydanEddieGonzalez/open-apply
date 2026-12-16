@@ -47,6 +47,8 @@
         </div>
       </div>
       <div id="site" class="job-site">Checking this page…</div>
+      <!-- With 2+ profiles: the profile this job uses (tailoring, letters, autofill, fit score). -->
+      <label id="profile-pick" class="profile-pick" hidden>Profile <select id="profile-select" aria-label="Profile for this job"></select></label>
       <div id="match" class="match" aria-live="polite" hidden></div>
     </div>
 
@@ -77,6 +79,11 @@
         <div id="check-body"></div>
         <button id="report-page" class="report-link" type="button" title="Send the developer an outline of this form (no answers)">Didn't work on this page?</button>
       </section>
+      <!-- Puts the job's file back into the form's upload box (a site's parser wiped it, or it was swapped). -->
+      <div id="readd" class="row readd" hidden>
+        <button id="readd-resume" class="btn small" hidden>Re-add resume</button>
+        <button id="readd-cover" class="btn small" hidden>Re-add cover letter</button>
+      </div>
       <div id="apply-status" class="status" role="status"></div>
 
       <div class="tools">
