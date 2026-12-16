@@ -55,3 +55,31 @@ test("degreeRequirement: state abbreviations aren't degrees", () => {
   assert.equal(degreeRequirement({}, "BS in Computer Science required.").min, 2);
   assert.equal(degreeRequirement({}, "BS or MS in a quantitative field.").min, 2);
 });
+
+test("review: a high school next to an unread college degree isn't 'no degree'", () => {
+  assert.equal(userDegreeLevel({ education: [{ school: "Lincoln High School" }, { school: "Harvard", degree: "A.B. Computer Science" }] }), 2);
+  assert.equal(userDegreeLevel({ education: [{ school: "Lincoln High School" }, { school: "INSA Lyon", degree: "Diplome d'ingenieur" }] }), null);
+  for (const d of ["BSN", "B.Com", "BSE", "BSEE", "BFA", "BArch", "BASc"]) assert.equal(degreeLevelOf(d), 2, d);
+  for (const d of ["MSCS", "MSE", "MPH", "MFA", "MSW", "MEd", "MSEE"]) assert.equal(degreeLevelOf(d), 3, d);
+  assert.equal(userDegreeLevel({ education: [{ degree: "BS" }, { degree: "MSCS" }] }), 3);
+});
+
+test("review: everyday words in a posting aren't a Master's or Bachelor's", () => {
+  for (const t of ["Keep p99 latency under 50 ms.", "Partner with the Scrum Master.", "Experience with master data management.",
+    "Use MS Visio and MS Windows Server.", "Report to Ms. Jones.", "Based in OXFORD, MS.", "Based in Starkville MS.",
+    "We are masters of our craft.", "Partner with the BA team."]) assert.equal(degreeRequirement({}, t).min, null, t);
+  assert.equal(degreeRequirement({}, "MS in Computer Science required.").min, 3);
+  assert.equal(degreeRequirement({}, "Masters degree in Statistics.").min, 3);
+  assert.equal(degreeRequirement({}, "BS, MS, or PhD in Physics.").min, 2);
+});
+
+test("review: a short bullet under Preferred stays preferred", () => {
+  const t = "Preferred Qualifications\n- 3+ years of Python\n- Master's degree in Computer Science";
+  assert.deepEqual(degreeRequirement({}, t), { min: null, preferred: 3, equivalent: false });
+});
+
+test("review: Associate's alone is an Associate degree", () => {
+  assert.equal(degreeLevelOf("Associate's"), 1);
+  assert.equal(degreeRequirement({ degrees: ["Associate's", "Bachelor's"] }).min, 1);
+  assert.equal(degreeLevelOf("Associate Product Manager"), null);
+});

@@ -877,18 +877,33 @@ export function degreesFromText(text) {
 // "a plus" don't count); a job above the user's level isn't recommended (Matches, Add best matches,
 // alerts) and sits behind a link in Jobs. When unsure, the job is shown.
 export const DEGREE_NAMES = ["No degree", "Associate", "Bachelor's", "Master's", "PhD"];
-const MS_PRODUCT = "(?! ?(office|excel|word|teams|access|sql|project|azure|dynamics|outlook|powerpoint|365))";
-const LEVEL_RES = [
+// Spelled-out degrees count anywhere. Abbreviations ("MS", "BA", "BSN") count in a degree's own name,
+// but in a posting only next to degree words ("MS in", "BS/MS", "BS, MS, or PhD", "MS degree"):
+// alone they're too often something else ("50 ms", "the BA team", "Ms. Jones", Mississippi).
+const DEGREE_WORDS = [
   [4, /\bph\.? ?d\b|\bdoctor(ate|al)\b|\bd\.?phil\b/i],
-  [3, new RegExp(`\\bmasters?\\b|\\bmaster's|\\bm\\.?s\\.?c?\\b${MS_PRODUCT}|\\bm\\.?eng\\b|\\bmba\\b|\\bm\\.?tech\\b|\\bmca\\b|\\bm\\.?phil\\b|\\bm\\.a\\.`, "i")],
-  [2, /\bbachelors?\b|\bbachelor's|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b|\bb\.?tech\b|\bb\.e\.?\b|\bbba\b|\bbca\b|\bundergraduate\b/i],
-  [1, /\bassociate'?s? degree\b|\bassociate of (arts|science|applied)\b|\ba\.a\.s?\.?/i],
+  [3, /\bmaster['’]s\b|\bmasters? (degree|in\b|of (science|arts|business|engineering|fine|public|social|education|computer|information|applied|professional))|\bmba\b|\bm\.?phil\b/i],
+  [2, /\bbachelor|\bundergraduate\b/i],
+  [1, /\bassociate['’]s\b|\bassociates? degree\b|\bassociate (of|in) (arts|science|applied)/i],
   [0, /\bhigh school\b|\bsecondary school\b|\bged\b/i],
 ];
-// "Jackson, MS" is Mississippi, not a Master's.
-const levelsIn = (s) => {
-  s = s.replace(/\b[A-Z][a-z]+(?: [A-Z][a-z]+)*, MS\b/g, "");
-  return LEVEL_RES.filter(([, re]) => re.test(s)).map(([l]) => l);
+const DEGREE_ABBRS = [
+  [3, "m\\.?s\\.?c?|m\\.?eng|m\\.?tech|mca|m\\.a\\.|ms(?:cs|e|ee|w)|mph|mfa|m\\.?ed|mpp|mpa|m\\.?arch|masc|llm"],
+  [2, "b\\.?s\\.?c?|b\\.?a|b\\.?eng|b\\.?tech|b\\.e|bba|bca|bs(?:e|n|ee)|bfa|b\\.?arch|b\\.?com|basc|a\\.b\\."],
+  [1, "a\\.a\\.?s?|a\\.s\\."],
+].map(([l, a]) => [
+  l,
+  new RegExp(`\\b(?:${a})(?![a-z])`, "i"),
+  new RegExp(`\\/\\s*(?:${a})(?![a-z])|\\b(?:${a})(?![a-z])\\.?(?=\\s*(?:\\/|,|\\(|in\\b|or\\b|and\\b|degree))`, "i"),
+]);
+// inText: a posting's sentence (abbreviations need degree words next to them), not a degree's name.
+const levelsIn = (s, inText = false) => {
+  s = s
+    .replace(/\b[A-Z][a-z]+(?: [A-Z][a-z]+)*,? MS\b/g, "") // "Jackson, MS" is Mississippi
+    .replace(/\bms[ -](office|excel|word|teams|access|sql|project|azure|dynamics|outlook|powerpoint|365|visio|windows|dos)\b/gi, "");
+  const out = new Set(DEGREE_WORDS.filter(([, re]) => re.test(s)).map(([l]) => l));
+  for (const [l, name, text] of DEGREE_ABBRS) if ((inText ? text : name).test(s)) out.add(l);
+  return [...out];
 };
 
 // One degree's level ("B.S. Computer Science" -> 2), or null when it names none.
@@ -898,11 +913,21 @@ export function degreeLevelOf(s) {
 }
 
 // The user's highest degree, finished or in progress. null when nothing readable is filled in (not
-// "no degree": nothing is filtered then). Education that holds only a high school gives 0.
+// "no degree": nothing is filtered then). A high school gives 0 only when no other school or degree is
+// listed: next to a college degree this can't read ("Diplome d'ingenieur"), it's unknown, not none.
 export function userDegreeLevel(profile = {}) {
-  const names = [profile.degree, ...(profile.education || []).flatMap((e) => [e?.degree, /high school/i.test(e?.school || "") ? "high school" : ""])];
-  const l = names.map(degreeLevelOf).filter((x) => x != null);
-  return l.length ? Math.max(...l) : null;
+  const levels = [];
+  let unread = false;
+  const add = (degree, school = "") => {
+    const l = degreeLevelOf(degree);
+    if (l != null) levels.push(l);
+    else if (/high school|secondary school/i.test(school)) levels.push(0);
+    else if (String(degree || "").trim() || String(school || "").trim()) unread = true;
+  };
+  add(profile.degree);
+  for (const e of profile.education || []) add(e?.degree, e?.school);
+  const top = levels.length ? Math.max(...levels) : null;
+  return top === 0 && unread ? null : top;
 }
 
 const PREF_RE = /\b(preferred|preferably|nice[ -]to[ -]have|bonus|a plus|ideally|desired|desirable)\b/i;
@@ -925,13 +950,16 @@ export function degreeRequirement(job = {}, text = "") {
   for (const raw of String(text || "").split(/\r?\n/)) {
     const line = raw.replace(/^[\s•*\-–·]+/, "").trim();
     if (!line) continue;
-    const named = levelsIn(line);
-    if (line.length <= 60 && !named.length && (/:$/.test(line) || !/[.;!?]/.test(line))) {
+    // A heading: not a bullet, short, no degree, and ends in ":" or names a section ("Preferred
+    // Qualifications"). A short bullet ("3+ years of Python") never starts a new section.
+    const bullet = /^\s*[•*\-–·]/.test(raw);
+    const named = levelsIn(line, true);
+    if (!bullet && line.length <= 60 && !named.length && (/:$/.test(line) || (!/[.;!?]/.test(line) && (PREF_HEAD.test(line) || REQ_HEAD.test(line))))) {
       section = PREF_HEAD.test(line) ? "preferred" : REQ_HEAD.test(line) ? "required" : null;
       continue;
     }
     for (const s of line.split(/(?<=[.;!?])\s+/)) {
-      const l = levelsIn(s);
+      const l = levelsIn(s, true);
       if (!l.length) continue;
       if (EQUIV_RE.test(s)) equivalent = true;
       (section === "preferred" || PREF_RE.test(s) ? pref : req).push(Math.min(...l));
@@ -939,7 +967,7 @@ export function degreeRequirement(job = {}, text = "") {
   }
   let min = req.length ? Math.min(...req) : null;
   const title = String(job.title || "");
-  if (levelsIn(title).join() === "4") min = 4;
+  if (levelsIn(title, true).join() === "4") min = 4;
   return { min, preferred: pref.length ? Math.min(...pref) : null, equivalent };
 }
 
