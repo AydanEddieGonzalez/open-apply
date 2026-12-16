@@ -347,3 +347,32 @@ test("tailorOnFill: a saved choice is kept", async () => {
   store = { settings: { autoTailor: true, tailorOnFill: false } };
   assert.equal((await S.getSettings()).tailorOnFill, false);
 });
+
+test("profiles: editing an entry keeps its id, so it changes in place and autofill follows", async () => {
+  twoProfiles();
+  await S.deleteProfile("p-b"); // one profile, as every current user has
+  // The Career hub's edit: the form's fields plus the entry's id.
+  const v = await S.updateProfile((p) => {
+    const cur = p.experience[0];
+    p.experience[0] = { id: cur.id, title: "Senior Analyst", company: "Acme Corp", location: "", start: "2024", end: "Present", bullets: ["Shared wording"] };
+    return p;
+  });
+  assert.equal(store.profile.experience.length, 2, "no copy left behind in the history");
+  assert.equal(v.currentCompany, "Acme Corp");
+  assert.equal(v.currentTitle, "Senior Analyst");
+});
+
+test("profiles: removing an entry deletes it with one profile, only unpicks it with more", async () => {
+  twoProfiles();
+  await S.removeEntry("experience", "x-1", { profileId: "p-b" });
+  assert.deepEqual(store.profiles.list[1].picks.experience, []);
+  assert.ok(store.profile.experience.some((e) => e.id === "x-1"), "Product still uses it");
+  assert.equal((await S.getProfile()).currentCompany, "Acme");
+  await S.deleteProfile("p-b");
+  await S.removeEntry("experience", "x-1");
+  assert.ok(!store.profile.experience.some((e) => e.id === "x-1"), "gone from the history");
+  assert.deepEqual(store.profiles.list[0].picks.experience, ["x-2"]);
+  const v = await S.getProfile();
+  assert.equal(v.currentCompany, "", "a deleted current job never fills Current employer");
+  assert.ok(!v.cv.experience.some((e) => e.id === "x-1"));
+});

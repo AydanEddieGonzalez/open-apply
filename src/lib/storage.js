@@ -407,6 +407,15 @@ export function setActiveProfile(id) {
   });
 }
 
+// The Career hub's Delete on an entry. With one profile the entry is deleted from the history (it
+// would otherwise stay there unseen, still filling Current employer and the CV). With more, it's only
+// taken off this profile: the others may use it.
+export async function removeEntry(kind, id, { profileId } = {}) {
+  const { list } = await getProfiles();
+  if (list.length === 1) return deleteHistoryEntry(kind, id);
+  return updateProfile((v) => ({ ...v, [kind]: (v[kind] || []).filter((e) => e.id !== id) }), { profileId });
+}
+
 // Deletes a history entry everywhere: from the history, every profile's picks, and their own wording.
 export async function deleteHistoryEntry(kind, id) {
   await ensureProfiles();

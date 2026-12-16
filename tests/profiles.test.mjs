@@ -345,3 +345,26 @@ test("edit: an entry deleted everywhere meanwhile is not added back", () => {
   assert.equal(added.base.experience.length, 2);
   assert.equal(added.profile.picks.experience.length, 2);
 });
+
+test("other sections: a save keeps each section's id, by heading, else by position", () => {
+  const prev = [
+    { id: "o-1", heading: "Awards", items: ["Dean's list"] },
+    { id: "o-2", heading: "Leadership", items: ["Club president"] },
+  ];
+  const next = [
+    { heading: "Leadership", items: ["Club president", "Mentor"] },
+    { heading: "Honors", items: ["Dean's list"] }, // renamed in place
+    { heading: "Languages", items: ["Spanish"] }, // new
+  ];
+  const out = P.keepSectionIds(prev, next);
+  assert.equal(out[0].id, "o-2");
+  assert.equal(out[1].id, "o-1");
+  assert.equal(out[2].id, undefined);
+  assert.deepEqual(out[0].items, ["Club president", "Mentor"]);
+  const base = { other: prev };
+  const profile = { id: "p", picks: { other: ["o-1", "o-2"] } };
+  const v = P.profileView(base, profile);
+  const res = P.applyViewEdit(base, profile, v, { ...v, other: out }, { onlyProfile: true });
+  assert.equal(res.base.other.length, 3, "only the new section is added");
+  assert.equal(res.base.other.find((s) => s.id === "o-1").heading, "Honors");
+});

@@ -297,6 +297,21 @@ export function migrateToProfiles(base = {}, settings = {}, documents = []) {
   return { base: b, profiles: { active: profile.id, list: [profile] } };
 }
 
+// Other sections edited as text come back without ids: each takes the id of the section with the same
+// heading, else of the first one left over in order (a renamed heading); only what's left after that is
+// new. Without this every save would add them all to the history again.
+export function keepSectionIds(prev = [], next = []) {
+  const kept = new Set(arr(next).map((s) => s?.id).filter(Boolean));
+  const left = arr(prev).filter((e) => e?.id && !kept.has(e.id));
+  const take = (e) => left.splice(left.indexOf(e), 1)[0];
+  const out = arr(next).map((s) => {
+    if (s?.id) return s;
+    const same = left.find((e) => norm(e.heading) === norm(s?.heading));
+    return same ? { ...s, id: take(same).id } : s;
+  });
+  return out.map((s) => (s?.id || !left.length ? s : { ...s, id: left.shift().id }));
+}
+
 export function prefsList(profiles) {
   return arr(profiles?.list).map((p) => p.preferences || {});
 }

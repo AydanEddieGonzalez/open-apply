@@ -4,8 +4,9 @@
 import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
 import { openFeedbackDialog } from "../feedback-form.js";
 import { store, go } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, saveSettings, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { saveProfile, updateProfile as saveProfilePatch, removeEntry, saveSettings, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
+import { keepSectionIds } from "../../lib/profiles.js";
 import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
 import { companyFromLink, followCompany, followedLabel, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
 import { uploadDocument, importResume, providerName } from "./documents.js";
@@ -192,7 +193,12 @@ function entriesCard(ctx, title, key, summary, fields) {
               h("button", { class: "icon-btn", "aria-label": `Edit ${main}`, onclick: () => editEntry(ctx, key, title, fields, i) }, icon("pencil")),
               h("button", { class: "icon-btn", "aria-label": `Delete ${main}`, onclick: async () => {
                 if (!confirm(`Delete ${main || "this entry"}?`)) return;
-                await updateProfile({ [key]: list.filter((_, j) => j !== i) }, "Deleted.");
+                // With one profile it's deleted from the history too, so it never fills a form again.
+                if (e.id) {
+                  await removeEntry(key, e.id);
+                  store.profile = await getProfile();
+                  toast("Deleted.", "ok");
+                } else await updateProfile({ [key]: list.filter((_, j) => j !== i) }, "Deleted.");
                 ctx.refresh();
               } }, icon("trash"))
             )
@@ -241,7 +247,8 @@ function editEntry(ctx, key, title, fields, index) {
       label: "Save",
       primary: true,
       onClick: async () => {
-        const entry = {};
+        // The entry keeps its id, so the edit changes it in the history instead of adding a copy.
+        const entry = cur.id ? { id: cur.id } : {};
         for (const [k, , kind] of fields) entry[k] = kind === "lines" ? inputs[k].value.split("\n").map((s) => s.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) : inputs[k].value.trim();
         const list = [...(store.profile[key] || [])];
         if (index == null) list.unshift(entry);
@@ -312,7 +319,7 @@ function otherCard(ctx) {
           primary: true,
           onClick: async () => {
             const secs = ta.value.split(/\n\s*\n/).map((b) => b.split("\n").filter(Boolean)).filter((b) => b.length).map(([heading, ...items]) => ({ heading: heading.trim(), items: items.map((i) => i.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) }));
-            await updateProfile({ other: secs });
+            await updateProfile({ other: keepSectionIds(other, secs) });
             ctx.refresh();
           },
         },

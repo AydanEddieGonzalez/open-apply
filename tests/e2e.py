@@ -1763,6 +1763,31 @@ def main():
         flat = [x for g in skills for x in g["items"]]
         check("Rust" in flat and "Go" in flat, f"skills editor saves new skills ({flat})")
         shot("profile")
+        # Editing an entry changes it in the history (no copy left behind); with one profile, Delete removes
+        # it from the history too, so it never fills a form again.
+        hist_len = lambda: len(sw.evaluate("async () => (await chrome.storage.local.get('profile')).profile.experience || []"))
+        n_hist = hist_len()
+        first_id = app.evaluate(VIEW_JS)["experience"][0]["id"]
+        app.locator(".entries li").first.locator("button[aria-label^='Edit']").click()
+        app.wait_for_selector("dialog .form-grid input")
+        loc = app.locator("dialog .form-grid input").nth(2)  # Location
+        loc.fill("Berkeley, CA")
+        app.click("dialog .modal-actions button:has-text('Save')")
+        app.wait_for_timeout(600)
+        v = app.evaluate(VIEW_JS)
+        check(hist_len() == n_hist and v["experience"][0]["id"] == first_id and v["experience"][0]["location"] == "Berkeley, CA",
+              f"editing an entry changes it in place ({hist_len()} vs {n_hist} in the history)")
+        app.click("button.add-entry:has-text('experience')")
+        app.wait_for_selector("dialog .form-grid input")
+        app.locator("dialog .form-grid input").nth(0).fill("Temp Role")
+        app.locator("dialog .form-grid input").nth(1).fill("Temp Co")
+        app.click("dialog .modal-actions button:has-text('Save')")
+        app.wait_for_timeout(600)
+        check(hist_len() == n_hist + 1, "an added entry joins the history")
+        app.once("dialog", lambda d: d.accept())
+        app.click("button[aria-label='Delete Temp Role']")
+        app.wait_for_timeout(600)
+        check(hist_len() == n_hist and "Temp Co" not in app.inner_text(".entries"), f"with one profile, Delete removes the entry from the history ({hist_len()} vs {n_hist})")
         # Common questions: answer one in the Career hub.
         app.goto(base + "#profile/answers"); app.wait_for_selector(".qa-list .qa-row")
         check(app.locator(".qa-row", has_text="at least 18 years old").count() == 1, "common questions tab lists built-in questions")
