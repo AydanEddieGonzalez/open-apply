@@ -873,6 +873,83 @@ export function degreesFromText(text) {
   return out;
 }
 
+// Degree levels, low to high. A job's minimum degree is the lowest it *requires* ("preferred" and
+// "a plus" don't count); a job above the user's level isn't recommended (Matches, Add best matches,
+// alerts) and sits behind a link in Jobs. When unsure, the job is shown.
+export const DEGREE_NAMES = ["No degree", "Associate", "Bachelor's", "Master's", "PhD"];
+const MS_PRODUCT = "(?! ?(office|excel|word|teams|access|sql|project|azure|dynamics|outlook|powerpoint|365))";
+const LEVEL_RES = [
+  [4, /\bph\.? ?d\b|\bdoctor(ate|al)\b|\bd\.?phil\b/i],
+  [3, new RegExp(`\\bmasters?\\b|\\bmaster's|\\bm\\.?s\\.?c?\\b${MS_PRODUCT}|\\bm\\.?eng\\b|\\bmba\\b|\\bm\\.?tech\\b|\\bmca\\b|\\bm\\.?phil\\b|\\bm\\.a\\.`, "i")],
+  [2, /\bbachelors?\b|\bbachelor's|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b|\bb\.?tech\b|\bb\.e\.?\b|\bbba\b|\bbca\b|\bundergraduate\b/i],
+  [1, /\bassociate'?s? degree\b|\bassociate of (arts|science|applied)\b|\ba\.a\.s?\.?/i],
+  [0, /\bhigh school\b|\bsecondary school\b|\bged\b/i],
+];
+// "Jackson, MS" is Mississippi, not a Master's.
+const levelsIn = (s) => {
+  s = s.replace(/\b[A-Z][a-z]+(?: [A-Z][a-z]+)*, MS\b/g, "");
+  return LEVEL_RES.filter(([, re]) => re.test(s)).map(([l]) => l);
+};
+
+// One degree's level ("B.S. Computer Science" -> 2), or null when it names none.
+export function degreeLevelOf(s) {
+  const l = levelsIn(String(s || ""));
+  return l.length ? Math.max(...l) : null;
+}
+
+// The user's highest degree, finished or in progress. null when nothing readable is filled in (not
+// "no degree": nothing is filtered then). Education that holds only a high school gives 0.
+export function userDegreeLevel(profile = {}) {
+  const names = [profile.degree, ...(profile.education || []).flatMap((e) => [e?.degree, /high school/i.test(e?.school || "") ? "high school" : ""])];
+  const l = names.map(degreeLevelOf).filter((x) => x != null);
+  return l.length ? Math.max(...l) : null;
+}
+
+const PREF_RE = /\b(preferred|preferably|nice[ -]to[ -]have|bonus|a plus|ideally|desired|desirable)\b/i;
+const PREF_HEAD = /\b(preferred|nice[ -]to[ -]have|bonus|desired|desirable|plus)\b/i;
+const REQ_HEAD = /\b(required|requirements?|minimum|basic|qualifications|must|need|who you are)\b/i;
+const EQUIV_RE = /\bor (an? )?equivalent\b|equivalent (practical |work |professional |combination)|\bor related experience\b/i;
+
+// { min, preferred, equivalent } for a job: the lowest required level, the lowest preferred one
+// (null when none), and whether equivalent experience is accepted. A list's own `degrees` field (the
+// degrees it accepts) wins; otherwise the text is read sentence by sentence under its headings.
+export function degreeRequirement(job = {}, text = "") {
+  if (job.degrees?.length) {
+    const l = job.degrees.map(degreeLevelOf).filter((x) => x != null);
+    return { min: l.length ? Math.min(...l) : null, preferred: null, equivalent: false };
+  }
+  const req = [];
+  const pref = [];
+  let equivalent = /\bno degree (is )?required\b|\bdegree not required\b/i.test(text);
+  let section = null;
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.replace(/^[\s•*\-–·]+/, "").trim();
+    if (!line) continue;
+    const named = levelsIn(line);
+    if (line.length <= 60 && !named.length && (/:$/.test(line) || !/[.;!?]/.test(line))) {
+      section = PREF_HEAD.test(line) ? "preferred" : REQ_HEAD.test(line) ? "required" : null;
+      continue;
+    }
+    for (const s of line.split(/(?<=[.;!?])\s+/)) {
+      const l = levelsIn(s);
+      if (!l.length) continue;
+      if (EQUIV_RE.test(s)) equivalent = true;
+      (section === "preferred" || PREF_RE.test(s) ? pref : req).push(Math.min(...l));
+    }
+  }
+  let min = req.length ? Math.min(...req) : null;
+  const title = String(job.title || "");
+  if (levelsIn(title).join() === "4") min = 4;
+  return { min, preferred: pref.length ? Math.min(...pref) : null, equivalent };
+}
+
+// Does a job fit a user at `level`? Unknown on either side, or equivalent experience: yes.
+export function degreeFits(job, level, text = "") {
+  if (level == null) return true;
+  const { min, equivalent } = degreeRequirement(job, text);
+  return min == null || equivalent || min <= level;
+}
+
 export function sponsorshipFromText(text) {
   if (/(will not|won't|cannot|unable to|not able to|do(es)? not)\s+(offer\s+|provide\s+)?sponsor/i.test(text)) return "Does not offer sponsorship";
   if (/u\.?s\.? citizen(ship)? (is )?required|must be a u\.?s\.? citizen/i.test(text)) return "U.S. citizenship required";
