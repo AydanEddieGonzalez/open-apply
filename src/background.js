@@ -472,9 +472,8 @@ const handlers = {
     const { url } = msg;
     let [art, profile, settings] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender)), getSettings()]);
     if (!art.tailoredText) return art;
-    // Made the other way (the CV setting changed since), or from a CV that changed: out of date.
     const made = art.tailoredMode || "resume";
-    if (made !== tailorMode(settings, profile) || (made === "cv" && art.tailoredCvHash !== cvHash(profile))) return { ...art, tailoredStale: true };
+    if (tailoredOutdated(art, profile, settings)) return { ...art, tailoredStale: true };
     if (made === "cv") return art; // its header is part of cvHash
     const body = resumeBodyHash(profile);
     // Made before tailoredBody was kept: if the whole resume still matches, so do its sections.
@@ -553,7 +552,9 @@ const handlers = {
     const key = jobKey(url);
     if (!force && fitInFlight.has(key)) return fitInFlight.get(key);
     const run = (async () => {
-      const [settings, profile] = await Promise.all([getSettings(), profileForUrl(url, tabOf(msg, sender), { save: true, job })]);
+      // profileId: an Autopilot row's own profile (the side panel's queue list), from OpenApply's pages only.
+      const chosen = isExtensionPage(sender) ? msg.profileId : undefined;
+      const [settings, profile] = await Promise.all([getSettings(), profileForUrl(url, tabOf(msg, sender), { save: true, job, profileId: chosen })]);
       const art = await getJobArtifacts(url);
       const hash = resumeHash(profile);
       // A score Chrome's built-in model made is redone once there's a key.
@@ -616,9 +617,15 @@ const handlers = {
   },
 
   // Files the content script uploads into <input type=file>.
+  // A tailored resume made with another profile than the job's now (switched in the side panel or on
+  // the job page) is out of date: that profile's own resume goes instead, with a note. Autofill would
+  // tailor again first when tailoring is on; Re-add never tailors by itself. One the user edited by
+  // hand stays theirs.
   async getResumeFile(msg, sender) {
     const { url } = msg;
-    const [art, profile] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender))]);
+    const [saved, profile] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender))]);
+    const otherProfile = !!saved.tailoredPdf && !saved.tailoredEdited && !!saved.tailoredProfileId && saved.tailoredProfileId !== profile.profileId;
+    const art = otherProfile ? {} : saved;
     const name = pdfFileName(profile.firstName, profile.lastName, "Resume");
     // The PDF fonts can't draw every script: a name (or many words) in Cyrillic, Greek, Arabic, Hebrew...
     // would print as "?". The resume the user uploaded shows them properly, so it goes instead.
@@ -637,9 +644,10 @@ const handlers = {
       }
       return { name, base64: art.tailoredPdf, tailored: true };
     }
-    if (profile.resumePdf?.base64) return { name: pdfFileName(profile.resumePdf.name), base64: profile.resumePdf.base64, tailored: false };
+    const note = otherProfile ? { note: `The tailored resume was made for another profile, so ${profile.profileName ? profile.profileName + "'s" : "this profile's"} resume was used. Tailor again for this one.` } : {};
+    if (profile.resumePdf?.base64) return { name: pdfFileName(profile.resumePdf.name), base64: profile.resumePdf.base64, tailored: false, ...note };
     if (profile.resumeText) {
-      return { name, base64: bytesToBase64(resumeToPdf(profile.resumeText, { font: await resumeFont(profile) })), tailored: false };
+      return { name, base64: bytesToBase64(resumeToPdf(profile.resumeText, { font: await resumeFont(profile) })), tailored: false, ...note };
     }
     return null;
   },
@@ -1746,9 +1754,11 @@ async function readResume(base64, name) {
 // for the job's info (profileForJob: what's saved, with what the page sent where nothing is saved); the
 // active profile. An id no longer in the list is skipped.
 // The queue item is found by tab, not by address: a form's address often isn't the queued posting's.
-export async function resolveProfileId({ url, tabId, job } = {}) {
+export async function resolveProfileId({ url, tabId, job, profileId } = {}) {
   const [profiles, art, queue] = await Promise.all([getProfiles(), url ? getJobArtifacts(url) : {}, tabId != null ? getQueue() : null]);
   const known = (id) => !!id && profiles.list.some((p) => p.id === id);
+  // A queue item's choice named by the page asking (its row in the side panel): like 1. below.
+  if (known(profileId)) return profileId;
   if (queue) {
     const sender = { tab: { id: tabId } };
     const item = (isQueueTab(queue, sender) && queue.items[queue.currentIndex]) || parkedItem(queue, sender);
@@ -1764,8 +1774,8 @@ export async function resolveProfileId({ url, tabId, job } = {}) {
 // job keeps that choice on the job (artifacts.profileId), so a change of preferences later can't move
 // Tailor and Autofill onto different profiles. A saved choice is never replaced (one for a deleted
 // profile is).
-async function profileForUrl(url, tabId, { save = false, job } = {}) {
-  const profileId = await resolveProfileId({ url, tabId, job });
+async function profileForUrl(url, tabId, { save = false, job, profileId: chosen } = {}) {
+  const profileId = await resolveProfileId({ url, tabId, job, profileId: chosen });
   if (save) await keepJobProfile(url, profileId);
   return getProfile({ profileId });
 }
@@ -1815,10 +1825,19 @@ async function tailorJob(url, job, tabId) {
     tailoredFrom: resumeHash(profile),
     tailoredBody: resumeBodyHash(profile),
     tailoredMode: mode,
+    tailoredProfileId: profile.profileId || null,
     tailoredCvHash: extra.tailoredCvHash || null,
     tailoredEdited: false,
     tailoredMadeBy: madeBy(settings),
   });
+}
+// A tailored resume that no longer fits how it would be made now: made the other way (the CV setting
+// changed since), from a CV that changed, or with another profile than the job's now. (The resume
+// mode's body check is in getArtifacts.)
+function tailoredOutdated(art, profile, settings) {
+  const made = art.tailoredMode || "resume";
+  if (made !== tailorMode(settings, profile) || (made === "cv" && art.tailoredCvHash !== cvHash(profile))) return true;
+  return !!art.tailoredProfileId && !!profile.profileId && art.tailoredProfileId !== profile.profileId;
 }
 const hasCv = (profile) => !!(profile.cv && (profile.cv.experience?.length || profile.cv.projects?.length || profile.cv.other?.length));
 // Which way a resume is tailored now: from the CV when the setting is on and there is one.

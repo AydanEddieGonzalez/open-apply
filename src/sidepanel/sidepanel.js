@@ -932,7 +932,8 @@ async function fillRing(ring, item, saved) {
   try {
     const [settings, profile] = await Promise.all([getSettings(), getProfile({ profileId: item.profileId })]);
     if (!(settings.autoFitScore && settings.keys[settings.provider] && profile.resumeText)) return draw(null);
-    draw((await send("matchScore", { url: item.url, job: { title: item.title, company: item.company } })).score);
+    // The row's own profile (Autopilot's choice), so a first score never pins the job to its best fit.
+    draw((await send("matchScore", { url: item.url, job: { title: item.title, company: item.company }, ...(item.profileId ? { profileId: item.profileId } : {}) })).score);
   } catch {
     draw(null);
   }

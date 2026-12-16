@@ -1749,3 +1749,43 @@ test("profiles: a resume read into a profile updates its entries instead of addi
   assert.equal(raw.experience[1].title, "Analyst");
   assert.equal(raw.profileId, undefined);
 });
+
+// Re-add resume (and Autofill with tailoring off) after the job's profile changed: the tailored resume
+// was made for the other profile, so that profile's own resume goes, with a note saying why.
+test("profiles: a tailored resume from another profile isn't attached; the job's profile's resume is", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/ra1";
+  store[artKey(url)] = { profileId: "pm" };
+  captureReply(JSON.stringify({ entries: [{ id: "exp:0", bullets: ["Ran 30 user interviews"] }], notes: [] }));
+  await send({ type: "tailor", url, job: { title: "Product Manager Intern", company: "Acme", description: "Interviews" } }, pageOf(url));
+  assert.equal(store[artKey(url)].tailoredProfileId, "pm");
+  assert.equal((await send({ type: "getResumeFile", url }, pageOf(url))).tailored, true, "same profile: the tailored one");
+  await send({ type: "setJobProfile", url, profileId: "ds" }, extSender);
+  const file = await send({ type: "getResumeFile", url }, pageOf(url));
+  assert.equal(file.tailored, false);
+  assert.equal(file.base64, "RFM=", "DS's own resume");
+  assert.match(file.note, /another profile/);
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).tailoredStale, true);
+  // A tailored resume the user edited by hand stays theirs.
+  store[artKey(url)].tailoredEdited = true;
+  assert.equal((await send({ type: "getResumeFile", url }, pageOf(url))).tailored, true);
+});
+
+// The side panel's queue rows score each job with the row's profile, never its best fit.
+test("profiles: matchScore from OpenApply's pages uses the profileId it's given", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/ms1";
+  captureReply(JSON.stringify({ score: 64, verdict: "stretch", strengths: [], gaps: [] }));
+  await send({ type: "matchScore", url, job: { title: "Data Scientist Intern", company: "Acme" }, profileId: "pm" }, extSender);
+  assert.equal(store[artKey(url)].profileId, "pm", "the row's profile, not DS (best fit)");
+  // Without one: best fit.
+  const url2 = "https://jobs.lever.co/acme/ms2";
+  captureReply(JSON.stringify({ score: 64, verdict: "stretch", strengths: [], gaps: [] }));
+  await send({ type: "matchScore", url: url2, job: { title: "Data Scientist Intern", company: "Acme" } }, extSender);
+  assert.equal(store[artKey(url2)].profileId, "ds");
+  // An unknown id falls back to the usual order.
+  const url3 = "https://jobs.lever.co/acme/ms3";
+  captureReply(JSON.stringify({ score: 64, verdict: "stretch", strengths: [], gaps: [] }));
+  await send({ type: "matchScore", url: url3, job: { title: "Data Scientist Intern", company: "Acme" }, profileId: "gone" }, extSender);
+  assert.equal(store[artKey(url3)].profileId, "ds");
+});

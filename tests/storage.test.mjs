@@ -459,3 +459,61 @@ test("two profiles: Set as default and delete stay in the resume's own group", (
   assert.deepEqual(del.filter((d) => d.isDefault).map((d) => d.id), ["a1", "c1"], "b's group had no other resume");
   assert.deepEqual(S.withoutDocument(docs, "a1").filter((d) => d.isDefault).map((d) => d.id), ["a2", "b1", "c1"]);
 });
+
+test("import: an older export with profiles present is migrated, so the active profile shows its entries", async () => {
+  twoProfiles();
+  const old = {
+    version: 2,
+    profile: {
+      firstName: "Riley", email: "riley@example.com",
+      experience: [{ title: "Barista", company: "Bean Co", start: "2022", end: "2023", bullets: ["Made coffee"] }],
+      skills: [{ label: "", items: ["Latte art"] }],
+      preferences: { roles: ["Barista"], companies: [] },
+      extraContext: "Morning shifts",
+    },
+    tracker: [{ url: "https://x.test/1", title: "Barista", status: "Applied" }],
+    documents: [{ id: "d-old", kind: "resume", name: "riley.pdf", base64: "R", isDefault: true }],
+  };
+  await S.importData(old);
+  const view = await S.getProfile();
+  assert.deepEqual(view.experience.map((e) => e.company), ["Bean Co"]);
+  assert.ok(view.experience[0].id, "entries get ids");
+  assert.deepEqual(view.skills, [{ label: "", items: ["Latte art"] }]);
+  assert.deepEqual(view.preferences.roles, ["Barista"]);
+  assert.equal(view.extraContext, "Morning shifts");
+  assert.equal(view.resumePdf.name, "riley.pdf");
+  const { list } = await S.getProfiles();
+  assert.equal(list.length, 1, "the imported profile replaces the ones there were");
+  assert.equal("skills" in store.profiles.list[0], true);
+  assert.equal("extraContext" in store.profile, false, "the base is migrated");
+  assert.deepEqual(store.tracker, old.tracker);
+});
+
+test("export and import: version 3 keeps both profiles; keys and passwords never go in", async () => {
+  twoProfiles();
+  store.settings = { provider: "anthropic", keys: { anthropic: "sk-ant-secret" } };
+  store.vault = { "acme.wd5": { password: "enc-secret" } };
+  store.tracker = [{ url: "https://x.test/2", title: "PM", status: "Saved", profileId: "p-a" }];
+  const data = await S.exportData();
+  assert.equal(data.version, 3);
+  assert.deepEqual(Object.keys(data).sort(), ["documents", "profile", "profiles", "tracker", "version"]);
+  const text = JSON.stringify(data);
+  assert.ok(!text.includes("sk-ant-secret") && !text.includes("enc-secret"), "no API keys or passwords");
+  assert.equal("resumePdf" in data.profile, false, "the base, not a view");
+  const before = structuredClone({ profile: store.profile, profiles: store.profiles, documents: store.documents });
+  store.profile = { firstName: "Changed" };
+  store.profiles = { active: "p-z", list: [{ id: "p-z", name: "Other", picks: {} }] };
+  await S.importData(JSON.parse(text));
+  assert.deepEqual(store.profiles.list.map((p) => p.name), ["Product", "DS"]);
+  assert.equal(store.profile.firstName, "Sam");
+  assert.deepEqual(store.documents, before.documents);
+  assert.equal((await S.getProfile({ profileId: "p-b" })).resumePdf.name, "ds.pdf");
+  assert.deepEqual((await S.getProfile({ profileId: "p-b" })).experience.map((e) => e.id), ["x-1"]);
+});
+
+test("import: a first-version export's resume PDF becomes the default resume", async () => {
+  twoProfiles();
+  await S.importData({ profile: { firstName: "Lee", resumePdf: { name: "lee.pdf", base64: "L" } } });
+  assert.equal((await S.getProfile()).resumePdf.name, "lee.pdf");
+  assert.equal(store.documents.filter((d) => d.isDefault).length, 1);
+});

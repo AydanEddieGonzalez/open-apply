@@ -286,17 +286,45 @@ export async function getBase() {
   return (await readState()).base;
 }
 
-// Replaces the whole base (import). Before the first migration it's migrated like an old profile.
-export async function saveProfile(base) {
+// Replaces the whole profile (import). With profiles (an export from version 3 on) both keys are
+// written as they are. Without (an older export: one flat profile), it's migrated like an old
+// profile at update and replaces the profiles there are now, so the active profile picks the
+// imported entries (writing only the base would leave the old picks pointing at ids that are gone).
+export async function saveProfile(base, profiles = null) {
   await getDocuments();
   const settings = await getSettings();
   return withLock("profile", async () => {
-    const { profiles, documents } = await readState({ docs: true });
-    if (profiles) return chrome.storage.local.set({ profile: base });
+    if (profiles?.list?.length) return chrome.storage.local.set({ profile: base, profiles });
+    const { documents } = await readState({ docs: true });
     const old = { ...(base || {}), preferences: { ...structuredClone(DEFAULT_PROFILE.preferences), ...(base?.preferences || {}) } };
     const m = migrateToProfiles(old, settings, documents);
     await chrome.storage.local.set({ profile: m.base, profiles: m.profiles });
   });
+}
+
+// Export: what Back up your data saves. The base and the profiles as stored (not a view: a view
+// carries the resume PDF and facts made from the history), the tracker, and the documents. Never the
+// settings (API keys) or the vault (job site passwords).
+export async function exportData() {
+  const [profile, profiles, tracker, documents] = await Promise.all([getBase(), getProfiles(), getTracker(), getDocuments()]);
+  return { version: 3, profile, profiles, tracker, documents };
+}
+
+// Import: the documents first (a migrated profile's resume is found among them), then the profile.
+// An older export without documents but with the old profile's resume PDF keeps it as a document.
+// prepare(old): the page's clean-up of an older export's flat profile (syncDerived).
+export async function importData(data, { prepare = (p) => p } = {}) {
+  if (!data || typeof data !== "object") throw new Error("That file isn't an OpenApply export.");
+  if (Array.isArray(data.tracker)) await chrome.storage.local.set({ tracker: data.tracker });
+  if (Array.isArray(data.documents)) await chrome.storage.local.set({ documents: data.documents });
+  else if (data.profile?.resumePdf?.base64) {
+    const docs = (await getDocuments()).map((d) => (d.kind === "resume" ? { ...d, isDefault: false } : d));
+    const { name, base64 } = data.profile.resumePdf;
+    await chrome.storage.local.set({ documents: [{ id: newId("doc"), kind: "resume", name: name || "Resume", base64, createdAt: Date.now(), isDefault: true }, ...docs] });
+  }
+  if (!data.profile) return;
+  const profiles = Number(data.version) >= 3 && data.profiles?.list?.length ? data.profiles : null;
+  await saveProfile(profiles ? data.profile : prepare({ ...DEFAULT_PROFILE, ...data.profile }), profiles);
 }
 
 // Writes what changed: the base, the profiles, or both in one write. Nothing when nothing changed (a

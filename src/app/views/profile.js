@@ -4,7 +4,7 @@
 import { h, icon, send, toast, modal, menu, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
 import { openFeedbackDialog } from "../feedback-form.js";
 import { store, go, multiProfile, reloadProfiles, hasAi } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, removeEntry, resumeDocFor, deleteHistoryEntry, updateProfiles, createProfile, renameProfile, deleteProfile, setActiveProfile, saveDocuments, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { exportData, importData, updateProfile as saveProfilePatch, removeEntry, resumeDocFor, deleteHistoryEntry, updateProfiles, createProfile, renameProfile, deleteProfile, setActiveProfile, saveDocuments, updateSettings, getSettings, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { keepSectionIds } from "../../lib/profiles.js";
 import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
@@ -1315,10 +1315,8 @@ function dataCard(ctx) {
   const importInput = h("input", { type: "file", accept: "application/json", hidden: true });
   importInput.onchange = async () => {
     try {
-      const data = JSON.parse(await importInput.files[0].text());
-      if (data.profile) await saveProfile(syncDerived({ ...DEFAULT_PROFILE, ...data.profile }));
-      if (Array.isArray(data.tracker)) await chrome.storage.local.set({ tracker: data.tracker });
-      if (Array.isArray(data.documents)) await chrome.storage.local.set({ documents: data.documents });
+      // An older export (one flat profile) is migrated like an update, so its entries show.
+      await importData(JSON.parse(await importInput.files[0].text()), { prepare: (p) => syncDerived(p) });
       toast("Imported.", "ok");
       setTimeout(() => location.reload(), 600);
     } catch (e) {
@@ -1328,11 +1326,10 @@ function dataCard(ctx) {
   const action = (title, desc, ...controls) =>
     h("div", { class: "setting-row" }, h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)), h("div", { class: "row" }, ...controls));
   const card = settingsCard("data", "shield", "Data", "Everything stays in this browser. Nothing is sent to OpenApply.",
-    action("Back up your data", "Your profile, tracker, and documents as a file. API keys are never included.",
+    action("Back up your data", "Your profiles, tracker, and documents as a file. API keys and saved passwords are never included.",
       h("button", { class: "btn", onclick: async () => {
         // As stored now, not this page's copy: answers learned on an application since it opened are kept.
-        const [tracker, profile, documents] = await Promise.all([getTracker(), getProfile(), getDocuments()]);
-        const blob = new Blob([JSON.stringify({ version: 2, profile, tracker, documents }, null, 2)], { type: "application/json" });
+        const blob = new Blob([JSON.stringify(await exportData(), null, 2)], { type: "application/json" });
         h("a", { href: tempObjectUrl(blob), download: "openapply-export.json" }).click();
       } }, "Export data"),
       h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),
