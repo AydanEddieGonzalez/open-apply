@@ -1072,9 +1072,9 @@ def two_profiles(ctx, sw, ext_id, check, app, base):
                     "skills": [{"label": "", "items": ["Figma", "Python", "SQL"]}], "preferences": {"companies": []}},
         "profiles": {"active": "p-prod", "list": [
             {"id": "p-prod", "name": "Product", "picks": picks(["x-tp1", "x-tp2"]), "bullets": {}, "skills": [{"label": "", "items": ["Figma", "Python"]}],
-             "preferences": {"roles": ["Product Manager", "Software Engineer"]}, "resumeDocId": "d-tp-prod", "letter": None, "template": None, "notes": "", "createdAt": 1},
+             "preferences": {"roles": ["Product Manager"]}, "resumeDocId": "d-tp-prod", "letter": None, "template": None, "notes": "", "createdAt": 1},
             {"id": "p-ds", "name": "DS", "picks": picks(["x-tp2", "x-tp3"]), "bullets": {}, "skills": [{"label": "", "items": ["Python", "SQL"]}],
-             "preferences": {"roles": ["Data Science", "Machine Learning"]}, "resumeDocId": "d-tp-ds", "letter": None, "template": None, "notes": "", "createdAt": 2},
+             "preferences": {"roles": ["Data Science"]}, "resumeDocId": "d-tp-ds", "letter": None, "template": None, "notes": "", "createdAt": 2},
         ]},
         "documents": [
             {"id": "d-tp-prod", "kind": "resume", "name": "Product_Resume", "base64": TP_PDF("product"), "profileId": "p-prod", "isDefault": True, "createdAt": 1},
@@ -1130,6 +1130,11 @@ def two_profiles(ctx, sw, ext_id, check, app, base):
         check(False, f"two profiles: side panel flow ({e})")
     pnl.close(); job.close()
 
+    # Extra roles only so the mock job list's titles land in each profile's Matches.
+    sw.evaluate("""async () => { const { profiles } = await chrome.storage.local.get('profiles');
+        profiles.list.find((p) => p.id === 'p-prod').preferences.roles.push('Software Engineer');
+        profiles.list.find((p) => p.id === 'p-ds').preferences.roles.push('Machine Learning');
+        await chrome.storage.local.set({ profiles }); }""")
     # Dashboard: reload so the page reads the two profiles.
     app.goto(base + "#home"); app.reload(); app.wait_for_timeout(800)
     # Matches: narrowed to one profile, and a job page's Profile picker saves the choice on the job.
