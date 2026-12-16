@@ -958,3 +958,10 @@ test("no-key AI: a job whose answers came from Chrome's built-in model is never 
   assert.equal(OA.usedLocalAI({ title: "Designer", company: "Acme" }), false, "the next job in the queue tab");
   assert.equal(OA.LOCAL_AI_REVIEW, "Check the AI answers: made without an API key");
 });
+
+test("tailoring follows the switch for how the fill started", () => {
+  assert.equal(OA.tailorSwitch({ autoTailor: true, tailorOnFill: false }, false), false);
+  assert.equal(OA.tailorSwitch({ autoTailor: true, tailorOnFill: false }, true), true);
+  assert.equal(OA.tailorSwitch({ autoTailor: false, tailorOnFill: true }, false), true);
+  assert.equal(OA.tailorSwitch({ autoTailor: false, tailorOnFill: true }, true), false);
+});

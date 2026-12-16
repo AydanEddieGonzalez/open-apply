@@ -1926,6 +1926,9 @@
     }
   };
 
+  // Automatic tailoring has two switches: "Tailor in Autopilot" (autoTailor) for a queue run, and
+  // "Tailor when I autofill" (tailorOnFill) for the side panel's Autofill, Apply, and the shortcut.
+  OA.tailorSwitch = (settings, inRun) => !!(inRun ? settings?.autoTailor : settings?.tailorOnFill);
   OA.mayAutoSubmit = (adapterName, settings) => !!settings?.autoSubmit && adapterName !== "generic" && !OA.adapters.find((a) => a.name === adapterName)?.generic;
   OA.pickAdapter = () => OA.adapters.find((a) => a.name !== "generic" && a.detect(location)) || OA.adapters.find((a) => a.name === "generic");
 })();

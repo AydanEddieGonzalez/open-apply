@@ -114,7 +114,7 @@ PROFILE = {
     "gender": "Decline to self-identify", "hispanic": "Yes", "race": "Decline to self-identify", "currentCompany": "IPick.AI",
     "resumeText": "Aydan Gonzalez\naydan@example.com\n## Experience\n### ML Intern | IPick.AI | 2026\n- Built LLM portfolio tool in Python\n## Skills\nPython, PyTorch",
 }
-SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "autoTailor": True, "autoSubmit": False}
+SETTINGS = {"provider": "anthropic", "keys": {"anthropic": "sk-ant-test"}, "autoTailor": True, "tailorOnFill": True, "autoSubmit": False}
 
 llm_calls = []
 llm_models = []
@@ -1088,6 +1088,14 @@ def main():
         page = ctx.new_page()
         page.goto("https://job-boards.greenhouse.io/acme/jobs/1")
         page.wait_for_timeout(1200)
+        # Only "Tailor in Autopilot" on: a manual Autofill fills but never tailors.
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: {...s, tailorOnFill: false}})", [SETTINGS])
+        sw.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
+            return await chrome.tabs.sendMessage(tab.id, {type: "oa:fill"});
+        }""")
+        check(not any("Tailor" in c for c in llm_calls), "manual fill with only the Autopilot switch on doesn't tailor")
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: s})", [SETTINGS])
         res = sw.evaluate("""async () => {
             const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
             return await chrome.tabs.sendMessage(tab.id, {type: "oa:fill"});
@@ -1204,6 +1212,9 @@ def main():
             page.close()
 
         # ---------- Lever: queue / auto-apply run ----------
+        # Only "Tailor in Autopilot" on: the run still tailors.
+        sw.evaluate("([s]) => chrome.storage.local.set({settings: {...s, tailorOnFill: false}})", [SETTINGS])
+        tailors_before_run = sum("Tailor" in c for c in llm_calls)
         q = sw.evaluate("""async () => {
             const q = {items: [{url: "https://jobs.lever.co/acme/abc-123", status: "pending"}], running: false, currentIndex: -1, tabId: null};
             await chrome.storage.local.set({queue: q});
@@ -1228,6 +1239,8 @@ def main():
             check(lv("input[name=org]") == "IPick.AI", "lever current company")
             check(lv("input[name='urls[GitHub]']") == "https://github.com/AydanEddieGonzalez", "lever github")
             check(lever.eval_on_selector("input[name=resume]", "e => e.files.length") == 1, "lever resume attached")
+            check(sum("Tailor" in c for c in llm_calls) > tailors_before_run, "Autopilot tailors with only the Autopilot switch on")
+            sw.evaluate("([s]) => chrome.storage.local.set({settings: s})", [SETTINGS])
             qstate = sw.evaluate("async () => (await chrome.storage.local.get('queue')).queue")
             check(qstate["items"][0]["status"] == "review", "queue item waiting for review (no auto-submit)")
             check("/apply" in lever.url, "lever not auto-submitted")
