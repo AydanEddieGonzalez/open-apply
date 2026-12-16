@@ -589,10 +589,11 @@ $("btn-cover").onclick = async () => {
   if (coverOpening) return; // a double click while the profile loads
   coverOpening = true;
   try {
-    const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
+    // The job's profile, whose letter defaults the background reads and saves.
+    const [profile, settings] = await Promise.all([send("getProfile", { url: current.url, tabId: current.tabId }), getSettings()]);
     openLetterDialog({
       profile,
-      saved: settings.letter,
+      saved: profile.letter ?? settings.letter,
       onWrite: async (options) => {
         await send("coverLetter", { url: current.url, job: job(), options });
         setTimeout(async () => {

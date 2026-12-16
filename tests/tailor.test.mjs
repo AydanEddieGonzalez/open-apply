@@ -160,3 +160,22 @@ test("final #8: a greeting or sign-off the AI wrote anyway isn't doubled", () =>
   assert.equal((text.match(/^Best,/gm) || []).length, 1);
   assert.ok(text.includes("\n\nDear Acme Hiring Team,\n\nOpening."));
 });
+
+test("the CV hash ignores entry ids, so the update's ids don't make every CV-built resume stale", async () => {
+  const p = { ...withText(base(1)), cv: cvOf(2) };
+  const ids = (list) => list.map((e, i) => ({ id: "x-" + i, ...e }));
+  const withIds = { ...p, cv: { ...p.cv, experience: ids(p.cv.experience), education: ids(p.cv.education || []), projects: ids(p.cv.projects || []) } };
+  assert.equal(cvHash(withIds), cvHash(p));
+  // A real change still counts.
+  withIds.cv.experience[0] = { ...withIds.cv.experience[0], title: "Changed" };
+  assert.notEqual(cvHash(withIds), cvHash(p));
+});
+
+test("a CV-built resume made before profiles keeps its hash after the migration (CV = resume entries + more)", async () => {
+  const { migrateToProfiles, profileView } = await import("../src/lib/profiles.js");
+  const exp = [{ title: "ML Intern", company: "IPick", start: "2025", end: "Present", bullets: ["Built a ranking model"] }];
+  const old = withText({ ...base(0), experience: exp, projects: [] });
+  old.cv = { education: old.education, experience: [...exp, { title: "RA", company: "Lab", start: "2024", end: "2024", bullets: ["Trained models"] }], projects: [], skills: old.skills, other: [] };
+  const m = migrateToProfiles(old, {}, []);
+  assert.equal(cvHash(profileView(m.base, m.profiles.list[0])), cvHash(old));
+});

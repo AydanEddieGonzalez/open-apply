@@ -1,7 +1,11 @@
 import {
   getSettings,
   getProfile,
+  getProfiles,
+  getBase,
   updateProfile,
+  updateBase,
+  mergeResume,
   getJobArtifacts,
   saveJobArtifacts,
   getTracker,
@@ -48,6 +52,7 @@ import { findAccounts, runInboxCheck } from "./lib/inbox-run.js";
 import { undoPatch } from "./lib/inbox.js";
 import { findAnswer, mergeAnswers, withoutSensitive } from "./lib/answers.js";
 import { appliedMatcher } from "./lib/tracker.js";
+import { profileForJob, prefsList } from "./lib/profiles.js";
 
 const fitInFlight = new Map(); // jobKey -> Promise of the AI fit score being computed
 const tailorInFlight = new Map(); // jobKey -> Promise of the tailored resume being made
@@ -158,11 +163,13 @@ async function runJobAlerts(fetchJobs) {
     await writeAlertsSeen({ keys: [], srcs: null });
     return { skipped: "off" };
   }
-  const profile = await getProfile();
-  const cache = await fetchJobs({ settings, profile });
+  // Every profile's preferences search; followed companies and the degree are shared (the base).
+  const [base, profiles] = await Promise.all([getBase(), getProfiles()]);
+  const companies = base.preferences?.companies || [];
+  const cache = await fetchJobs({ settings, profile: base });
   // Offline, or every source failed and the last good list came back: nothing is known to be new.
   // One failing source (a dead company board) doesn't stop the check: its old rows are kept.
-  const sources = (settings.jobFeeds || []).filter((f) => f.enabled !== false).length + (profile.preferences?.companies || []).length;
+  const sources = (settings.jobFeeds || []).filter((f) => f.enabled !== false).length + companies.length;
   if (!cache?.jobs?.length || (cache.fetchedAt < start && (cache.errors?.length || 0) >= Math.max(1, sources))) return { skipped: "offline" };
   const jobs = cache.jobs;
   // A list's source includes its link, so a list that moved (the repos rename each season) is new.
@@ -178,13 +185,13 @@ async function runJobAlerts(fetchJobs) {
   const found = newAlertJobs({
     jobs,
     seen: new Set(seen.keys),
-    prefs: profile.preferences || {},
+    prefs: prefsList(profiles),
     isApplied: appliedMatcher(tracker, jobKey),
     hidden: new Set(hidden),
     knownSrcs: seen.srcs ? new Set(seen.srcs) : null,
     srcOf,
-    followedNames: (profile.preferences?.companies || []).map((c) => c.name),
-    degreeLevel: userDegreeLevel(profile),
+    followedNames: companies.map((c) => c.name),
+    degreeLevel: userDegreeLevel(base),
   });
   const ids = [...found.followed, ...found.matches].map((j) => j.id);
   await writeAlertsSeen({ keys: nextSeen(seen.keys, jobs), srcs });
@@ -380,7 +387,7 @@ chrome.commands?.onCommand.addListener((command, tab) => {
 
 // Common questions learned before passwords were filtered out (e.g. Workday's account step) are deleted.
 async function removeSensitiveAnswers() {
-  await updateProfile((p) => ({ ...p, answers: withoutSensitive(p.answers || []) }));
+  await updateBase((b) => ({ ...b, answers: withoutSensitive(b.answers || []) }));
 }
 
 // ---------------- Message router ----------------
@@ -393,14 +400,24 @@ const handlers = {
     const settings = await getSettings();
     return isExtensionPage(sender) ? settings : { ...settings, keys: {}, hasKey: !!settings.keys?.[settings.provider] };
   },
-  // Likewise the profile: a web page gets it without the resume PDF (megabytes of base64; the form's
-  // file comes through getResumeFile), the CV, and the saved answers (read through savedAnswers),
-  // none of which a content script reads.
-  async getProfile(_msg, sender) {
-    const profile = await getProfile();
-    if (isExtensionPage(sender)) return profile;
-    const { resumePdf, cv, answers, ...rest } = profile;
+  // Likewise the profile: a web page gets its job's profile (by the page's address and tab) without
+  // the resume PDF (megabytes of base64; the form's file comes through getResumeFile), the CV, and the
+  // saved answers (read through savedAnswers), none of which a content script reads.
+  // OpenApply's pages get a profile by profileId, else the job's (url), else the active one.
+  async getProfile(msg, sender) {
+    const { url, profileId } = msg || {};
+    if (isExtensionPage(sender)) {
+      if (profileId) return getProfile({ profileId });
+      return url ? jobProfile(url, tabOf(msg, sender)) : getProfile();
+    }
+    const { resumePdf, cv, answers, ...rest } = await jobProfile(contentUrl(sender), sender.tab?.id);
     return rest;
+  },
+  // The profile a job uses, chosen on OpenApply's pages (the side panel's or job page's switcher).
+  async setJobProfile({ url, profileId }) {
+    const { list } = await getProfiles();
+    if (!list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
+    return saveJobArtifacts(url, { profileId });
   },
   async testKey() {
     const settings = await getSettings();
@@ -412,25 +429,15 @@ const handlers = {
     return { ok: true, reply: text.slice(0, 50) };
   },
 
-  // Reads an uploaded resume PDF with the user's AI provider and returns structured sections.
-  async parseResume({ base64, name }) {
-    const settings = await getSettings();
-    // No key: read the text here, and Chrome's built-in model sorts it (it can't take a PDF). A long
-    // resume that doesn't fit is sorted in parts.
-    if ((await aiBackend(settings)) === "chrome") {
-      const text = await pdfText(base64);
-      if (!readable(text)) throw new Error(UNREADABLE);
-      try {
-        return { ...(await completeJSON({ settings, ...parseResumeTextPrompt(text), maxTokens: 16000 })), madeBy: "chrome" };
-      } catch (e) {
-        if (e.message !== TOO_LONG) throw e;
-        const parts = [];
-        for (const part of resumeParts(text)) parts.push(await completeJSON({ settings, ...parseResumeTextPrompt(part), maxTokens: 16000 }));
-        return { ...mergeParsedParts(parts), madeBy: "chrome" };
-      }
-    }
-    const { system, prompt } = parseResumePrompt();
-    return completeJSON({ settings, system, prompt, maxTokens: 16000, files: [{ base64, mime: "application/pdf", name }], effort: "low" });
+  // Reads an uploaded resume PDF with the user's AI provider. With a profile (profileId, or a new one
+  // named newProfileName) the resume goes into the history and that profile (mergeResume: entries
+  // already there are updated, never added twice) and its view comes back; without one (a CV), the
+  // structured sections.
+  async parseResume({ base64, name, profileId, newProfileName }) {
+    const parsed = await readResume(base64, name);
+    if (!profileId && !newProfileName) return parsed;
+    const view = await mergeResume(parsed, { profileId, newProfileName });
+    return parsed?.madeBy ? { ...view, madeBy: parsed.madeBy } : view;
   },
 
   // Job info is saved on the job page so the apply page (often a different URL) can reuse it.
@@ -445,8 +452,9 @@ const handlers = {
   // (tailoredEdited): then the side panel says it's out of date and leaves the choice to them.
   // Only the sections count (tailoredBody). New contact lines (a new phone number) are put into the
   // tailored resume here, with a new PDF, and no AI call.
-  async getArtifacts({ url }) {
-    let [art, profile, settings] = await Promise.all([getJobArtifacts(url), getProfile(), getSettings()]);
+  async getArtifacts(msg, sender) {
+    const { url } = msg;
+    let [art, profile, settings] = await Promise.all([getJobArtifacts(url), jobProfile(url, tabOf(msg, sender)), getSettings()]);
     if (!art.tailoredText) return art;
     // Made the other way (the CV setting changed since), or from a CV that changed: out of date.
     const made = art.tailoredMode || "resume";
@@ -467,9 +475,10 @@ const handlers = {
     }
     return tailoredStale ? { ...art, tailoredStale } : art;
   },
-  async saveArtifacts({ url, patch }) {
+  async saveArtifacts(msg, sender) {
+    const { url, patch } = msg;
     if (patch.tailoredText !== undefined || patch.coverLetter !== undefined) {
-      const profile = await getProfile();
+      const profile = await jobProfile(url, tabOf(msg, sender));
       const font = await resumeFont(profile);
       if (patch.tailoredText !== undefined) {
         patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle(profile), font }));
@@ -494,17 +503,20 @@ const handlers = {
   //   entries, and bullet counts stay (lockedResume).
   // - Only pasted resume text: the AI rewrites the text as before.
   // A tailor already running for this job is shared, not started again.
-  async tailor({ url, job }) {
-    return shared(tailorInFlight, jobKey(url), () => tailorJob(url, job));
+  async tailor(msg, sender) {
+    const { url, job } = msg;
+    return shared(tailorInFlight, jobKey(url), () => tailorJob(url, job, tabOf(msg, sender)));
   },
 
   // The format is put together in code (letter.js) from the template (letter-templates.js): the
   // header, "Dear ...," (an Outreach contact on this job when there is one), the AI's body, the
   // tone's sign-off, and the name. options come from the letter form; without them (autofill) the
   // saved ones are used. Options from the form become the next defaults.
-  async coverLetter({ url, job, options }) {
-    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
-    const opts = letterOptions(settings.letter, options);
+  // The options are the job's profile's: its saved defaults, and the form's become its next ones.
+  async coverLetter(msg, sender) {
+    let { url, job, options } = msg;
+    const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabOf(msg, sender), { save: true, job })]);
+    const opts = letterOptions(profile.letter ?? settings.letter, options);
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
     const contacts = (await trackedApp(url))?.contacts || [];
@@ -512,17 +524,21 @@ const handlers = {
     const out = await completeJSON({ settings, ...coverLetterPrompt({ profile, job, resumeText: art.tailoredText, contacts, foundVia, options: opts }), maxTokens: 4000, effort: "medium" });
     if (!Array.isArray(out?.paragraphs) || !out.paragraphs.some((p) => String(p || "").trim())) throw new Error("The AI didn't write the letter. Try again.");
     const { text } = assembleLetter({ profile, job, contacts, out, options: opts });
-    if (options) await updateSettings((s) => ({ ...s, letter: savedLetterOptions(opts) }));
-    return saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template, coverLetterMadeBy: madeBy(settings) });
+    const art2 = await saveJobArtifacts(url, { coverLetter: text, coverLetterPdf: await letterPdf(text, profile, opts.template), coverLetterTemplate: opts.template, coverLetterMadeBy: madeBy(settings) });
+    // A profile deleted meanwhile keeps nothing; the letter is saved all the same.
+    if (options) await updateProfile((v) => ({ ...v, letter: savedLetterOptions(opts) }), { profileId: profile.profileId }).catch(() => {});
+    return art2;
   },
 
   // AI fit score. Runs automatically when a job is opened, so: one call per job (cached until the
   // resume changes), concurrent requests for the same job share one call, and it uses the fast model.
-  async matchScore({ url, job, force = false }) {
+  async matchScore(msg, sender) {
+    let { url, job, force = false } = msg;
     const key = jobKey(url);
     if (!force && fitInFlight.has(key)) return fitInFlight.get(key);
     const run = (async () => {
-      const [settings, profile, art] = await Promise.all([getSettings(), getProfile(), getJobArtifacts(url)]);
+      const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabOf(msg, sender), { save: true, job })]);
+      const art = await getJobArtifacts(url);
       const hash = resumeHash(profile);
       // A score Chrome's built-in model made is redone once there's a key.
       const redo = art.match?.madeBy === "chrome" && !!settings.keys?.[settings.provider];
@@ -552,9 +568,10 @@ const handlers = {
     }
   },
 
-  async answerQuestions({ url, job, questions }, sender) {
-    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+  async answerQuestions(msg, sender) {
+    let { url, job, questions } = msg;
     if (!questions?.length) return { answers: [] };
+    const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabOf(msg, sender), { save: true, job })]);
     job = await mergeJob(url, job);
     const art = await getJobArtifacts(url);
     const res = await completeJSON({ settings, ...answerQuestionsPrompt({ profile, job, questions, resumeText: art.tailoredText }), maxTokens: 4000, effort: "low" });
@@ -567,7 +584,7 @@ const handlers = {
 
   // Common questions: the user's saved answer for each form question, by field id.
   async savedAnswers({ questions = [] }) {
-    const { answers = [] } = await getProfile();
+    const { answers = [] } = await getBase();
     const out = {};
     for (const { id, question } of questions) {
       const a = findAnswer(question, answers);
@@ -578,13 +595,14 @@ const handlers = {
   // Answers the user gave on an application (on submit / next step), kept for next time.
   async rememberAnswers({ answers = [] }) {
     if (!answers.length) return { ok: true };
-    await updateProfile((p) => ({ ...p, answers: mergeAnswers(p.answers || [], answers) }));
+    await updateBase((b) => ({ ...b, answers: mergeAnswers(b.answers || [], answers) }));
     return { ok: true };
   },
 
   // Files the content script uploads into <input type=file>.
-  async getResumeFile({ url }) {
-    const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
+  async getResumeFile(msg, sender) {
+    const { url } = msg;
+    const [art, profile] = await Promise.all([getJobArtifacts(url), jobProfile(url, tabOf(msg, sender))]);
     const name = pdfFileName(profile.firstName, profile.lastName, "Resume");
     // The PDF fonts can't draw every script: a name (or many words) in Cyrillic, Greek, Arabic, Hebrew...
     // would print as "?". The resume the user uploaded shows them properly, so it goes instead.
@@ -609,8 +627,9 @@ const handlers = {
     }
     return null;
   },
-  async getCoverLetterFile({ url }, sender) {
-    const [art, profile] = await Promise.all([getJobArtifacts(url), getProfile()]);
+  async getCoverLetterFile(msg, sender) {
+    const { url } = msg;
+    const [art, profile] = await Promise.all([getJobArtifacts(url), jobProfile(url, tabOf(msg, sender))]);
     if (!art.coverLetterPdf) return null;
     // A letter Chrome's built-in model wrote, about to go into the run's form: hold the job for review.
     if (art.coverLetterMadeBy === "chrome") await holdForLocalAI(sender);
@@ -631,6 +650,9 @@ const handlers = {
     // Moving a job to "Applied" from any UI dates it (unless it has a date), so the streak and tracker
     // dates line up; decided inside the tracker lock. A stage the user sets clears the "Checked by AI"
     // flag. (AI moves and undo skip this handler.)
+    // The profile used is recorded once; a later stage change doesn't move it.
+    const entry = (await getTracker()).find((a) => jobKey(a.url) === jobKey(app?.url || ""));
+    if (app?.url && !app.profileId && !entry?.profileId) app = { ...app, profileId: await resolveProfileId({ url: app.url, job: app }) };
     return upsertApplication(app, { userMove: true, dateApplied: true });
   },
   async untrack({ url }) {
@@ -717,7 +739,7 @@ const handlers = {
     const app = await trackedApp(url);
     const contact = app?.contacts?.find((c) => c.id === contactId);
     if (!contact) throw new Error("That person isn't on this job anymore.");
-    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+    const [settings, profile] = await Promise.all([getSettings(), jobProfile(url)]);
     if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
     const saved = (await getJobArtifacts(url)).job || {};
     const out = await completeJSON({ settings, ...outreachEmailPrompt({ job: { ...app, ...saved }, profile, contact, followUp }), maxTokens: 2000, effort: "low" });
@@ -833,7 +855,8 @@ const handlers = {
   },
   async submitted({ url, job }, sender) {
     if (sender.tab?.id != null) await updateSessionMap("pendingSubmits", (m) => delete m[sender.tab.id]);
-    await upsertApplication({ url, ...jobNames(job), status: "Applied", appliedAt: Date.now() }, { userMove: true });
+    const profileId = await resolveProfileId({ url, tabId: sender.tab?.id, job });
+    await upsertApplication({ url, ...jobNames(job), status: "Applied", appliedAt: Date.now(), profileId }, { userMove: true });
     let queueChanged = false;
     const queue = await updateQueue((q) => {
       const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
@@ -920,7 +943,9 @@ const handlers = {
     // Filling never moves a job's stage, so no status is sent (read here, outside the tracker lock, it
     // could undo a move the inbox check made meanwhile); a new one starts as Saved (filledAt marks it
     // as worked on).
-    await upsertApplication({ url, ...jobNames(job), filledAt: Date.now() }, { userMove: true });
+    const profileId = await resolveProfileId({ url, tabId: sender.tab?.id, job });
+    await keepJobProfile(url, profileId);
+    await upsertApplication({ url, ...jobNames(job), filledAt: Date.now(), profileId }, { userMove: true });
     // "Move on when a job needs me": a job left with required fields empty stays in its tab, and the
     // run goes on in a new one. Never one the run goes on with: it may still submit it.
     // A job held for the user because Chrome's built-in model answered (localHold) needs them too.
@@ -1089,9 +1114,20 @@ const handlers = {
     return getQueue();
   },
   // tabId: a tab the Start click just made (with its side panel open); the first job loads there.
-  async queueStart({ tabId } = {}) {
+  // profileChoice: "best" (each job's best-fit profile: the job's own choice, else profileForJob) or a
+  // profile's id. It's saved on each pending job as profileId, except one picked for that job by hand
+  // (queueSetProfile). An id that's gone counts as "best".
+  async queueStart({ tabId, profileChoice = "best" } = {}) {
     let started = false;
-    const applied = appliedMatcher(await getTracker(), jobKey);
+    const [tracker, profiles, before] = await Promise.all([getTracker(), getProfiles(), getQueue()]);
+    const applied = appliedMatcher(tracker, jobKey);
+    const known = (id) => !!id && profiles.list.some((p) => p.id === id);
+    const arts = await getJobArtifactsMany(before.items.map((i) => i.url));
+    const bestFor = (item) => {
+      const art = arts[item.url] || {};
+      if (known(art.profileId)) return art.profileId;
+      return profileForJob({ ...(art.job || {}), title: item.title || art.job?.title || "" }, profiles);
+    };
     const queue = await updateQueue((q) => {
       if (q.running || q.paused) return; // a paused run is resumed, never started over
       started = true;
@@ -1104,6 +1140,7 @@ const handlers = {
           delete item.parked;
         }
         delete item.note;
+        if (item.status === "pending" && !(item.profileSet && known(item.profileId))) item.profileId = known(profileChoice) ? profileChoice : bestFor(item);
       }
       q.running = true;
       q.currentIndex = -1;
@@ -1113,6 +1150,22 @@ const handlers = {
     if (!started) return queue.paused ? queue : { ...queue, alreadyRunning: true };
     await advanceQueue();
     return getQueue();
+  },
+  // One job's profile, picked from Autopilot's list: Start keeps it.
+  async queueSetProfile({ url, profileId }) {
+    const { list } = await getProfiles();
+    if (!list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
+    let found = false;
+    const queue = await updateQueue((q) => {
+      const item = q.items.find((i) => i.url === url);
+      if (!item) return;
+      found = true;
+      item.profileId = profileId;
+      item.profileSet = true;
+    });
+    if (!found) throw new Error("That job isn't in the queue anymore.");
+    broadcast({ type: "queueChanged" });
+    return queue;
   },
   // Pause: the job stays where it is, in its tab, with what's filled and anything the user fixed.
   // Resume carries on there (queueResume); Start never starts a paused run over.
@@ -1563,12 +1616,12 @@ async function logoData(company, url) {
 const NEXT_SCORED = 20; // candidates whose saved fit score counts
 const fitBonus = (score) => (score == null ? 0 : (score - 50) / 5); // -10 to +10 next to relevance's 0 to 100
 async function nextMatch(currentUrl, tracker) {
-  const [cache, hidden, profile] = await Promise.all([readJobsCache(), getHiddenJobs(), getProfile()]);
+  const [cache, hidden, profiles, base] = await Promise.all([readJobsCache(), getHiddenJobs(), getProfiles(), getBase()]);
   const jobs = cache?.jobs || [];
   if (!jobs.length) return null;
   const hiddenIds = new Set(hidden);
-  const prefs = profile.preferences || {};
-  const level = userDegreeLevel(profile);
+  const prefs = prefsList(profiles); // a match for any profile
+  const level = userDegreeLevel(base);
   const ranked = [];
   for (const j of jobs) {
     if (hiddenIds.has(j.id) || !matchesPrefs(j, prefs) || !degreeFits(j, level)) continue;
@@ -1646,10 +1699,69 @@ async function repairSavedJob(url, { title, company }) {
   if (queueChanged) broadcast({ type: "queueChanged" });
 }
 
+// A resume PDF read into structured sections by the user's AI provider.
+async function readResume(base64, name) {
+  const settings = await getSettings();
+  // No key: read the text here, and Chrome's built-in model sorts it (it can't take a PDF). A long
+  // resume that doesn't fit is sorted in parts.
+  if ((await aiBackend(settings)) === "chrome") {
+    const text = await pdfText(base64);
+    if (!readable(text)) throw new Error(UNREADABLE);
+    try {
+      return { ...(await completeJSON({ settings, ...parseResumeTextPrompt(text), maxTokens: 16000 })), madeBy: "chrome" };
+    } catch (e) {
+      if (e.message !== TOO_LONG) throw e;
+      const parts = [];
+      for (const part of resumeParts(text)) parts.push(await completeJSON({ settings, ...parseResumeTextPrompt(part), maxTokens: 16000 }));
+      return { ...mergeParsedParts(parts), madeBy: "chrome" };
+    }
+  }
+  const { system, prompt } = parseResumePrompt();
+  return completeJSON({ settings, system, prompt, maxTokens: 16000, files: [{ base64, mime: "application/pdf", name }], effort: "low" });
+}
+
+// ---------- Which profile a job uses ----------
+// In this order (design: "Which profile a request uses"): the Autopilot item's profile, when the tab
+// is the run's tab or the item's parked tab; the job's own choice (artifacts.profileId); the best fit
+// for the job's info (profileForJob: what's saved, with what the page sent where nothing is saved); the
+// active profile. An id no longer in the list is skipped.
+// The queue item is found by tab, not by address: a form's address often isn't the queued posting's.
+export async function resolveProfileId({ url, tabId, job } = {}) {
+  const [profiles, art, queue] = await Promise.all([getProfiles(), url ? getJobArtifacts(url) : {}, tabId != null ? getQueue() : null]);
+  const known = (id) => !!id && profiles.list.some((p) => p.id === id);
+  if (queue) {
+    const sender = { tab: { id: tabId } };
+    const item = (isQueueTab(queue, sender) && queue.items[queue.currentIndex]) || parkedItem(queue, sender);
+    if (known(item?.profileId)) return item.profileId;
+  }
+  if (known(art.profileId)) return art.profileId;
+  const info = { ...(art.job || {}) };
+  for (const [k, v] of Object.entries(job || {})) if (v && !info[k]) info[k] = v;
+  return profileForJob(info, profiles);
+}
+
+// The view of the profile a job uses. save: the first tailor, fill, score, letter, or AI answers for a
+// job keeps that choice on the job (artifacts.profileId), so a change of preferences later can't move
+// Tailor and Autofill onto different profiles. A saved choice is never replaced (one for a deleted
+// profile is).
+async function jobProfile(url, tabId, { save = false, job } = {}) {
+  const profileId = await resolveProfileId({ url, tabId, job });
+  if (save) await keepJobProfile(url, profileId);
+  return getProfile({ profileId });
+}
+async function keepJobProfile(url, profileId) {
+  if (!url) return;
+  const [art, { list }] = await Promise.all([getJobArtifacts(url), getProfiles()]);
+  if (!list.some((p) => p.id === art.profileId)) await saveJobArtifacts(url, { profileId });
+}
+// The tab a request is about: a content script's own; one of OpenApply's pages may name it (the side
+// panel belongs to one tab).
+const tabOf = (msg, sender) => sender?.tab?.id ?? (isExtensionPage(sender) && Number.isInteger(msg?.tabId) ? msg.tabId : undefined);
+
 // ---------- Tailoring helpers ----------
 // The tailor handler's work (see its comment): the AI call, the resume, its PDF, saved for the job.
-async function tailorJob(url, job) {
-  const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+async function tailorJob(url, job, tabId) {
+  const [settings, profile] = await Promise.all([getSettings(), jobProfile(url, tabId, { save: true, job })]);
   if (!profile.resumeText) throw new Error("Upload your resume in OpenApply first (Documents or Profile).");
   job = await mergeJob(url, job);
   const font = await resumeFont(profile);

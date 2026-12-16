@@ -3,7 +3,7 @@
 import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
 import { LETTER_DEFAULTS } from "./letter-templates.js";
 import { withCurrentModels } from "./models.js";
-import { KINDS, profileView, applyViewEdit, migrateToProfiles, newId } from "./profiles.js";
+import { KINDS, profileView, applyViewEdit, migrateToProfiles, mergeResumeIntoHistory, newId } from "./profiles.js";
 
 export const DEFAULT_SETTINGS = {
   provider: "anthropic", // anthropic | openai | gemini
@@ -363,23 +363,50 @@ export async function createProfile({ name, copyOf = null } = {}) {
   const id = newId("p");
   await updateProfiles((profiles) => {
     const src = copyOf ? profiles.list.find((p) => p.id === copyOf) : null;
-    const profile = src
-      ? { ...clone(src), id, name: String(name || "").trim() || src.name, createdAt: Date.now() }
-      : {
-          id,
-          name: String(name || "").trim() || "New profile",
-          picks: Object.fromEntries(KINDS.map((k) => [k, []])),
-          bullets: {},
-          skills: [],
-          preferences: structuredClone(PREF_DEFAULTS),
-          letter: structuredClone(DEFAULT_SETTINGS.letter),
-          template: null,
-          notes: "",
-          createdAt: Date.now(),
-        };
+    const profile = src ? { ...clone(src), id, name: String(name || "").trim() || src.name, createdAt: Date.now() } : blankProfile(id, name);
     profiles.list.push(profile);
   });
   return id;
+}
+
+function blankProfile(id, name) {
+  return {
+    id,
+    name: String(name || "").trim() || "New profile",
+    picks: Object.fromEntries(KINDS.map((k) => [k, []])),
+    bullets: {},
+    skills: [],
+    preferences: structuredClone(PREF_DEFAULTS),
+    letter: structuredClone(DEFAULT_SETTINGS.letter),
+    template: null,
+    notes: "",
+    createdAt: Date.now(),
+  };
+}
+
+// A resume just read (parsed) goes into the history and a profile in one write (mergeResumeIntoHistory:
+// matched entries are updated, not added again, and the profile picks the resume's entries): profileId's
+// profile, else a new one named newProfileName (not made active), else the active one. Returns that
+// profile's view. A profile deleted meanwhile is refused, like updateProfile.
+export async function mergeResume(parsed, { profileId, newProfileName } = {}) {
+  await ensureProfiles();
+  return withLock("profile", async () => {
+    const state = await readState({ docs: true });
+    const { base, profiles, documents } = state;
+    let list = profiles.list;
+    let profile;
+    if (newProfileName) {
+      profile = blankProfile(newId("p"), newProfileName);
+      list = [...list, profile];
+    } else {
+      if (profileId && !list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
+      profile = profileById(profiles, profileId);
+    }
+    const out = mergeResumeIntoHistory(base, profile, parsed, { onlyProfile: list.length === 1 });
+    const nextProfiles = { active: profiles.active, list: list.map((p) => (p.id === profile.id ? out.profile : p)) };
+    await writeState(state, { base: out.base, profiles: nextProfiles });
+    return viewOf(out.base, nextProfiles, out.profile, documents);
+  });
 }
 
 export function renameProfile(id, name) {

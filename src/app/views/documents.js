@@ -4,7 +4,7 @@
 import { h, icon, send, toast, menu, modal, field, timeAgo, companyLogo, fileToBase64, base64ToBlobUrl, downloadBase64, pageTitle } from "../ui.js";
 import { store } from "../app.js";
 import { saveDocuments, updateProfile, saveJobArtifacts, getAllJobArtifacts } from "../../lib/storage.js";
-import { mergeParsedResume, sectionsFromParsed, profileToResumeText } from "../../lib/resume.js";
+import { sectionsFromParsed, profileToResumeText } from "../../lib/resume.js";
 import { segmented } from "./job-detail.js";
 
 const state = { kind: "resume", q: "" };
@@ -40,14 +40,15 @@ export async function importResume(doc) {
     return false;
   }
   toast("Reading your resume and filling your profile…", "", 60000);
-  const parsed = await send("parseResume", { base64: doc.base64, name: doc.name });
-  const profile = await updateProfile((latest) => mergeParsedResume(latest, parsed));
+  // Read into the profile shown (background mergeResume): entries already in the history are updated,
+  // never added twice.
+  const { madeBy, ...profile } = await send("parseResume", { base64: doc.base64, name: doc.name, profileId: store.profile?.profileId });
   store.profile = profile;
   // Keep the extracted text with the document for its thumbnail.
   store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, text: profile.resumeText, pendingImport: false } : d));
   await saveDocuments(store.documents);
   const n = (k) => profile[k]?.length || 0;
-  const local = parsed?.madeBy === "chrome" ? " Read with Chrome's built-in AI, which is less accurate than an API key: check your profile." : "";
+  const local = madeBy === "chrome" ? " Read with Chrome's built-in AI, which is less accurate than an API key: check your profile." : "";
   toast(`Profile filled from your resume: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("education")} school${n("education") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}.${local}`, "ok", local ? 9000 : 5000);
   return true;
 }
