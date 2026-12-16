@@ -1698,8 +1698,8 @@ def main():
         prof = app.evaluate(VIEW_JS)
         check(prof["cv"]["experience"][0]["company"] == "IPick.AI" and prof["experience"][0]["company"] == "IPick.AI", "the CV is read into its own place on the profile")
         # The setting, and a tailored resume built from the CV.
-        app.goto(base + "#profile/settings"); app.wait_for_selector(".setting-row:has-text('Pick the best experiences from my CV')")
-        app.click(".setting-row:has-text('Pick the best experiences from my CV') label.switch")
+        app.goto(base + "#profile/settings"); app.wait_for_selector(".setting-row:has-text('Tailor from my whole history')")
+        app.click(".setting-row:has-text('Tailor from my whole history') label.switch")
         app.wait_for_timeout(400)
         check(sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings.tailorFromCv") is True, "the CV setting turns on from Settings")
         r = app.evaluate("(m) => chrome.runtime.sendMessage(m)", {"type": "tailor", "url": "https://jobs.lever.co/acme/cv-1", "job": {"title": "ML Intern", "company": "Acme", "description": "PyTorch ranking"}})

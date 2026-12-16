@@ -1,15 +1,15 @@
 // Profile: the career hub. Left column is your card and section nav; right column is
 // the section: Profile (resume sections), Personal Info, Job Preferences, or Settings.
 
-import { h, icon, send, toast, modal, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
+import { h, icon, send, toast, modal, menu, field, chipsInput, toggleSwitch, fmtDate, base64ToBlobUrl, fileToBase64, companyLogo, busy, tempObjectUrl, pageTitle, timeAgo } from "../ui.js";
 import { openFeedbackDialog } from "../feedback-form.js";
-import { store, go } from "../app.js";
-import { saveProfile, updateProfile as saveProfilePatch, removeEntry, saveSettings, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
+import { store, go, multiProfile } from "../app.js";
+import { saveProfile, updateProfile as saveProfilePatch, removeEntry, resumeDocFor, deleteHistoryEntry, updateProfiles, createProfile, renameProfile, deleteProfile, setActiveProfile, getProfiles, getBase, saveDocuments, updateSettings, getSettings, getTracker, getProfile, getDocuments, DEFAULT_PROFILE, DEFAULT_SETTINGS } from "../../lib/storage.js";
 import { syncDerived } from "../../lib/resume.js";
 import { keepSectionIds } from "../../lib/profiles.js";
 import { withCommonQuestions, answersAfterEdit, COMMON_QUESTIONS } from "../../lib/answers.js";
 import { companyFromLink, followCompany, followedLabel, JOB_TYPES, CATEGORIES } from "../../lib/jobs.js";
-import { uploadDocument, importResume, providerName } from "./documents.js";
+import { uploadDocument, importResume, providerName, pickFile } from "./documents.js";
 import { startTour } from "../guide-ui.js";
 import { localAiBox } from "../local-ai-ui.js";
 import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
@@ -27,11 +27,25 @@ const SECTIONS = [
 
 // Only the changed keys are written, onto the profile as it is in storage now: the page's copy can
 // be older than an answer the background just learned, and writing it back whole would drop that.
+// The edit goes to the profile shown (with more than one, shared fields still land on every profile).
 async function updateProfile(patch, msg = "Saved.") {
-  const p = await saveProfilePatch((latest) => syncDerived({ ...latest, ...patch }, latest));
+  const p = await saveProfilePatch((latest) => syncDerived({ ...latest, ...patch }, latest), { profileId: store.profile?.profileId });
   store.profile = p;
+  await reloadProfiles();
   if (msg) toast(msg, "ok");
 }
+
+// The profiles list and the history as stored now: the page reads picks, wording, and the history
+// from them, and the storage listener that also reloads them may not have run before the redraw.
+async function reloadProfiles({ view = false } = {}) {
+  [store.profiles, store.base] = await Promise.all([getProfiles(), getBase()]);
+  if (view) store.profile = await getProfile();
+}
+
+const activeProfile = () => store.profiles?.list?.find((p) => p.id === store.profile?.profileId) || null;
+const shownName = () => store.profile?.profileName || activeProfile()?.name || "this profile";
+const sharedNote = () => (multiProfile() ? h("p", { class: "shared-note muted small" }, icon("user", "sm"), "Shared by all profiles") : null);
+const hasAi = () => !!store.settings.keys?.[store.settings.provider] || store.aiLocal?.state === "available";
 
 export async function render(ctx, params) {
   const section = SECTIONS.some((s) => s[0] === params[0]) ? params[0] : "profile";
@@ -67,9 +81,141 @@ export async function render(ctx, params) {
   // once the page is drawn (the router scrolls to the top first).
   if (section === "settings" && params[1] === "inbox") setTimeout(() => document.getElementById("inbox-check")?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
   return h("div", { class: "page wide profile-page" },
-    pageTitle("Profile", "What OpenApply fills your applications with. Edit anything here."),
+    pageTitle("Profile", "What OpenApply fills your applications with. Edit anything here.", profileSwitcher(ctx)),
     h("div", { class: "profile-grid" }, left, h("div", { class: "stack", "data-tour": section === "profile" ? "profile" : null }, right))
   );
+}
+
+// ---------- Profiles ----------
+// With one profile only a small "New profile" link shows. With more, "Profile: <name> ▾" switches the
+// profile this page shows (and autofill uses by default), and holds New profile, Rename, and Delete.
+function profileSwitcher(ctx) {
+  if (!multiProfile()) return h("button", { class: "link small new-profile-link", onclick: () => newProfileDialog(ctx) }, "New profile");
+  const btn = h("button", { class: "btn profile-switch", "aria-haspopup": "menu" }, h("span", {}, "Profile: ", h("strong", {}, shownName())), icon("down", "sm"));
+  btn.onclick = () =>
+    menu(btn, [
+      ...store.profiles.list.map((p) => ({
+        label: p.id === store.profile.profileId ? [icon("check", "sm"), p.name] : p.name,
+        onClick: () => switchTo(ctx, p.id),
+      })),
+      { label: [icon("plus", "sm"), "New profile"], onClick: () => newProfileDialog(ctx) },
+      { label: "Rename", onClick: () => renameDialog(ctx) },
+      { label: "Delete", danger: true, onClick: () => removeProfile(ctx) },
+    ]);
+  return btn;
+}
+
+async function switchTo(ctx, id) {
+  if (id === store.profile?.profileId) return;
+  await setActiveProfile(id);
+  await reloadProfiles({ view: true });
+  ctx.refresh();
+}
+
+function renameDialog(ctx) {
+  const id = store.profile.profileId;
+  const input = h("input", { value: shownName(), maxlength: 60 });
+  modal("Rename profile", field("Name", input), [
+    { label: "Cancel" },
+    {
+      label: "Save",
+      primary: true,
+      onClick: async () => {
+        const name = input.value.trim();
+        if (!name) return toast("Give it a name.", "err"), false;
+        await renameProfile(id, name);
+        await reloadProfiles({ view: true });
+        toast("Renamed.", "ok");
+        ctx.refresh();
+      },
+    },
+  ]);
+  setTimeout(() => input.select(), 0);
+}
+
+// The history and the documents stay: other profiles may use them.
+async function removeProfile(ctx) {
+  if (store.profiles.list.length < 2) return toast("Keep at least one profile.", "err");
+  const name = shownName();
+  if (!confirm(`Delete the profile "${name}"? Your history and documents stay.`)) return;
+  await deleteProfile(store.profile.profileId);
+  await reloadProfiles({ view: true });
+  toast(`Deleted "${name}".`, "ok");
+  ctx.refresh();
+}
+
+// Name it, then fill it from a resume (recommended) or copy the profile shown.
+function newProfileDialog(ctx) {
+  const input = h("input", { placeholder: "e.g. Data Science", maxlength: 60, "aria-label": "Profile name" });
+  const from = shownName();
+  const nameOf = () => {
+    const name = input.value.trim();
+    if (!name) toast("Give it a name first.", "err");
+    return name;
+  };
+  let d;
+  const upload = h("button", { class: "choice-btn" },
+    h("strong", {}, "Upload a resume", h("span", { class: "tag" }, "Recommended")),
+    h("span", { class: "muted small" }, "Your AI reads it into the new profile. Jobs already in your history aren't added twice."));
+  upload.onclick = async () => {
+    const name = nameOf();
+    if (!name) return;
+    if (!hasAi()) return toast("Reading a resume needs an AI key, or Chrome's built-in AI. Add one in Settings, or start from a copy.", "err", 6000);
+    const ok = await uploadResumeFor({ newProfileName: name });
+    if (!ok) return;
+    d.close();
+    ctx.refresh();
+  };
+  const copy = h("button", { class: "choice-btn" },
+    h("strong", {}, `Start from a copy of ${from}`),
+    h("span", { class: "muted small" }, "Same entries, skills, and preferences. Change them after."));
+  copy.onclick = async () => {
+    const name = nameOf();
+    if (!name) return;
+    const id = await createProfile({ name, copyOf: store.profile.profileId });
+    await setActiveProfile(id);
+    await reloadProfiles({ view: true });
+    d.close();
+    toast(`Made "${name}".`, "ok");
+    ctx.refresh();
+  };
+  d = modal("New profile", h("div", { class: "stack" },
+    h("p", { class: "muted" }, "A profile is one version of you, like Product or Data Science, with its own entries, skills, and job preferences. Your contact info and answers are shared."),
+    field("Name", input),
+    h("div", { class: "choice-list" }, upload, copy)
+  ), [{ label: "Cancel" }]);
+  setTimeout(() => input.focus(), 0);
+}
+
+// Picks a resume PDF and reads it into a profile: profileId's (the one shown), or a new one named
+// newProfileName, which then becomes the one shown. The PDF becomes that profile's resume; other
+// profiles' resumes stay as they are. Returns false when nothing was read.
+async function uploadResumeFor({ profileId, newProfileName }) {
+  if (!hasAi()) return toast("Reading a resume needs an AI key, or Chrome's built-in AI. Add one in Settings.", "err", 6000), false;
+  const file = await pickFile();
+  if (!file) return false;
+  if (file.type !== "application/pdf") return toast("Upload a PDF file.", "err"), false;
+  const base64 = await fileToBase64(file);
+  const name = file.name.replace(/\.pdf$/i, "");
+  toast("Reading your resume…", "", 60000);
+  let view, madeBy;
+  try {
+    ({ madeBy, ...view } = await send("parseResume", { base64, name, profileId, newProfileName }));
+  } catch (e) {
+    toast(e.message, "err");
+    return false;
+  }
+  const pid = view.profileId;
+  const doc = { id: "doc-" + Date.now().toString(36), kind: "resume", name, base64, createdAt: Date.now(), isDefault: true, profileId: pid, text: view.resumeText };
+  const docs = (await getDocuments()).map((d) => (d.kind === "resume" && d.profileId === pid ? { ...d, isDefault: false } : d));
+  store.documents = [doc, ...docs];
+  await saveDocuments(store.documents); // makes it this profile's resume (resumeDocId)
+  if (newProfileName) await setActiveProfile(pid);
+  await reloadProfiles({ view: true });
+  const n = (k) => store.profile[k]?.length || 0;
+  const local = madeBy === "chrome" ? " Read with Chrome's built-in AI, which is less accurate than an API key: check your profile." : "";
+  toast(`${newProfileName ? `Made "${newProfileName}"` : "Read your resume"}: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("education")} school${n("education") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}.${local}`, "ok", local ? 9000 : 5000);
+  return true;
 }
 
 function aiCard(ctx) {
@@ -96,11 +242,14 @@ function aiCard(ctx) {
 function profileSection(ctx) {
   const p = store.profile;
   const s = store.settings;
-  const resume = store.documents.find((d) => d.kind === "resume" && d.isDefault) || store.documents.find((d) => d.kind === "resume");
+  // This profile's own resume: the one autofill uploads for it.
+  const resume = resumeDocFor(store.documents, activeProfile());
+  const upload = () => (multiProfile() ? uploadResumeFor({ profileId: p.profileId }) : uploadDocument("resume", { makeDefault: true })).then((d) => d && ctx.refresh());
   const covers = store.documents.filter((d) => d.kind === "cover").length;
   const extra = h("textarea", { rows: 4, value: p.extraContext, placeholder: "Why you like certain domains, availability, projects not on your resume…" });
 
   return [
+    mismatchCard(ctx),
     h("div", { class: "card" },
       h("h2", { class: "big" }, "This profile is what OpenApply uses to fill your applications"),
       h("div", { class: "duo" },
@@ -112,7 +261,7 @@ function profileSection(ctx) {
           h("div", { class: "panel-line" }, icon("shield", "sm"), "Never invents experience or skills")
         ),
         h("div", { class: "panel" },
-          h("div", { class: "panel-head" }, icon("upload"), h("strong", { class: "grow" }, "Fill your profile from a resume"), h("button", { class: "btn primary", onclick: () => uploadDocument("resume", { makeDefault: true }).then((d) => d && ctx.refresh()) }, "Upload resume")),
+          h("div", { class: "panel-head" }, icon("upload"), h("strong", { class: "grow" }, "Fill your profile from a resume"), h("button", { class: "btn primary", onclick: upload }, "Upload resume")),
           h("p", { class: "muted" }, "Upload a PDF and your AI reads it into the sections below. You can edit everything after.")
         )
       )
@@ -121,7 +270,7 @@ function profileSection(ctx) {
       cardHead("Resume", () => go("#documents")),
       resume
         ? docRow("resume", resume.name, `Last uploaded: ${fmtDate(resume.createdAt)}`, h("button", { class: "btn", onclick: () => window.open(base64ToBlobUrl(resume.base64), "_blank") }, "Preview resume"), true)
-        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: () => uploadDocument("resume", { makeDefault: true }).then((d) => d && ctx.refresh()) }, "Upload resume"))
+        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: upload }, "Upload resume"))
     ),
     h("div", { class: "card" },
       cardHead("Cover letter", () => go("#documents/cover")),
@@ -134,6 +283,7 @@ function profileSection(ctx) {
     ),
     h("div", { class: "card" },
       cardHead("Contact", () => editContact(ctx)),
+      sharedNote(),
       h("div", { class: "kv" },
         kv("Name", [p.firstName, p.lastName].filter(Boolean).join(" ")),
         kv("Email", p.email),
@@ -149,8 +299,27 @@ function profileSection(ctx) {
     entriesCard(ctx, "Projects", "projects", (e) => [e.name, e.tech, [e.start, e.end].filter(Boolean).join(" - ")], PROJ_FIELDS),
     skillsCard(ctx),
     cvCard(),
-    p.other?.length ? otherCard(ctx) : null,
+    p.other?.length || (multiProfile() && store.base?.other?.length) ? otherCard(ctx) : null,
   ];
+}
+
+// The profile's entries changed since its resume PDF was read (added, removed, moved, or worded
+// differently), so the PDF autofill uploads shows something else. Tailor makes one per job; Upload
+// reads a new one into this profile.
+function mismatchCard(ctx) {
+  if (!multiProfile() || !store.profile.resumeMismatch) return null;
+  const upload = h("button", { class: "btn" }, "Upload");
+  upload.onclick = () => uploadResumeFor({ profileId: store.profile.profileId }).then((ok) => ok && ctx.refresh());
+  const tailor = h("button", { class: "btn primary", onclick: () => {
+    go("#documents");
+    setTimeout(() => document.getElementById("docs-tailored")?.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+  } }, "Tailor");
+  return h("div", { class: "card mismatch-card", role: "status" },
+    icon("documents"),
+    h("div", { class: "grow" },
+      h("strong", {}, "Your resume PDF doesn't match this profile's entries."),
+      h("div", { class: "muted small" }, "Autofill still uploads it. Tailor one for a job, or upload a resume that matches.")),
+    h("div", { class: "row" }, tailor, upload));
 }
 
 function cardHead(title, onEdit, ic = "pencil") {
@@ -174,6 +343,7 @@ const PROJ_FIELDS = [["name", "Project name"], ["tech", "Tools (e.g. Python, PyT
 
 function entriesCard(ctx, title, key, summary, fields) {
   const list = store.profile[key] || [];
+  const own = activeProfile()?.bullets || {};
   return h("div", { class: "card" },
     cardHead(title, () => editEntry(ctx, key, title, fields, null), "plus"),
     list.length
@@ -185,38 +355,125 @@ function entriesCard(ctx, title, key, summary, fields) {
               h("strong", {}, main || "Untitled"),
               sub ? h("div", {}, sub) : null,
               h("div", { class: "muted small" }, [dates, extra].filter(Boolean).join(" · ")),
-              e.bullets?.length ? h("ul", { class: "bullets" }, e.bullets.map((b) => h("li", {}, b))) : null
+              e.bullets?.length ? h("ul", { class: "bullets" }, e.bullets.map((b) => h("li", {}, b))) : null,
+              ownWording(ctx, e, own)
             ),
             h("div", { class: "entry-actions" },
-              list.length > 1 ? h("button", { class: "icon-btn", "aria-label": `Move ${main} up`, title: "Move up", disabled: i === 0, onclick: () => move(ctx, key, i, -1) }, icon("up")) : null,
-              list.length > 1 ? h("button", { class: "icon-btn", "aria-label": `Move ${main} down`, title: "Move down", disabled: i === list.length - 1, onclick: () => move(ctx, key, i, 1) }, icon("down")) : null,
+              moveButtons(ctx, key, list, i, main),
               h("button", { class: "icon-btn", "aria-label": `Edit ${main}`, onclick: () => editEntry(ctx, key, title, fields, i) }, icon("pencil")),
-              h("button", { class: "icon-btn", "aria-label": `Delete ${main}`, onclick: async () => {
-                if (!confirm(`Delete ${main || "this entry"}?`)) return;
-                // With one profile it's deleted from the history too, so it never fills a form again.
-                if (e.id) {
-                  await removeEntry(key, e.id);
-                  store.profile = await getProfile();
-                  toast("Deleted.", "ok");
-                } else await updateProfile({ [key]: list.filter((_, j) => j !== i) }, "Deleted.");
-                ctx.refresh();
-              } }, icon("trash"))
+              multiProfile() && e.id
+                ? entryMenu(ctx, key, e, main)
+                : h("button", { class: "icon-btn", "aria-label": `Delete ${main}`, onclick: async () => {
+                    if (!confirm(`Delete ${main || "this entry"}?`)) return;
+                    // With one profile it's deleted from the history too, so it never fills a form again.
+                    if (e.id) {
+                      await removeEntry(key, e.id);
+                      await reloadProfiles({ view: true });
+                      toast("Deleted.", "ok");
+                    } else await updateProfile({ [key]: list.filter((_, j) => j !== i) }, "Deleted.");
+                    ctx.refresh();
+                  } }, icon("trash"))
             )
           );
         }))
       : h("p", { class: "muted" }, `No ${title.toLowerCase()} yet. Upload your resume or add one.`),
-    h("button", { class: "btn ghost add-entry", onclick: () => editEntry(ctx, key, title, fields, null) }, icon("plus", "sm"), list.length ? `Add another ${SINGULAR[key]}` : `Add ${SINGULAR[key]}`)
+    h("button", { class: "btn ghost add-entry", onclick: () => editEntry(ctx, key, title, fields, null) }, icon("plus", "sm"), list.length ? `Add another ${SINGULAR[key]}` : `Add ${SINGULAR[key]}`),
+    notHere(ctx, key, (e) => summary(e)[0])
   );
+}
+
+function moveButtons(ctx, key, list, i, main) {
+  if (list.length < 2) return null;
+  return [
+    h("button", { class: "icon-btn", "aria-label": `Move ${main || "entry"} up`, title: "Move up", disabled: i === 0, onclick: () => move(ctx, key, i, -1) }, icon("up")),
+    h("button", { class: "icon-btn", "aria-label": `Move ${main || "entry"} down`, title: "Move down", disabled: i === list.length - 1, onclick: () => move(ctx, key, i, 1) }, icon("down")),
+  ];
+}
+
+// A picked entry's menu with more than one profile: take it off this profile (it stays in the
+// history), or delete it from every profile.
+function entryMenu(ctx, key, e, main) {
+  const name = main || "this entry";
+  const btn = h("button", { class: "icon-btn", "aria-label": `More for ${name}`, "aria-haspopup": "menu", title: "More" }, icon("kebab"));
+  btn.onclick = () =>
+    menu(btn, [
+      { label: "Remove from this profile", onClick: async () => {
+        await removeEntry(key, e.id, { profileId: store.profile.profileId });
+        await reloadProfiles({ view: true });
+        toast(`Removed from ${shownName()}. It's still under "Not on this profile".`, "ok");
+        ctx.refresh();
+      } },
+      { label: "Delete everywhere", danger: true, onClick: async () => {
+        if (!confirm(`Delete ${name} from every profile? This can't be undone.`)) return;
+        await deleteHistoryEntry(key, e.id);
+        await reloadProfiles({ view: true });
+        toast("Deleted everywhere.", "ok");
+        ctx.refresh();
+      } },
+    ]);
+  return btn;
+}
+
+// An entry this profile words its own way: a way back to the wording every other profile uses.
+function ownWording(ctx, e, own) {
+  if (!multiProfile() || !e.id || !(e.id in own)) return null;
+  return h("div", { class: "own-wording muted small" },
+    "This profile's own wording. ",
+    h("button", { class: "link small", onclick: async () => {
+      const pid = store.profile.profileId;
+      await updateProfiles((ps) => {
+        const p = ps.list.find((x) => x.id === pid);
+        if (p?.bullets) delete p.bullets[e.id];
+      });
+      await reloadProfiles({ view: true });
+      toast("Using the shared wording.", "ok");
+      ctx.refresh();
+    } }, "Use the shared wording"));
+}
+
+// History entries this profile doesn't show (collapsed), each with "Add to this profile". Only with
+// more than one profile: with one, the entries a CV added stay out of sight as before.
+function notHere(ctx, key, title) {
+  if (!multiProfile()) return null;
+  const picked = new Set((store.profile[key] || []).map((e) => e.id));
+  const rest = (store.base?.[key] || []).filter((e) => e?.id && !picked.has(e.id));
+  if (!rest.length) return null;
+  return h("details", { class: "not-here" },
+    h("summary", {}, `Not on this profile (${rest.length})`),
+    h("ul", { class: "entries off" }, rest.map((e) => {
+      const main = title(e) || "Untitled";
+      return h("li", {},
+        h("div", { class: "grow" }, h("strong", {}, main), key === "other" ? null : h("div", { class: "muted small" }, [e.company || e.degree || e.tech, [e.start, e.end].filter(Boolean).join(" - ")].filter(Boolean).join(" · "))),
+        h("button", { class: "btn small", onclick: () => addToProfile(ctx, key, e) }, "Add to this profile"));
+    })));
+}
+
+// Added at the end; move it up after. Its bullets aren't sent: wording this profile had for it before
+// it was removed comes back, else the history's shows.
+async function addToProfile(ctx, key, entry) {
+  const { bullets, ...facts } = entry;
+  store.profile = await saveProfilePatch((v) => (v[key]?.some((e) => e.id === entry.id) ? v : { ...v, [key]: [...(v[key] || []), structuredClone(facts)] }), { profileId: store.profile.profileId });
+  await reloadProfiles();
+  toast(`Added to ${shownName()}.`, "ok");
+  ctx.refresh();
 }
 
 const SINGULAR = { experience: "experience", education: "school", projects: "project" };
 
 // Order matters: applications fill entries top to bottom, so most recent goes first.
+// The redraw replaces the buttons, so focus goes back to the moved entry's button (the other one
+// once it reaches the top or bottom), for keyboard users.
 async function move(ctx, key, i, dir) {
   const list = [...store.profile[key]];
   [list[i], list[i + dir]] = [list[i + dir], list[i]];
+  const label = document.activeElement?.getAttribute?.("aria-label") || "";
   await updateProfile({ [key]: list }, "");
-  ctx.refresh();
+  await ctx.refresh();
+  if (!/^Move .* (up|down)$/.test(label)) return;
+  const find = (l) => [...document.querySelectorAll(".entry-actions button")].find((b) => b.getAttribute("aria-label") === l);
+  const same = find(label);
+  const other = find(label.replace(/ (up|down)$/, (m) => (m === " up" ? " down" : " up")));
+  (same && !same.disabled ? same : other)?.focus();
 }
 
 function editEntry(ctx, key, title, fields, index) {
@@ -241,6 +498,8 @@ function editEntry(ctx, key, title, fields, index) {
     sync();
     body.insertBefore(h("label", { class: "check-row full" }, cb, "I currently work here"), inputs.bullets.closest(".field"));
   }
+  // With more than one profile the facts are shared and the bullets are this profile's own.
+  if (multiProfile() && index != null) body.append(h("p", { class: "muted small full" }, `Title, dates, and places change on every profile. Bullets change only on ${shownName()}.`));
   modal(index == null ? `Add ${title.toLowerCase()}` : `Edit ${title.toLowerCase()}`, body, [
     { label: "Cancel" },
     {
@@ -260,14 +519,14 @@ function editEntry(ctx, key, title, fields, index) {
   ]);
 }
 
-// The CV (Documents, CVs tab): what it holds, read-only here. With "Pick the best experiences from
-// my CV" on in Settings, tailored resumes are built from it.
+// The CV (Documents, CVs tab): what it holds, read-only here. With "Tailor from my whole history" on
+// in Settings, tailored resumes are built from it.
 function cvCard() {
   const cv = store.profile.cv || {};
   const n = (k) => cv[k]?.length || 0;
   const plural = (k, word) => `${n(k)} ${word}${n(k) === 1 ? "" : "s"}`;
   const has = n("experience") || n("projects") || n("other");
-  const how = store.settings.tailorFromCv ? "Tailored resumes are built from it." : 'Turn on "Pick the best experiences from my CV" in Settings to build tailored resumes from it.';
+  const how = store.settings.tailorFromCv ? "Tailored resumes are built from it." : 'Turn on "Tailor from my whole history" in Settings to build tailored resumes from it.';
   return h("div", { class: "card" },
     h("div", { class: "card-head" }, h("h2", {}, "CV"), h("a", { class: "btn", href: "#documents/cv", style: { marginLeft: "auto" } }, has ? "Manage CV" : "Add a CV")),
     h("p", { class: "muted" },
@@ -325,7 +584,14 @@ function otherCard(ctx) {
         },
       ]);
     }),
-    other.map((s) => h("div", { class: "skill-group" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((i) => h("li", {}, i)))))
+    multiProfile()
+      // With more than one profile each section can move, leave this profile, or go everywhere.
+      ? h("ul", { class: "entries" }, other.map((s, i) =>
+          h("li", {},
+            h("div", { class: "grow" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((x) => h("li", {}, x)))),
+            h("div", { class: "entry-actions" }, moveButtons(ctx, "other", other, i, s.heading), s.id ? entryMenu(ctx, "other", s, s.heading) : null))))
+      : other.map((s) => h("div", { class: "skill-group" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((i) => h("li", {}, i))))),
+    notHere(ctx, "other", (e) => e.heading)
   );
 }
 
@@ -403,6 +669,7 @@ function personalSection(ctx) {
     h("div", { class: "card" },
       h("h2", {}, "Personal info"),
       h("p", { class: "muted" }, "Used for eligibility and voluntary self-identification questions. Declining is always an option."),
+      sharedNote(),
       form,
       h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: () => saveForm(form, ctx) }, "Save personal info"))
     ),
@@ -506,6 +773,7 @@ function answersSection(ctx) {
   return [
     h("div", { class: "card" },
       h("h2", {}, "Common questions"),
+      sharedNote(),
       tabs,
       intro,
       list,
@@ -569,18 +837,19 @@ function preferencesSection(ctx) {
   return [
     h("div", { class: "card", "data-tour": "prefs" },
       h("h2", {}, "Job preferences"),
-      h("p", { class: "muted" }, "These shape your Matches and the relevance order on Jobs."),
+      h("p", { class: "muted" }, multiProfile() ? `${shownName()}'s roles and places. They shape your Matches and the relevance order on Jobs.` : "These shape your Matches and the relevance order on Jobs."),
       h("div", { class: "pref" }, h("h3", {}, "Roles you want"), chipsInput(prefs.roles, (v) => (prefs.roles = v), "e.g. Software Engineer, Data Science")),
       h("div", { class: "pref" }, h("h3", {}, "Job types"), toggles(JOB_TYPES, prefs.jobTypes)),
       h("div", { class: "pref" }, h("h3", {}, "Categories"), toggles(CATEGORIES, prefs.categories)),
       h("div", { class: "pref" }, h("h3", {}, "Locations"), chipsInput(prefs.locations, (v) => (prefs.locations = v), "e.g. San Francisco, New York, Remote")),
       h("div", { class: "setting-row" }, h("div", { class: "grow" }, h("strong", {}, "Open to remote"), h("div", { class: "muted small" }, "Remote jobs get a small boost in your matches.")), toggleSwitch(prefs.remote, (v) => (prefs.remote = v), "Open to remote")),
-      h("div", { class: "pref" }, h("h3", {}, "Application defaults"), extra),
+      h("div", { class: "pref" }, h("h3", {}, "Application defaults"), sharedNote(), extra),
       h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: save }, "Save preferences"))
     ),
     h("div", { class: "card" },
       h("h2", {}, "Companies you follow"),
       h("p", { class: "muted" }, "Their open roles show up in Jobs and Matches, read live from their public job boards."),
+      sharedNote(),
       h("div", { class: "row" }, linkInput, addBtn),
       companyList,
       h("div", { class: "row end" }, h("button", { class: "btn primary", onclick: save }, "Save companies"))
@@ -760,12 +1029,10 @@ function aiSettingsCard(ctx) {
 }
 
 function applyingCard(ctx) {
-  const cv = store.profile.cv || {};
-  const hasCv = !!(cv.experience?.length || cv.projects?.length || cv.other?.length);
   return settingsCard("applying", "briefcase", "Applying", "What OpenApply does on its own while it fills an application.",
     rowGroup("Resume",
       settingRow("tailorOnFill", "Tailor when I autofill", "When you press Autofill or Apply, rewrite your resume's bullets for the job first. Autopilot has its own switch."),
-      settingRow("tailorFromCv", "Pick the best experiences from my CV for each job", hasCv ? "Builds each tailored resume from your CV: your strongest, most relevant experiences for the job, filling exactly one page." : "Add a CV in Documents first. Until then, tailoring keeps your resume as it is.")),
+      settingRow("tailorFromCv", "Tailor from my whole history", "Picks the best of everything you've done for each job, not just this profile's entries.")),
     rowGroup("Questions",
       settingRow("answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."),
       settingRow("autoConsent", "Check \"I agree\" and \"I certify\" boxes", "When off, you check them yourself during review.")),
@@ -788,6 +1055,7 @@ function lettersCard() {
     field(label, h("select", { id, value, onchange: (e) => save({ [key]: e.target.value }) }, entries.map(([v, text]) => h("option", { value: v }, text))));
   return settingsCard("letters", "documents", "Cover letters", "Defaults for new letters. Your last choices in the cover letter window are saved here.",
     settingRow("autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field. It uses the defaults below."),
+    multiProfile() ? h("h3", { class: "letter-for" }, `Defaults for ${shownName()}`) : null,
     h("div", { class: "form-grid three" },
       select("letter-template", "Template", TEMPLATES.map((t) => [t.id, t.name]), o.template, "template"),
       select("letter-length", "Length", Object.entries(LENGTHS).map(([id, l]) => [id, `${l.label} (${l.words} words)`]), o.length, "length"),

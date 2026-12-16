@@ -110,7 +110,7 @@ export async function importCv(doc) {
   store.documents = store.documents.map((d) => (d.id === doc.id ? { ...d, text: profileToResumeText({ ...profile, ...cv }) } : d));
   await saveDocuments(store.documents);
   const n = (k) => cv[k]?.length || 0;
-  toast(`CV read: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}. Turn on "Pick the best experiences from my CV" in Settings to build resumes from it.`, "ok", 7000);
+  toast(`CV read: ${n("experience")} experience${n("experience") === 1 ? "" : "s"}, ${n("projects")} project${n("projects") === 1 ? "" : "s"}. Turn on "Tailor from my whole history" in Settings to build resumes from it.`, "ok", 7000);
   return true;
 }
 

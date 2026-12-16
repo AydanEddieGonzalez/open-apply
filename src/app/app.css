@@ -613,6 +613,28 @@ h2.big { font-size: 1.3125rem; letter-spacing: -0.016em; margin-bottom: 22px; }
 .add-entry:hover:not(:disabled) { background: none; color: var(--brand-ink); }
 .bullets { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); }
 .bullets li { margin-bottom: 4px; }
+/* Profiles (Career hub): the switcher, shared notes, entries not on this profile, the PDF mismatch. */
+.profile-switch { gap: 6px; }
+.profile-switch strong { font-weight: 700; }
+.new-profile-link { padding: 6px 0; }
+.menu button svg { vertical-align: -2px; margin-right: 6px; }
+.shared-note { display: flex; align-items: center; gap: 6px; margin: -8px 0 12px; }
+.pref .shared-note { margin: -4px 0 10px; }
+.own-wording { margin-top: 6px; }
+.not-here { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.not-here > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+.not-here > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.entries.off { margin-top: 10px; }
+.entries.off > li { align-items: center; padding: 12px 0; }
+.entries.off > li:first-child { padding-top: 0; }
+.mismatch-card { display: flex; align-items: center; gap: 14px; background: var(--need-soft); border-color: var(--need-soft); color: var(--need-ink); }
+.mismatch-card .muted { color: var(--need-ink); opacity: 0.85; }
+.choice-list { display: grid; gap: 10px; }
+.choice-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px 16px; text-align: left; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); font: inherit; color: inherit; cursor: pointer; }
+.choice-btn:hover { border-color: var(--brand); background: var(--brand-softer); }
+.choice-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.choice-btn strong { display: flex; align-items: center; gap: 8px; }
+.letter-for { margin: 14px 0 4px; font-size: 0.9375rem; }
 .skill-group { margin-bottom: 16px; }
 .skill-group:last-child { margin-bottom: 0; }
 .skill-group > div:first-child { margin-bottom: 8px; }
