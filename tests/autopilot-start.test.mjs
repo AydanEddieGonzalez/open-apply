@@ -37,3 +37,12 @@ test("a failed start closes the tab and says why", async () => {
   assert.deepEqual(removed, [42]);
   assert.equal(said, "No API key");
 });
+
+test("Start passes the profile choice, best fit by default", async () => {
+  const sent = [];
+  const fake = async (type, payload) => (sent.push({ type, ...payload }), { running: true, tabId: 42 });
+  startAutopilot(fake, { profileChoice: "p-2" });
+  startAutopilot(fake);
+  await flush();
+  assert.deepEqual(sent.map((m) => [m.type, m.profileChoice]), [["queueStart", "p-2"], ["queueStart", "best"]]);
+});

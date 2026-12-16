@@ -217,8 +217,9 @@ export function checkEmailButton(ctx) {
   return btn;
 }
 
-// Popover menu anchored to a button. items: [{ label, onClick, danger }]
-export function menu(anchor, items) {
+// Popover menu anchored to a button. items: [{ label, onClick, danger }]. heading: a short line above them.
+// An item's onClick runs inside the click, so it may open a tab or a side panel.
+export function menu(anchor, items, { heading = "" } = {}) {
   // Clicking the trigger of an open menu closes it.
   const open = document.querySelector(".menu");
   if (open) {
@@ -235,7 +236,8 @@ export function menu(anchor, items) {
   };
   const m = h(
     "div",
-    { class: "menu", role: "menu" },
+    { class: "menu", role: "menu", "aria-label": heading || null },
+    heading ? h("div", { class: "menu-head", "aria-hidden": "true" }, heading) : null,
     items.map((it) =>
       h("button", { role: "menuitem", class: it.danger ? "danger" : "", onclick: () => (close(), it.onClick()) }, it.label)
     )

@@ -4,7 +4,7 @@ import { attachLogo } from "../lib/logos.js";
 import { trackerCsv } from "../lib/csv.js";
 import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
 import { panelTip } from "../lib/guide.js";
-import { getGuide, updateGuide, getProfile, getSettings } from "../lib/storage.js";
+import { getGuide, updateGuide, getProfile, getProfiles, getSettings } from "../lib/storage.js";
 import { openLetterDialog } from "../app/letter-form.js";
 import { startAutopilot } from "../app/autopilot-start.js";
 import { statusLabel } from "../lib/queue-labels.js";
@@ -687,14 +687,20 @@ function renderQueue() {
   return queueDraw;
 }
 
+// Every profile, kept for Start's choice (it must show inside the click) and the rows' names.
+let panelProfiles = [];
+const profileNameOf = (id) => (panelProfiles.length > 1 && panelProfiles.find((p) => p.id === id)?.name) || "";
+
 async function drawQueue() {
-  const [q, scores] = await Promise.all([send("getQueue"), send("queueScores").catch(() => ({}))]);
+  const [q, scores, profiles] = await Promise.all([send("getQueue"), send("queueScores").catch(() => ({})), getProfiles().catch(() => null)]);
+  panelProfiles = profiles?.list || [];
   followRun(q);
   const counts = q.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
   const done = (counts.applied || 0) + (counts.skipped || 0);
   const startable = (counts.pending || 0) + (counts.error || 0) + (counts.running || 0);
   $("queue-badge").textContent = counts.pending || "";
   $("queue-start").hidden = q.running || q.paused || !startable;
+  if ($("queue-start").hidden || panelProfiles.length < 2) hidePick();
   $("queue-clear").hidden = !q.items.length;
   $("queue-progress").textContent = q.items.length ? `${done} of ${q.items.length} done` : "";
   $("queue-bar").hidden = !q.items.length;
@@ -738,7 +744,8 @@ async function drawQueue() {
     right.append(x);
     top.append(a, right);
     body.append(top);
-    if (item.company) body.append(el("div", "meta", item.company));
+    const meta = [item.company, panelProfiles.length > 1 ? profileNameOf(item.profileId) || "Best fit" : ""].filter(Boolean).join(" · ");
+    if (meta) body.append(el("div", "meta", meta));
     if (item.error) body.append(el("div", "meta err", item.error));
     li.append(avatar(item.company || item.title || "?", item.company ? item.url : ""), body);
     ul.append(li);
@@ -877,9 +884,30 @@ $("queue-add").onclick = async () => {
   $("queue-input").value = "";
   renderQueue();
 };
-$("queue-start").onclick = () => {
+// Start: with one profile it starts at once. With more, it asks which profile first, and the click on
+// the pick starts the run (that click has to make the run's tab and open its side panel).
+const startRun = (profileChoice) => {
   queueError("");
-  startAutopilot(send, { onError: (m) => queueError("Couldn't start Autopilot: " + m) });
+  hidePick();
+  startAutopilot(send, { profileChoice, onError: (m) => queueError("Couldn't start Autopilot: " + m) });
+};
+const hidePick = () => $("queue-pick")?.remove();
+$("queue-start").onclick = () => {
+  if (panelProfiles.length < 2) return startRun("best");
+  if ($("queue-pick")) return hidePick();
+  const box = el("div", "queue-pick");
+  box.id = "queue-pick";
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Profile for this run");
+  box.append(el("span", "count", "Use:"));
+  const choices = [{ id: "best", name: "Best fit for each job" }, ...panelProfiles];
+  for (const p of choices) {
+    const b = el("button", "btn small" + (p.id === "best" ? " primary" : ""), p.name);
+    b.onclick = () => startRun(p.id);
+    box.append(b);
+  }
+  $("queue-head").after(box);
+  box.querySelector("button").focus();
 };
 $("queue-clear").onclick = async () => {
   if (!confirm("Clear the whole queue?")) return;

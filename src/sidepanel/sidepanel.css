@@ -408,6 +408,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
 .now-actions { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
 .now-actions .btn { flex: 1; }
 .queue-head { margin-top: 4px; }
+.queue-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
 .row.tight { margin: 0; gap: 6px; flex-wrap: nowrap; }
 .queue-bar { height: 4px; border-radius: 999px; background: var(--sunken); overflow: hidden; margin: 2px 0 6px; }
 .queue-bar i { display: block; height: 100%; background: var(--brand); transition: width 400ms var(--ease); }

@@ -1,8 +1,8 @@
 // Autopilot: the application queue. Opens each job, tailors, fills, and stops for review
 // (unless the user turned on auto-submit).
 
-import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle, modal } from "../ui.js";
-import { store, jobs as loadJobs, multiProfile, searchPrefs, bestFitId, fitTag, degreeLevel } from "../app.js";
+import { h, icon, companyLogo, send, toast, toggleSwitch, pageTitle, modal, menu } from "../ui.js";
+import { store, jobs as loadJobs, multiProfile, profileName, searchPrefs, bestFitId, fitTag, degreeLevel } from "../app.js";
 import { jobKey, updateSettings, getProfile } from "../../lib/storage.js";
 import { fetchJobDetails, degreeFits } from "../../lib/jobs.js";
 import { quickFit } from "../../lib/fit.js";
@@ -62,7 +62,7 @@ export async function render(ctx) {
               h("button", { class: "btn primary lg", onclick: () => send("queueResume").catch((e) => toast(e.message, "err")) }, icon("autopilot", "sm"), "Resume")
             )
         : startable
-          ? h("button", { class: "btn primary lg", onclick: () => startAutopilot(send, { onError: (m) => toast(m, "err") }) }, icon("autopilot", "sm"), `Start Autopilot (${startable})`)
+          ? h("button", { class: "btn primary lg", "aria-haspopup": multiProfile() ? "menu" : null, onclick: (e) => startWithProfile(e.currentTarget) }, icon("autopilot", "sm"), `Start Autopilot (${startable})`)
           : h("button", { class: "btn lg", disabled: true, title: "Add jobs to the queue first" }, icon("autopilot", "sm"), "Add jobs to start")
     ),
     h("div", { class: "ap-grid" },
@@ -83,12 +83,14 @@ export async function render(ctx) {
                 h("div", { class: "grow" },
                   h("a", { href: it.url, target: "_blank", rel: "noopener", class: "strong" }, it.title || it.url),
                   h("div", { class: "muted small" }, it.company || hostOf(it.url)),
+                  multiProfile() ? queueProfileTag(it) : null,
                   it.error ? h("div", { class: "small err" }, it.error) : null,
                   it.note && it.status === "running" ? h("div", { class: "small need" }, it.note) : null,
                   it.summary?.missing?.length ? h("div", { class: "small need" }, "Needs you: " + it.summary.missing.slice(0, 3).join("; ")) : null
                 ),
                 parked ? h("button", { class: "btn small", onclick: () => send("queueFocus", { url: it.url }).catch((e) => toast(e.message, "err")) }, "Open tab") : null,
                 h("span", { class: "status-pill q-" + it.status }, statusLabel(it, q)),
+                multiProfile() && !current && it.status !== "applied" ? rowMenu(it) : null,
                 h("button", { class: "icon-btn", "aria-label": "Remove from queue", title: "Remove", onclick: () => send("queueRemove", { url: it.url }) }, icon("x"))
               );
             }))
@@ -121,6 +123,38 @@ export async function render(ctx) {
       )
     )
   );
+}
+
+// Start: with one profile it starts at once. With more, it asks which profile first, and the click on
+// the pick starts the run (that click has to make the run's tab and open its side panel).
+function startWithProfile(btn) {
+  const start = (profileChoice) => startAutopilot(send, { profileChoice, onError: (m) => toast(m, "err") });
+  if (!multiProfile()) return start("best");
+  menu(btn, [
+    { label: "Best fit for each job", onClick: () => start("best") },
+    ...store.profiles.list.map((p) => ({ label: p.name, onClick: () => start(p.id) })),
+  ], { heading: "Use:" });
+}
+
+// A queued job's profile (2+ profiles). Before Start, a job with none yet gets its best fit then.
+function queueProfileTag(it) {
+  const name = profileName(it.profileId);
+  return h("span", { class: "profile-tag", title: "Profile for this job" }, name || "Best fit");
+}
+
+// The row's menu: Change profile lists the profiles; the pick sticks even when Start picks another.
+function rowMenu(it) {
+  const label = `More for ${it.title || "this job"}`;
+  const btn = h("button", { class: "icon-btn", "aria-label": label, "aria-haspopup": "menu", title: "More" }, icon("kebab"));
+  const setProfile = (profileId) =>
+    send("queueSetProfile", { url: it.url, profileId })
+      .then(() => toast(`Using ${profileName(profileId)} for this job.`, "ok"))
+      .catch((e) => toast(e.message, "err"));
+  btn.onclick = () =>
+    menu(btn, [{ label: "Change profile", onClick: () =>
+      menu(btn, store.profiles.list.map((p) => ({ label: (p.id === it.profileId ? "✓ " : "") + p.name, onClick: () => setProfile(p.id) })), { heading: "Use for this job:" }),
+    }]);
+  return btn;
 }
 
 function hostOf(url) {
