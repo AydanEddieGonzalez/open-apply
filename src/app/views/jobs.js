@@ -1,9 +1,9 @@
 // Jobs: search + filters, results list on the left, full job on the right.
 
 import { h, icon, companyLogo, timeAgo, locationLabel, menu, toast, pageTitle } from "../ui.js";
-import { store, jobs } from "../app.js";
+import { store, jobs, searchPrefs, fitTag, degreeLevel } from "../app.js";
 import { jobKey } from "../../lib/storage.js";
-import { relevance, groupOpenings, JOB_TYPES, CATEGORIES, splitByDegree, userDegreeLevel } from "../../lib/jobs.js";
+import { relevance, groupOpenings, JOB_TYPES, CATEGORIES, splitByDegree } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail, trackPayload } from "./job-detail.js";
 import { send } from "../ui.js";
@@ -32,7 +32,7 @@ const state = {
 let aboveLevel = 0; // how many of filtered()'s jobs require a higher degree (hidden unless showAboveLevel)
 
 function filtered() {
-  const prefs = store.profile.preferences || {};
+  const prefs = searchPrefs();
   const hidden = new Set(store.hidden);
   const saved = new Set(store.tracker.map((a) => jobKey(a.url)));
   const applied = appliedMatcher(store.tracker, jobKey);
@@ -57,7 +57,7 @@ function filtered() {
     return true;
   });
   // Jobs that require a higher degree than yours sit behind a link (Matches leaves them out).
-  const split = splitByDegree(out, userDegreeLevel(store.profile));
+  const split = splitByDegree(out, degreeLevel());
   aboveLevel = split.hidden.length;
   if (!state.showAboveLevel) out = split.shown;
   // After the filters, so a hidden or applied posting leaves its group, not the whole role.
@@ -187,6 +187,7 @@ export async function render() {
           h("div", { class: "jr-title" }, j.title),
           h("div", { class: "jr-company" }, j.company),
           h("div", { class: "jr-meta" }, [locationLabel(j.locations), j.type].filter(Boolean).join(" · ")),
+          fitTag(j),
           h("div", { class: "jr-meta small" }, [entry && entry.status !== "Saved" ? entry.status : "", j.posted ? `Posted ${timeAgo(j.posted)}` : "", j.openings ? `${j.openings.length} openings` : ""].filter(Boolean).join(" · "))
         ),
         bm

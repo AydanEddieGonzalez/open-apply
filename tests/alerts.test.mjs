@@ -103,3 +103,11 @@ test("For you leaves out jobs above your degree level, alerted ones too", () => 
   const list = forYouList([phd, job("b", "Engineer", "Acme")], { isFresh: (j) => j.id === "p", degreeLevel: 2 });
   assert.deepEqual(list.map((j) => j.id), ["b"]);
 });
+
+test("For you with several profiles keeps a job only the second profile matches", () => {
+  const a = { jobTypes: ["Full-time"], categories: ["Software"] };
+  const b = { jobTypes: ["Internship"], categories: ["Data Science"] };
+  const all = [job("ds", "Data Science Intern", "Acme", { category: "Data Science" }), job("x", "Chef", "Acme", { type: "Part-time", category: "Hospitality" })];
+  assert.deepEqual(forYouList(all, { prefs: [a, b] }).map((j) => j.id), ["ds"]);
+  assert.deepEqual(forYouList(all, { prefs: a }).map((j) => j.id), [], "the first profile alone doesn't match it");
+});

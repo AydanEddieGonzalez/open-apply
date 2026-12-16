@@ -4,7 +4,8 @@ import { attachLogo } from "../lib/logos.js";
 import { trackerCsv } from "../lib/csv.js";
 import { STAGES, APPLIED_STAGES } from "../lib/tracker.js";
 import { panelTip } from "../lib/guide.js";
-import { getGuide, updateGuide, getProfile, getSettings } from "../lib/storage.js";
+import { getGuide, updateGuide, getProfile, getProfiles, getSettings, getBase } from "../lib/storage.js";
+import { historyDegreeLevel } from "../lib/profiles.js";
 import { openLetterDialog } from "../app/letter-form.js";
 import { startAutopilot } from "../app/autopilot-start.js";
 import { statusLabel } from "../lib/queue-labels.js";
@@ -23,6 +24,9 @@ let current = { tabId: null, url: null, info: null };
 // directly, as the tests do) it follows the active tab.
 const ownTabId = Number(new URLSearchParams(location.search).get("tabId")) || null;
 let filling = false; // a fill this panel started is running; its own response draws the result
+// The job this panel shows, as the background needs it to pick the job's profile: its address, and
+// the tab (in Autopilot's tab the run's item decides the profile, as it does for the page's fill).
+const jobRef = () => ({ url: current.url, tabId: current.tabId });
 
 // ---------- Tabs ----------
 // A thumb slides under the active tab. Its position comes from the live layout, so a click
@@ -250,7 +254,7 @@ const afterFill = (res) => setMode(current.info?.multiStep && !res.reviewStep ? 
 
 // ---------- Setup check ----------
 async function checkSetup() {
-  const [settings, profile] = await Promise.all([send("getSettings"), send("getProfile")]);
+  const [settings, profile] = await Promise.all([send("getSettings"), send("getProfile", current.url ? jobRef() : {})]);
   const problems = [];
   // No key is fine when Chrome's built-in AI is on (less accurate, and the results say so).
   const noAI = !settings.keys[settings.provider] && (await refreshAiLocal().catch(() => "unavailable")) !== "available";
@@ -289,7 +293,7 @@ async function refresh() {
   const stale = () => gen !== refreshGen;
   const tab = ownTabId ? await chrome.tabs.get(ownTabId).catch(() => null) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
   if (!tab || stale()) return;
-  current = { tabId: tab.id, url: tab.url, info: null, mode: "fill" };
+  current = { tabId: tab.id, url: tab.url, info: null, mode: "fill", profile: null };
   // A fill still running on another tab mustn't leave this tab's button stuck on "Filling…".
   $("btn-fill").disabled = false;
   $("btn-refill").disabled = false;
@@ -307,6 +311,8 @@ async function refresh() {
   $("actions").hidden = true;
   $("action-bar").hidden = true;
   $("match").hidden = true;
+  $("profile-pick").hidden = true;
+  $("readd").hidden = true;
   setStatus("");
 
   if (!/^https?:/.test(tab.url || "")) {
@@ -371,6 +377,7 @@ async function refresh() {
   if (info.filling) setStatus("Autofill is still running on this page.");
   showApplied(current.url, stale).catch(() => {});
   const art = await loadArtifacts();
+  if (art && !stale()) drawProfilePick().catch(() => {});
   if (art && !stale()) autoFit(art).catch(() => {});
 }
 
@@ -387,8 +394,9 @@ async function showApplied(url, stale) {
 // Returns null if the panel moved to another page while it was loading.
 async function loadArtifacts() {
   const url = current.url;
-  const art = await send("getArtifacts", { url });
+  const [art, profile] = await Promise.all([send("getArtifacts", jobRef()), send("getProfile", jobRef())]);
   if (current.url !== url) return null;
+  current.profile = profile;
   if (art.tailoredText) {
     $("tailored").hidden = false;
     $("tailored-text").value = art.tailoredText;
@@ -403,6 +411,7 @@ async function loadArtifacts() {
   } else $("cover").hidden = true;
   if (art.match) renderMatch(art.match);
   renderJobMeta(art.job || {});
+  renderReadd(art, profile);
   return art;
 }
 
@@ -422,11 +431,12 @@ function renderJobMeta(saved) {
 async function autoFit(art) {
   const url = current.url;
   const j = job();
-  const [settings, profile] = await Promise.all([send("getSettings"), send("getProfile")]);
+  const [settings, profile, base] = await Promise.all([send("getSettings"), current.profile || send("getProfile", jobRef()), getBase()]);
   if (current.url !== url) return; // the panel moved on to another page meanwhile
   const saved = art.job?.description || "";
   const text = (j.description || "").length >= saved.length ? j.description || "" : saved;
-  const quick = quickFit({ title: j.title || "", type: typeFromTitle(j.title || "") }, text, profile);
+  // The degree from the whole history: a profile's view holds only the schools it shows.
+  const quick = quickFit({ title: j.title || "", type: typeFromTitle(j.title || "") }, text, profile, { degreeLevel: historyDegreeLevel(base) });
   const aiOn = !!(settings.autoFitScore && settings.keys[settings.provider] && profile.resumeText && (text || "").length >= 200);
   // With the AI score on, "Loading" until it arrives (no quick estimate that changes a second later).
   if (!art.match) {
@@ -435,7 +445,7 @@ async function autoFit(art) {
   }
   if (!aiOn) return;
   try {
-    const m = await send("matchScore", { url, job: j });
+    const m = await send("matchScore", { ...jobRef(), job: j });
     if (current.url === url) renderMatch(m);
   } catch (e) {
     if (current.url !== url) return;
@@ -518,21 +528,82 @@ async function runFill(type) {
 
 // Puts a just-made resume or cover letter into the form's upload box on this page (replacing
 // what's there). Returns the status line to show.
-async function attachToForm(what) {
-  const label = what === "resume" ? "Tailored resume" : "Cover letter";
+// again: the Re-add buttons (the file was made earlier; it may be the uploaded resume, not a tailored one).
+async function attachToForm(what, { again = false } = {}) {
   let res = null;
   try {
     res = await chrome.tabs.sendMessage(current.tabId, { type: "oa:attach", what });
   } catch {}
+  const label = what !== "resume" ? "Cover letter" : res?.tailored === false || (again && !res?.attached) ? "Your resume" : "Tailored resume";
+  if (again && (!res?.ok || !res.attached)) return `Couldn't add it to the form. If the page shows a file, remove it, then try again.`;
   if (!res?.ok || !res.attached) {
     // On the form, a slot that already shows an uploaded file may have no box left to swap into.
     return current.info?.isApplicationPage
       ? `${label} ready, but it couldn't be added to the form. If the page shows an older file, remove it, then press Autofill.`
       : `${label} ready. It gets uploaded when you autofill the application.`;
   }
-  if (res.reparse) return `${label} added to the form. The site may update some fields from it, so give them a quick look.`;
-  return `${label} added to the form.`;
+  const note = res.note ? ` ${res.note}` : "";
+  if (res.reparse) return `${label} added to the form. The site may update some fields from it, so give them a quick look.${note}`;
+  return `${label} added to the form.${note}`;
 }
+
+// Re-add resume / Re-add cover letter: on the form, when the job has that file.
+function renderReadd(art, profile) {
+  const onForm = !!current.info?.isApplicationPage;
+  const resume = onForm && !!(art.tailoredPdf || profile?.resumePdf?.base64 || profile?.resumeText);
+  const cover = onForm && !!art.coverLetterPdf;
+  // Written for another profile (and not edited by hand): Re-add says so instead of attaching it.
+  current.coverStale = !!art.coverLetterStale && !art.coverLetterEdited;
+  $("readd-resume").hidden = !resume;
+  $("readd-cover").hidden = !cover;
+  $("readd").hidden = !resume && !cover;
+}
+const readd = (what, btn) =>
+  busy(btn, "Adding…", async () => {
+    if (what === "cover" && current.coverStale) {
+      const name = current.profile?.profileName;
+      return setStatus(`The cover letter was written for another profile, so it wasn't added. Write a new one for ${name || "this one"}.`, "err");
+    }
+    const ok = await attachToForm(what, { again: true });
+    setStatus(ok, /^Couldn't/.test(ok) ? "err" : "ok");
+  });
+$("readd-resume").onclick = () => readd("resume", $("readd-resume"));
+$("readd-cover").onclick = () => readd("cover", $("readd-cover"));
+
+// ---------- Profile switcher ----------
+// With 2+ profiles: the profile this tab's job uses. A change is saved on the job (and on Autopilot's
+// item in the run's tab); a tailored resume or letter from the other profile then shows as outdated.
+async function drawProfilePick() {
+  const url = current.url;
+  const pick = $("profile-pick");
+  const profiles = await getProfiles().catch(() => null);
+  if (!current.info || !profiles || profiles.list.length < 2) return void (pick.hidden = true);
+  const profile = current.profile || (await send("getProfile", jobRef()));
+  if (current.url !== url) return;
+  const sel = $("profile-select");
+  sel.replaceChildren(...profiles.list.map((p) => Object.assign(document.createElement("option"), { value: p.id, textContent: p.name })));
+  sel.value = profile.profileId;
+  pick.hidden = false;
+}
+$("profile-select").onchange = async (e) => {
+  const sel = e.target;
+  sel.disabled = true;
+  try {
+    await send("setJobProfile", { ...jobRef(), profileId: sel.value });
+    current.profile = null;
+    const art = await loadArtifacts();
+    await drawProfilePick();
+    if (art) autoFit(art).catch(() => {});
+    const name = sel.selectedOptions[0]?.textContent || "";
+    const redo = [art?.tailoredStale && "Tailor", art?.coverLetterStale && !art?.coverLetterEdited && "write the cover letter"].filter(Boolean);
+    setStatus(redo.length ? `Using ${name}. ${redo.join(" and ").replace(/^w/, "W")} again to match it.` : `Using ${name} for this job.`, "ok");
+  } catch (err) {
+    setStatus(err?.message || String(err), "err");
+    drawProfilePick().catch(() => {});
+  } finally {
+    sel.disabled = false;
+  }
+};
 
 // "Submit application": the first press checks the page (nothing required empty, on the last step)
 // and brings the site's Submit button into view; a second press within 8 seconds clicks it. The
@@ -575,7 +646,7 @@ $("btn-refill").onclick = () => busy($("btn-refill"), "Filling…", () => runFil
 
 $("btn-tailor").onclick = () =>
   busy($("btn-tailor"), "Tailoring…", async () => {
-    await send("tailor", { url: current.url, job: job() });
+    await send("tailor", { ...jobRef(), job: job() });
     await loadArtifacts();
     $("tailored").open = true;
     setStatus(await attachToForm("resume"), "ok");
@@ -589,12 +660,13 @@ $("btn-cover").onclick = async () => {
   if (coverOpening) return; // a double click while the profile loads
   coverOpening = true;
   try {
-    const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
+    // The job's profile, whose letter defaults the background reads and saves.
+    const [profile, settings] = await Promise.all([send("getProfile", jobRef()), getSettings()]);
     openLetterDialog({
       profile,
-      saved: settings.letter,
+      saved: profile.letter ?? settings.letter,
       onWrite: async (options) => {
-        await send("coverLetter", { url: current.url, job: job(), options });
+        await send("coverLetter", { ...jobRef(), job: job(), options });
         setTimeout(async () => {
           try {
             await loadArtifacts();
@@ -620,17 +692,17 @@ $("btn-track").onclick = () =>
 // busy() shows any failure in the status line instead of dropping it silently.
 $("save-tailored").onclick = () =>
   busy($("save-tailored"), "Saving…", async () => {
-    await send("saveArtifacts", { url: current.url, patch: { tailoredText: $("tailored-text").value } });
+    await send("saveArtifacts", { ...jobRef(), patch: { tailoredText: $("tailored-text").value } });
     setStatus("Edits saved. The PDF was regenerated.", "ok");
   });
 $("dl-tailored").onclick = () =>
   busy($("dl-tailored"), "Preparing…", async () => {
-    const art = await send("getArtifacts", { url: current.url });
+    const art = await send("getArtifacts", jobRef());
     if (art.tailoredPdf) download(art.tailoredPdf, `Resume_${slug(job().company)}.pdf`);
   });
 $("save-cover").onclick = () =>
   busy($("save-cover"), "Saving…", async () => {
-    await send("saveArtifacts", { url: current.url, patch: { coverLetter: $("cover-text").value } });
+    await send("saveArtifacts", { ...jobRef(), patch: { coverLetter: $("cover-text").value } });
     setStatus("Edits saved.", "ok");
   });
 $("copy-cover").onclick = () =>
@@ -640,7 +712,7 @@ $("copy-cover").onclick = () =>
   });
 $("dl-cover").onclick = () =>
   busy($("dl-cover"), "Preparing…", async () => {
-    const art = await send("getArtifacts", { url: current.url });
+    const art = await send("getArtifacts", jobRef());
     if (art.coverLetterPdf) download(art.coverLetterPdf, `Cover_Letter_${slug(job().company)}.pdf`);
   });
 
@@ -686,14 +758,20 @@ function renderQueue() {
   return queueDraw;
 }
 
+// Every profile, kept for Start's choice (it must show inside the click) and the rows' names.
+let panelProfiles = [];
+const profileNameOf = (id) => (panelProfiles.length > 1 && panelProfiles.find((p) => p.id === id)?.name) || "";
+
 async function drawQueue() {
-  const [q, scores] = await Promise.all([send("getQueue"), send("queueScores").catch(() => ({}))]);
+  const [q, scores, profiles] = await Promise.all([send("getQueue"), send("queueScores").catch(() => ({})), getProfiles().catch(() => null)]);
+  panelProfiles = profiles?.list || [];
   followRun(q);
   const counts = q.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
   const done = (counts.applied || 0) + (counts.skipped || 0);
   const startable = (counts.pending || 0) + (counts.error || 0) + (counts.running || 0);
   $("queue-badge").textContent = counts.pending || "";
   $("queue-start").hidden = q.running || q.paused || !startable;
+  if ($("queue-start").hidden || panelProfiles.length < 2) hidePick();
   $("queue-clear").hidden = !q.items.length;
   $("queue-progress").textContent = q.items.length ? `${done} of ${q.items.length} done` : "";
   $("queue-bar").hidden = !q.items.length;
@@ -737,7 +815,8 @@ async function drawQueue() {
     right.append(x);
     top.append(a, right);
     body.append(top);
-    if (item.company) body.append(el("div", "meta", item.company));
+    const meta = [item.company, panelProfiles.length > 1 ? profileNameOf(item.profileId) || "Best fit" : ""].filter(Boolean).join(" · ");
+    if (meta) body.append(el("div", "meta", meta));
     if (item.error) body.append(el("div", "meta err", item.error));
     li.append(avatar(item.company || item.title || "?", item.company ? item.url : ""), body);
     ul.append(li);
@@ -858,9 +937,10 @@ async function fillRing(ring, item, saved) {
   };
   if (saved != null) return draw(saved);
   try {
-    const [settings, profile] = await Promise.all([getSettings(), getProfile()]);
+    const [settings, profile] = await Promise.all([getSettings(), getProfile({ profileId: item.profileId })]);
     if (!(settings.autoFitScore && settings.keys[settings.provider] && profile.resumeText)) return draw(null);
-    draw((await send("matchScore", { url: item.url, job: { title: item.title, company: item.company } })).score);
+    // The row's own profile (Autopilot's choice), so a first score never pins the job to its best fit.
+    draw((await send("matchScore", { url: item.url, job: { title: item.title, company: item.company }, ...(item.profileId ? { profileId: item.profileId } : {}) })).score);
   } catch {
     draw(null);
   }
@@ -876,9 +956,30 @@ $("queue-add").onclick = async () => {
   $("queue-input").value = "";
   renderQueue();
 };
-$("queue-start").onclick = () => {
+// Start: with one profile it starts at once. With more, it asks which profile first, and the click on
+// the pick starts the run (that click has to make the run's tab and open its side panel).
+const startRun = (profileChoice) => {
   queueError("");
-  startAutopilot(send, { onError: (m) => queueError("Couldn't start Autopilot: " + m) });
+  hidePick();
+  startAutopilot(send, { profileChoice, onError: (m) => queueError("Couldn't start Autopilot: " + m) });
+};
+const hidePick = () => $("queue-pick")?.remove();
+$("queue-start").onclick = () => {
+  if (panelProfiles.length < 2) return startRun("best");
+  if ($("queue-pick")) return hidePick();
+  const box = el("div", "queue-pick");
+  box.id = "queue-pick";
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Profile for this run");
+  box.append(el("span", "count", "Use:"));
+  const choices = [{ id: "best", name: "Best fit for each job" }, ...panelProfiles];
+  for (const p of choices) {
+    const b = el("button", "btn small" + (p.id === "best" ? " primary" : ""), p.name);
+    b.onclick = () => startRun(p.id);
+    box.append(b);
+  }
+  $("queue-head").after(box);
+  box.querySelector("button").focus();
 };
 $("queue-clear").onclick = async () => {
   if (!confirm("Clear the whole queue?")) return;
@@ -1019,7 +1120,15 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (tabId === current.tabId && info.status === "complete") setTimeout(refresh, 600);
 });
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.settings || changes.profile) checkSetup();
+  if (changes.settings || changes.profile || changes.profiles || changes.documents) checkSetup();
+  // Profiles added, renamed, or deleted: the switcher and Autopilot's tags.
+  if (changes.profiles) {
+    renderQueue();
+    if (current.info) {
+      current.profile = null; // a deleted or renamed profile: read the job's again
+      drawProfilePick().catch(() => {});
+    }
+  }
   // A tip dismissed or replayed elsewhere (another panel, the dashboard's Replay).
   if (changes.guide && current.info && !filling) renderTip(!!tipShown?.hasFill || !$("checklist").hidden).catch(() => {});
 });

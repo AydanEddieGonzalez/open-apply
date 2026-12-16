@@ -65,7 +65,7 @@
       return { ...summary, paused: true };
     };
     try {
-      const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile")]);
+      const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile", { url: jobUrl() })]);
       const job = await currentJob();
       const url = jobUrl();
 
@@ -817,7 +817,7 @@
       OA.press(f.submit);
       return "Signing in with the account OpenApply saved for this site.";
     }
-    const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile")]);
+    const [settings, profile] = await Promise.all([OA.send("getSettings"), OA.send("getProfile", { url: jobUrl() })]);
     const email = String(profile?.email || "").trim();
     if (!email.includes("@")) return "Add your email to your OpenApply profile, and it can create this account for you. Or sign in yourself.";
     if (f.mode !== "create" && f.toCreate) {

@@ -3,6 +3,7 @@
 import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
 import { LETTER_DEFAULTS } from "./letter-templates.js";
 import { withCurrentModels } from "./models.js";
+import { KINDS, profileView, applyViewEdit, migrateToProfiles, mergeResumeIntoHistory, newId } from "./profiles.js";
 
 export const DEFAULT_SETTINGS = {
   provider: "anthropic", // anthropic | openai | gemini
@@ -72,6 +73,10 @@ export const DEFAULT_SETTINGS = {
   ],
 };
 
+// The profile object readers get (getProfile: a profile's view, see profiles.js) and its defaults.
+// Stored in two keys: `profile` is the base (shared fields and the shared history: every entry, each
+// with an id), `profiles` the profiles that pick from it ({ active, list }). Fields marked "per profile"
+// live on the profile; "view" ones are made when it's read and never stored.
 export const DEFAULT_PROFILE = {
   firstName: "",
   lastName: "",
@@ -86,7 +91,7 @@ export const DEFAULT_PROFILE = {
   linkedin: "",
   github: "",
   website: "",
-  school: "",
+  school: "", // school .. currentTitle: view, read from the whole history (typed values while it has none)
   degree: "",
   major: "",
   gradMonth: "",
@@ -108,21 +113,23 @@ export const DEFAULT_PROFILE = {
   howHeard: "Company website",
   salaryExpectation: "",
   startDate: "",
-  extraContext: "", // free text: anything the AI may use when answering questions
+  extraContext: "", // per profile (its notes): anything the AI may use when answering questions
   answers: [], // common questions: [{ q, a, kind, learned? }] (Career hub -> Common questions; learned on submit)
-  resumeText: "", // plain text generated from the sections below; what the AI tailors from
-  resumePdf: null, // { name, base64 } default resume PDF (mirrors the default document)
-  // Structured resume, filled from an uploaded PDF and editable on the Profile page.
+  resumeText: "", // view: plain text generated from the sections below; what the AI tailors from
+  resumePdf: null, // view: { name, base64 } the profile's resume document (resumeDocId, else its default)
+  // Structured resume, filled from an uploaded PDF and editable on the Profile page: the entries the
+  // profile picks from the history, in its order, with its own bullets where it has them.
   education: [], // [{ school, degree, major, start, end, gpa, bullets[] }]
   experience: [], // [{ title, company, location, start, end, bullets[] }]
   projects: [], // [{ name, tech, start, end, bullets[] }]
-  skills: [], // [{ label, items[] }]
+  skills: [], // per profile: [{ label, items[] }] (the base keeps every profile's, the history's list)
   other: [], // [{ heading, items[] }] awards, leadership, etc.
-  // The CV: everything the user has done, in the same section shapes, read from an uploaded CV
-  // (Documents). With settings.tailorFromCv on, tailored resumes are built from it (lib/tailor.js).
+  // view: the whole history (everything the user has done) in the same section shapes. With
+  // settings.tailorFromCv on, tailored resumes are built from it (lib/tailor.js).
   cv: { education: [], experience: [], projects: [], skills: [], other: [] },
   jobSearchStatus: "Actively looking",
   preferences: {
+    // per profile, except companies (shared)
     roles: [], // e.g. ["Software Engineer", "Data Science"]
     jobTypes: [], // Internship | New grad | Full-time
     categories: [], // Software | AI/ML/Data | Hardware | Product | Quant | Other
@@ -139,7 +146,26 @@ export async function getSettings() {
   // autoTailor used to cover every fill: an older setup keeps that for manual fills too.
   if (settings && !Object.hasOwn(settings, "tailorOnFill")) merged.tailorOnFill = merged.autoTailor;
   merged.jobFeeds = withNewDefaultFeeds(merged.jobFeeds);
+  if (merged.tailorFromCv && (await cvSettingOff(settings))) merged.tailorFromCv = false;
   return merged;
+}
+
+// "Tailor from my whole history" was "Tailor from my CV" before profiles. Without a CV it did nothing
+// (resumes were tailored from the resume); after the update everyone has a whole history, so it would
+// switch them to the other way and make every tailored resume stale. Until the profiles migration has
+// run, a setup with it on but no CV (no CV entries on the profile, no CV document) has it turned off
+// and saved. Checked here, not in the migration, because the first reads after the update may read
+// the settings before the migration runs. With a CV it stays on.
+async function cvSettingOff(settings) {
+  const { profiles } = await chrome.storage.local.get("profiles");
+  if (profiles?.list?.length) return false;
+  const { profile, documents } = await chrome.storage.local.get(["profile", "documents"]);
+  const cv = profile?.cv || {};
+  const hadCv = ["experience", "projects", "other", "education"].some((k) => cv[k]?.length) || (documents || []).some((d) => d?.kind === "cv");
+  if (hadCv) return false;
+  // Saved as stored (not through updateSettings, which reads settings through here).
+  if (settings?.tailorFromCv) await chrome.storage.local.set({ settings: { ...settings, tailorFromCv: false } });
+  return true;
 }
 
 // Saved settings keep their own job lists (a link or on/off the user changed), and any list added to
@@ -163,13 +189,6 @@ export function updateSettings(fn) {
   });
 }
 
-export async function getProfile() {
-  const { profile } = await chrome.storage.local.get("profile");
-  const p = { ...structuredClone(DEFAULT_PROFILE), ...(profile || {}) };
-  p.preferences = { ...DEFAULT_PROFILE.preferences, ...(profile?.preferences || {}) };
-  return p;
-}
-
 // Read-modify-write updates to one key run one at a time. Without this, two saves that overlap
 // (the fit score and tailoring finishing together, two answers learned a moment apart) each read
 // the old record and the second write drops the first one's changes. The Web Locks API is shared
@@ -185,37 +204,323 @@ export function withLock(name, fn) {
   return run;
 }
 
-// Replaces the whole profile (import, tests). Prefer updateProfile for changes.
-export function saveProfile(profile) {
-  return withLock("profile", () => chrome.storage.local.set({ profile }));
+// ---- Profiles (one shared history, several profiles; see profiles.js) ----
+// Both keys, `profile` (the base) and `profiles`, are written under the "profile" lock, in one write
+// when both change. Code holding that lock never takes the "documents" lock (it reads documents
+// directly): saveDocuments takes "documents", then "profile".
+
+const PREF_DEFAULTS = (() => {
+  const { companies, ...prefs } = DEFAULT_PROFILE.preferences;
+  return prefs;
+})();
+// Fields the base no longer keeps: they're the profile's, or made when the view is read.
+const NOT_BASE = new Set(["skills", "extraContext", "resumePdf", "cv", "preferences"]);
+const BASE_DEFAULTS = Object.fromEntries(Object.entries(DEFAULT_PROFILE).filter(([k]) => !NOT_BASE.has(k)));
+
+const clone = (x) => (x == null ? x : structuredClone(x));
+const sameJSON = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+// The stored base with the defaults under it (as getProfile always read it).
+function baseOf(stored) {
+  const b = { ...structuredClone(BASE_DEFAULTS), ...(stored || {}) };
+  b.preferences = { companies: [], ...(stored?.preferences || {}) };
+  return b;
 }
 
-// Changes the profile as it is in storage right now: fn gets the latest profile and returns the new one.
-export function updateProfile(fn) {
+// A stored profile with the default preferences under its own.
+function normProfile(p) {
+  return { ...p, picks: p.picks || {}, preferences: { ...structuredClone(PREF_DEFAULTS), ...(p.preferences || {}) } };
+}
+
+function normProfiles(profiles) {
+  const list = (profiles?.list || []).map(normProfile);
+  const active = list.some((p) => p.id === profiles?.active) ? profiles.active : list[0]?.id;
+  return { active, list };
+}
+
+// The profile with this id, else the active one.
+function profileById(profiles, id) {
+  return profiles.list.find((p) => p.id === id) || profiles.list.find((p) => p.id === profiles.active) || profiles.list[0];
+}
+
+// A profile's resume: its resumeDocId document, else its own default resume, else (resumes from
+// before they belonged to a profile) the default resume no profile owns. onlyProfile (one profile):
+// every resume is its, whatever profileId it carries.
+export function resumeDocFor(documents, profile, { onlyProfile = false } = {}) {
+  const resumes = (documents || []).filter((d) => d?.kind === "resume");
+  const picked = profile?.resumeDocId && resumes.find((d) => d.id === profile.resumeDocId);
+  if (picked) return picked;
+  const own = resumes.filter((d) => d.profileId && d.profileId === profile?.id);
+  const pool = onlyProfile ? resumes : own.length ? own : resumes.filter((d) => !d.profileId);
+  return pool.find((d) => d.isDefault) || pool[0] || null;
+}
+
+function viewOf(base, profiles, profile, documents) {
+  const doc = resumeDocFor(documents, profile, { onlyProfile: profiles.list.length === 1 });
+  const resumePdf = doc ? { name: doc.name, base64: doc.base64 } : null;
+  return profileView(base, profile, { resumePdf, onlyProfile: profiles.list.length === 1 });
+}
+
+// Base and profiles as stored now (documents too with docs: every PDF, so only when a view needs its
+// resume). Only for code that holds the "profile" lock, or that only reads. null profiles: not migrated yet.
+async function readState({ docs = false } = {}) {
+  const got = await chrome.storage.local.get(docs ? ["profile", "profiles", "documents"] : ["profile", "profiles"]);
+  const profiles = got.profiles?.list?.length ? normProfiles(got.profiles) : null;
+  return { stored: got.profile, base: baseOf(got.profile), profiles, documents: got.documents || [] };
+}
+
+// The first read after the update: the old profile becomes the base plus one profile (profiles.js).
+// getDocuments first: its own older migration reads the old profile's resumePdf.
+async function ensureProfiles() {
+  const { profiles } = await chrome.storage.local.get("profiles");
+  if (profiles?.list?.length) return;
+  await getDocuments();
+  const settings = await getSettings();
+  await withLock("profile", async () => {
+    const { stored, profiles: again, documents } = await readState({ docs: true });
+    if (again) return; // migrated meanwhile
+    const old = { ...(stored || {}), preferences: { ...structuredClone(DEFAULT_PROFILE.preferences), ...(stored?.preferences || {}) } };
+    const m = migrateToProfiles(old, settings, documents);
+    await chrome.storage.local.set({ profile: m.base, profiles: m.profiles });
+  });
+}
+
+// { active, list }: every profile (stored, with default preferences filled in).
+export async function getProfiles() {
+  await ensureProfiles();
+  return (await readState()).profiles;
+}
+
+// A profile's view (profiles.js): what every reader of "the profile" gets. An unknown or missing id
+// reads the active profile.
+export async function getProfile({ profileId } = {}) {
+  await ensureProfiles();
+  const { base, profiles, documents } = await readState({ docs: true });
+  return viewOf(base, profiles, profileById(profiles, profileId), documents);
+}
+
+// The base as stored (shared fields and the history), with the defaults under it.
+export async function getBase() {
+  await ensureProfiles();
+  return (await readState()).base;
+}
+
+// Replaces the whole profile (import). With profiles (an export from version 3 on) both keys are
+// written as they are. Without (an older export: one flat profile), it's migrated like an old
+// profile at update and replaces the profiles there are now, so the active profile picks the
+// imported entries (writing only the base would leave the old picks pointing at ids that are gone).
+export async function saveProfile(base, profiles = null) {
+  await getDocuments();
+  const settings = await getSettings();
   return withLock("profile", async () => {
-    // Nothing is written when nothing changed: a write of an older copy could undo a change made meanwhile.
-    const current = await getProfile();
-    const before = profileState(current);
-    const next = await fn(current);
-    if (!sameProfileState(profileState(next), before)) await chrome.storage.local.set({ profile: next });
+    if (profiles?.list?.length) return chrome.storage.local.set({ profile: base, profiles });
+    const { documents } = await readState({ docs: true });
+    const old = { ...(base || {}), preferences: { ...structuredClone(DEFAULT_PROFILE.preferences), ...(base?.preferences || {}) } };
+    const m = migrateToProfiles(old, settings, documents);
+    await chrome.storage.local.set({ profile: m.base, profiles: m.profiles });
+  });
+}
+
+// Export: what Back up your data saves. The base and the profiles as stored (not a view: a view
+// carries the resume PDF and facts made from the history), the tracker, and the documents. Never the
+// settings (API keys) or the vault (job site passwords).
+export async function exportData() {
+  const [profile, profiles, tracker, documents] = await Promise.all([getBase(), getProfiles(), getTracker(), getDocuments()]);
+  return { version: 3, profile, profiles, tracker, documents };
+}
+
+// Import: the documents first (a migrated profile's resume is found among them), then the profile.
+// An older export without documents but with the old profile's resume PDF keeps it as a document.
+// prepare(old): the page's clean-up of an older export's flat profile (syncDerived).
+export async function importData(data, { prepare = (p) => p } = {}) {
+  if (!data || typeof data !== "object") throw new Error("That file isn't an OpenApply export.");
+  if (Array.isArray(data.tracker)) await chrome.storage.local.set({ tracker: data.tracker });
+  if (Array.isArray(data.documents)) await chrome.storage.local.set({ documents: data.documents });
+  else if (data.profile?.resumePdf?.base64) {
+    const docs = (await getDocuments()).map((d) => (d.kind === "resume" ? { ...d, isDefault: false } : d));
+    const { name, base64 } = data.profile.resumePdf;
+    await chrome.storage.local.set({ documents: [{ id: newId("doc"), kind: "resume", name: name || "Resume", base64, createdAt: Date.now(), isDefault: true }, ...docs] });
+  }
+  if (!data.profile) return;
+  const profiles = Number(data.version) >= 3 && data.profiles?.list?.length ? data.profiles : null;
+  await saveProfile(profiles ? data.profile : prepare({ ...DEFAULT_PROFILE, ...data.profile }), profiles);
+}
+
+// Writes what changed: the base, the profiles, or both in one write. Nothing when nothing changed (a
+// write of an older copy could undo a change made meanwhile).
+async function writeState(before, { base, profiles }) {
+  const out = {};
+  if (base && !sameJSON(base, before.base)) out.profile = base;
+  if (profiles && !sameJSON(profiles, before.profiles)) out.profiles = profiles;
+  if (Object.keys(out).length) await chrome.storage.local.set(out);
+}
+
+// Changes a profile's view as it is in storage right now: fn gets the latest view and returns the next
+// one. Shared fields and entry facts go to the base, the rest to the profile (applyViewEdit). Returns
+// the saved view. Fields made from other data (resumeText, cv, resumePdf, the flat facts while there's
+// a history) aren't written. No profileId: the active profile. An id that's gone (deleted on another
+// page) is refused: its edit must never land on another profile.
+export async function updateProfile(fn, { profileId } = {}) {
+  await ensureProfiles();
+  return withLock("profile", async () => {
+    const state = await readState({ docs: true });
+    const { base, profiles, documents } = state;
+    if (profileId && !profiles.list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
+    const profile = profileById(profiles, profileId);
+    // Two copies: fn may change its own in place.
+    const prev = viewOf(base, profiles, profile, documents);
+    const draft = viewOf(base, profiles, profile, documents);
+    const next = (await fn(draft)) || draft;
+    const out = applyViewEdit(base, profile, prev, next, { onlyProfile: profiles.list.length === 1 });
+    const list = profiles.list.map((p) => (p.id === profile.id ? out.profile : p));
+    const nextProfiles = { active: profiles.active, list };
+    await writeState(state, { base: out.base, profiles: nextProfiles });
+    return viewOf(out.base, nextProfiles, out.profile, documents);
+  });
+}
+
+// Changes the base as it is in storage right now (answers learned, contact fields). fn gets the base
+// and returns the next one (or changes it in place and returns nothing).
+export async function updateBase(fn) {
+  await ensureProfiles();
+  return withLock("profile", async () => {
+    const state = await readState();
+    const base = clone(state.base);
+    const next = (await fn(base)) || base;
+    await writeState(state, { base: next });
     return next;
   });
 }
 
-// The change check, without stringifying the resume PDF (megabytes of base64) twice per update:
-// the rest of the profile as text, and the PDF's own fields kept aside, compared one by one (the
-// same base64 string is the same reference, so an unchanged PDF costs nothing). Same answer as
-// comparing the whole profile's JSON.
-function profileState(p) {
-  const { resumePdf, ...rest } = p || {};
-  return { rest: JSON.stringify(rest), pdf: resumePdf && typeof resumePdf === "object" ? { ...resumePdf } : resumePdf };
+// Changes the profiles list as it is in storage right now. fn may change it in place or return a new one.
+export async function updateProfiles(fn) {
+  await ensureProfiles();
+  return withLock("profile", async () => {
+    const state = await readState();
+    const draft = clone(state.profiles);
+    const next = normProfiles((await fn(draft)) || draft);
+    if (!next.list.length) throw new Error("Keep at least one profile.");
+    await writeState(state, { profiles: next });
+    return next;
+  });
 }
-function sameProfileState(a, b) {
-  if (a.rest !== b.rest) return false;
-  if (!a.pdf || !b.pdf || typeof a.pdf !== "object" || typeof b.pdf !== "object") return JSON.stringify(a.pdf) === JSON.stringify(b.pdf);
-  const ka = Object.keys(a.pdf);
-  const kb = Object.keys(b.pdf);
-  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && (a.pdf[k] === b.pdf[k] || JSON.stringify(a.pdf[k]) === JSON.stringify(b.pdf[k])));
+
+// A new profile: empty, or a copy of another's picks, wording, skills, preferences, letter, notes, and
+// resume. It isn't active until setActiveProfile. Returns its id.
+export async function createProfile({ name, copyOf = null } = {}) {
+  const id = newId("p");
+  await updateProfiles((profiles) => {
+    const src = copyOf ? profiles.list.find((p) => p.id === copyOf) : null;
+    const profile = src ? { ...clone(src), id, name: String(name || "").trim() || src.name, createdAt: Date.now() } : blankProfile(id, name);
+    profiles.list.push(profile);
+  });
+  return id;
+}
+
+function blankProfile(id, name) {
+  return {
+    id,
+    name: String(name || "").trim() || "New profile",
+    picks: Object.fromEntries(KINDS.map((k) => [k, []])),
+    bullets: {},
+    skills: [],
+    preferences: structuredClone(PREF_DEFAULTS),
+    letter: structuredClone(DEFAULT_SETTINGS.letter),
+    template: null,
+    notes: "",
+    createdAt: Date.now(),
+  };
+}
+
+// A resume just read (parsed) goes into the history and a profile in one write (mergeResumeIntoHistory:
+// matched entries are updated, not added again, and the profile picks the resume's entries): profileId's
+// profile, else a new one named newProfileName (not made active), else the active one. Returns that
+// profile's view. A profile deleted meanwhile is refused, like updateProfile.
+// With one profile the new resume replaces the old one: entries the profile used that the new resume
+// doesn't have leave the history (a past "Present" job must not keep filling Current employer, or feed
+// CV tailoring). Entries it never used (read from a CV) stay. With more profiles they stay, unpicked:
+// another profile may use them.
+export async function mergeResume(parsed, { profileId, newProfileName } = {}) {
+  await ensureProfiles();
+  return withLock("profile", async () => {
+    const state = await readState({ docs: true });
+    const { base, profiles, documents } = state;
+    let list = profiles.list;
+    let profile;
+    if (newProfileName) {
+      profile = blankProfile(newId("p"), newProfileName);
+      list = [...list, profile];
+    } else {
+      if (profileId && !list.some((p) => p.id === profileId)) throw new Error("That profile was deleted.");
+      profile = profileById(profiles, profileId);
+    }
+    const out = mergeResumeIntoHistory(base, profile, parsed, { onlyProfile: list.length === 1 });
+    if (list.length === 1) {
+      for (const kind of KINDS) {
+        const kept = new Set(out.profile.picks?.[kind] || []);
+        const dropped = new Set((profile.picks?.[kind] || []).filter((id) => !kept.has(id)));
+        if (!dropped.size) continue;
+        out.base[kind] = (out.base[kind] || []).filter((e) => !dropped.has(e.id));
+        if (out.profile.bullets) for (const id of dropped) delete out.profile.bullets[id];
+      }
+    }
+    const nextProfiles = { active: profiles.active, list: list.map((p) => (p.id === profile.id ? out.profile : p)) };
+    await writeState(state, { base: out.base, profiles: nextProfiles });
+    return viewOf(out.base, nextProfiles, out.profile, documents);
+  });
+}
+
+export function renameProfile(id, name) {
+  const n = String(name || "").trim();
+  return updateProfiles((profiles) => {
+    const p = profiles.list.find((x) => x.id === id);
+    if (p && n) p.name = n;
+  });
+}
+
+// Removes a profile, never the last one. The history and the documents stay as they are; a deleted
+// active profile hands over to the first one left.
+export function deleteProfile(id) {
+  return updateProfiles((profiles) => {
+    if (!profiles.list.some((p) => p.id === id)) return;
+    if (profiles.list.length < 2) throw new Error("Keep at least one profile.");
+    profiles.list = profiles.list.filter((p) => p.id !== id);
+    if (profiles.active === id) profiles.active = profiles.list[0].id;
+  });
+}
+
+export function setActiveProfile(id) {
+  return updateProfiles((profiles) => {
+    if (profiles.list.some((p) => p.id === id)) profiles.active = id;
+  });
+}
+
+// The Career hub's Delete on an entry. With one profile the entry is deleted from the history (it
+// would otherwise stay there unseen, still filling Current employer and the CV). With more, it's only
+// taken off this profile: the others may use it.
+export async function removeEntry(kind, id, { profileId } = {}) {
+  const { list } = await getProfiles();
+  if (list.length === 1) return deleteHistoryEntry(kind, id);
+  return updateProfile((v) => ({ ...v, [kind]: (v[kind] || []).filter((e) => e.id !== id) }), { profileId });
+}
+
+// Deletes a history entry everywhere: from the history, every profile's picks, and their own wording.
+export async function deleteHistoryEntry(kind, id) {
+  await ensureProfiles();
+  return withLock("profile", async () => {
+    const state = await readState();
+    const base = clone(state.base);
+    base[kind] = (base[kind] || []).filter((e) => e.id !== id);
+    const list = state.profiles.list.map((p) => {
+      const next = { ...p, picks: { ...p.picks, [kind]: (p.picks?.[kind] || []).filter((x) => x !== id) } };
+      if (p.bullets && id in p.bullets) {
+        const { [id]: _, ...rest } = p.bullets;
+        next.bullets = rest;
+      }
+      return next;
+    });
+    await writeState(state, { base, profiles: { active: state.profiles.active, list } });
+  });
 }
 
 // ---- Per-job artifacts (tailored resume, cover letter), keyed by job key ----
@@ -530,19 +835,20 @@ function deepMerge(target, src) {
 // ---- Documents (uploaded resumes and cover letters) ----
 // [{ id, kind: "resume" | "cover", name, base64, createdAt, isDefault }]
 
-// Writes take the "documents" lock (its own: saveDocuments then takes the "profile" lock for the
-// mirror, never the other way round), so two saves land in order and the profile's resumePdf is the
-// last save's default resume.
+// Writes take the "documents" lock (its own: saveDocuments then takes the "profile" lock, never the
+// other way round), so two saves land in order.
+// A resume belongs to a profile (profileId) and isDefault is per profile; a resume without profileId
+// (from before profiles) is the resume of every profile that has none of its own (resumeDocFor).
 export async function getDocuments() {
   const { documents } = await chrome.storage.local.get("documents");
   if (documents) return documents;
   // First run after upgrading: adopt the old single resume PDF. Checked again inside the lock, so a
-  // save made meanwhile is never overwritten by the migration.
+  // save made meanwhile is never overwritten by the migration. Reads the stored profile itself: the
+  // profiles migration runs after this one and needs it done.
   return withLock("documents", async () => {
-    const { documents: saved } = await chrome.storage.local.get("documents");
+    const { documents: saved, profile } = await chrome.storage.local.get(["documents", "profile"]);
     if (saved) return saved;
-    const profile = await getProfile();
-    const docs = profile.resumePdf?.base64
+    const docs = profile?.resumePdf?.base64
       ? [{ id: "doc-legacy", kind: "resume", name: profile.resumePdf.name, base64: profile.resumePdf.base64, createdAt: Date.now(), isDefault: true }]
       : [];
     await chrome.storage.local.set({ documents: docs });
@@ -550,13 +856,52 @@ export async function getDocuments() {
   });
 }
 
+// A resume made default here becomes its profile's resume (resumeDocId); one without a profileId,
+// the resume of every profile that has none of its own.
 export function saveDocuments(documents) {
   return withLock("documents", async () => {
+    const { documents: before = [] } = await chrome.storage.local.get("documents");
     await chrome.storage.local.set({ documents });
-    // Autofill uploads the default resume, so mirror it onto the profile.
-    const def = documents.find((d) => d.kind === "resume" && d.isDefault) || documents.find((d) => d.kind === "resume");
-    await updateProfile((p) => ({ ...p, resumePdf: def ? { name: def.name, base64: def.base64 } : null }));
+    const wasDefault = new Set(before.filter((d) => d.isDefault).map((d) => d.id));
+    const made = documents.filter((d) => d.kind === "resume" && d.isDefault && !wasDefault.has(d.id));
+    if (!made.length) return;
+    const { profiles } = await chrome.storage.local.get("profiles");
+    if (!profiles?.list?.length) return; // not migrated yet: the migration reads the default
+    await updateProfiles((ps) => {
+      // One profile: every resume is its own, tagged or not.
+      const only = ps.list.length === 1;
+      for (const p of ps.list) {
+        const owns = documents.some((d) => d.kind === "resume" && d.profileId === p.id);
+        const doc = only ? made[0] : made.find((d) => (owns ? d.profileId === p.id : !d.profileId));
+        if (doc) p.resumeDocId = doc.id;
+      }
+    });
   });
+}
+
+// Resumes that share one default: one profile's, or (no profileId) the ones from before profiles.
+// With one profile (onlyProfile) every resume is in one group, whatever profileId it carries.
+export function sameResumeGroup(a, b, { onlyProfile = false } = {}) {
+  return onlyProfile || (a?.profileId || "") === (b?.profileId || "");
+}
+
+// documents with id as its group's default (one star per group); other kinds keep theirs.
+export function withDefaultDocument(documents, id, { onlyProfile = false } = {}) {
+  const d = documents.find((x) => x.id === id);
+  if (!d) return documents;
+  return documents.map((x) => (x.kind === d.kind && (d.kind !== "resume" || sameResumeGroup(x, d, { onlyProfile })) ? { ...x, isDefault: x.id === id } : x));
+}
+
+// documents without id. A deleted default hands its star to the next one of its kind (a resume's, in
+// its group).
+export function withoutDocument(documents, id, { onlyProfile = false } = {}) {
+  const d = documents.find((x) => x.id === id);
+  let docs = documents.filter((x) => x.id !== id);
+  if (d?.isDefault) {
+    const next = docs.find((x) => x.kind === d.kind && (d.kind !== "resume" || sameResumeGroup(x, d, { onlyProfile })));
+    if (next) docs = docs.map((x) => (x.id === next.id ? { ...x, isDefault: true } : x));
+  }
+  return docs;
 }
 
 // ---- Activity (for the daily streak) ----

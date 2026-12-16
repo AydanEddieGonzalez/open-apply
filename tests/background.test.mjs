@@ -679,7 +679,8 @@ test("a resume tailored before the font was known is redrawn in the uploaded res
   const key = Object.keys(store).find((k) => k.startsWith("job:"));
   delete store[key].tailoredFont;
   assert.match(Buffer.from(store[key].tailoredPdf, "base64").toString("latin1"), /\/BaseFont \/Helvetica/);
-  store.profile.resumePdf = { name: "Jane", base64: georgia };
+  // The uploaded resume is the profile's resume document (the view's resumePdf).
+  store.documents = [{ id: "d-jane", kind: "resume", name: "Jane", base64: georgia, isDefault: true }];
   const file = await send({ type: "getResumeFile", url });
   assert.match(Buffer.from(file.base64, "base64").toString("latin1"), /\/BaseFont \/Times-Roman/);
   assert.equal((await send({ type: "getArtifacts", url })).tailoredFont, "times");
@@ -988,14 +989,19 @@ test("with the CV setting on, the resume is built from the CV; off or no CV, it 
   assert.ok(art.tailoredText.indexOf("Research Assistant") < art.tailoredText.indexOf("ML Intern"), "strongest first");
   // Stale when the CV changes, or the setting is turned off.
   assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, undefined);
+  // Each old-shape profile below is read the way an update reads one: migrated afresh (profiles.js).
   store.profile = { ...p, cv: { ...p.cv, skills: [{ label: "", items: ["Python", "Rust"] }] } };
+  delete store.profiles;
   assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "the CV changed");
   store.profile = p;
+  delete store.profiles;
   store.settings = SETTINGS;
   assert.equal((await send({ type: "getArtifacts", url })).tailoredStale, true, "the setting changed");
-  // Setting on but no CV: the resume's own structure.
+  // Setting on but no CV: the resume's own structure. The CV is the whole history now, so "no CV" is
+  // a history with no experience, projects, or other entries.
   store.settings = { ...SETTINGS, tailorFromCv: true };
-  store.profile = await withResumeText(structured());
+  store.profile = await withResumeText({ ...structured(), experience: [] });
+  delete store.profiles;
   captureReply(JSON.stringify({ entries: [], notes: [] }));
   assert.equal((await send({ type: "tailor", url: "https://jobs.lever.co/acme/t3", job: { title: "X", company: "Acme" } })).tailoredMode, "resume");
 });
@@ -1039,7 +1045,8 @@ test("cover letter templates: the form's options are used and saved; autofill us
   assert.match(art.coverLetter, /What you need \| What I bring\nPython \| Built a ranking model/);
   assert.ok(art.coverLetter.endsWith("Thanks,\n\nAnn Lee"));
   assert.equal(art.coverLetterTemplate, "tformat");
-  assert.deepEqual(store.settings.letter, { template: "tformat", header: options.header, length: "short", tone: "direct" }, "saved without focus or mention");
+  // The job's profile's defaults now (the only profile here), not the settings.
+  assert.deepEqual(store.profiles.list[0].letter, { template: "tformat", header: options.header, length: "short", tone: "direct" }, "saved without focus or mention");
 
   // Autofill sends no options: the saved ones are used, and the settings aren't touched.
   prompts = captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."], rows: [] }));
@@ -1527,4 +1534,317 @@ test("the next match after a submit skips tracked and hidden jobs and leans on a
   store["job:jobs.lever.co/a/y"] = { match: { score: 90 } };
   const res = await send({ type: "submitted", url: "https://jobs.lever.co/a/done", job: { title: "Done", company: "D" } }, { tab: { id: 5 }, url: "https://jobs.lever.co/a/done" });
   assert.equal(res.celebrate.next.url, "https://jobs.lever.co/a/y", "the better fit wins a near tie");
+});
+
+// ---------- Profiles: which profile a job uses ----------
+// Two profiles over one history: "Product" shows the product job, "DS" the data job. Each has its own
+// resume document.
+const twoProfiles = () => {
+  store.settings = SETTINGS;
+  store.profile = {
+    firstName: "Ann", lastName: "Lee", email: "ann@example.com", phone: "555-0100",
+    education: [{ id: "e1", school: "UC Berkeley", degree: "B.A.", major: "Data Science", start: "2024", end: "2028", bullets: [] }],
+    experience: [
+      { id: "x1", title: "Product Intern", company: "Northwind", start: "2025", end: "2025", bullets: ["Ran user interviews"] },
+      { id: "x2", title: "Data Intern", company: "Contoso", start: "2024", end: "2024", bullets: ["Built dashboards in SQL"] },
+    ],
+    projects: [], other: [],
+    skills: [{ label: "", items: ["Figma", "SQL"] }],
+    preferences: { companies: [] },
+  };
+  const picks = (exp) => ({ education: ["e1"], experience: exp, projects: [], other: [] });
+  store.profiles = {
+    active: "pm",
+    list: [
+      { id: "pm", name: "Product", picks: picks(["x1"]), bullets: {}, skills: [{ label: "", items: ["Figma"] }], preferences: { roles: ["Product Manager"] }, letter: null, notes: "" },
+      { id: "ds", name: "DS", picks: picks(["x2"]), bullets: {}, skills: [{ label: "", items: ["SQL"] }], preferences: { roles: ["Data Scientist"] }, letter: null, notes: "" },
+    ],
+  };
+  store.documents = [
+    { id: "d-pm", kind: "resume", name: "pm", base64: "UE0=", profileId: "pm", isDefault: true },
+    { id: "d-ds", kind: "resume", name: "ds", base64: "RFM=", profileId: "ds", isDefault: true },
+  ];
+  store.tracker = [];
+};
+const profileOf = (id) => store.profiles.list.find((p) => p.id === id);
+const pageOf = (url, tabId = 8) => ({ tab: { id: tabId, url }, url });
+const artKey = (url) => "job:" + bg.jobKey(url);
+
+test("profiles: a content script gets the job's profile", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/p1";
+  store[artKey(url)] = { profileId: "ds" };
+  const view = await send({ type: "getProfile" }, pageOf(url));
+  assert.deepEqual(view.experience.map((e) => e.title), ["Data Intern"]);
+  assert.ok(!("resumePdf" in view) && !("cv" in view) && !("answers" in view));
+  assert.equal((await send({ type: "getResumeFile", url }, pageOf(url))).base64, "RFM=", "DS's own resume");
+  // Extension pages: by profileId, else by url, else the active profile.
+  assert.equal((await send({ type: "getProfile", profileId: "ds" }, extSender)).profileName, "DS");
+  assert.equal((await send({ type: "getProfile", url }, extSender)).profileName, "DS");
+  assert.equal((await send({ type: "getProfile" }, extSender)).profileName, "Product");
+});
+
+test("profiles: Tailor then Autofill use the profile saved on the job", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/p2";
+  captureReply(JSON.stringify({ entries: [{ id: "exp:0", bullets: ["Built dashboards in SQL for 4 teams"] }], notes: [] }));
+  const art = await send({ type: "tailor", url, job: { title: "Data Scientist Intern", company: "Acme", description: "SQL" } }, pageOf(url));
+  assert.equal(store[artKey(url)].profileId, "ds", "the first tailor saves the job's profile");
+  assert.match(art.tailoredText, /Data Intern/);
+  assert.ok(!/Product Intern/.test(art.tailoredText), "only DS's entries");
+  // Preferences change so best fit would now pick Product.
+  profileOf("ds").preferences.roles = ["Nothing like it"];
+  profileOf("pm").preferences.roles = ["Data Scientist"];
+  const file = await send({ type: "getResumeFile", url }, pageOf(url));
+  assert.equal(file.tailored, true);
+  assert.equal(file.base64, store[artKey(url)].tailoredPdf);
+  assert.deepEqual((await send({ type: "getProfile" }, pageOf(url))).experience.map((e) => e.title), ["Data Intern"]);
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).tailoredStale, undefined, "not stale: same profile");
+  // Switching the job's profile from OpenApply's pages: the tailored resume is now out of date.
+  await send({ type: "setJobProfile", url, profileId: "pm" }, extSender);
+  assert.equal(store[artKey(url)].profileId, "pm");
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).tailoredStale, true);
+});
+
+test("profiles: queue Start with best fit tags each item", async () => {
+  twoProfiles();
+  const u1 = "https://jobs.lever.co/acme/q1";
+  const u2 = "https://jobs.lever.co/acme/q2";
+  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending" }, { url: u2, title: "Data Scientist Intern", status: "pending" }], running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" }, extSender);
+  assert.deepEqual(q.items.map((i) => i.profileId), ["pm", "ds"]);
+  // The run's tab uses the item's profile, whatever the job's own choice says.
+  store[artKey(u1)] = { profileId: "ds" };
+  assert.equal((await send({ type: "getProfile" }, pageOf(u1, q.tabId))).profileName, "Product");
+  // One item changed from Autopilot's list.
+  await send({ type: "queueSetProfile", url: u2, profileId: "pm" }, extSender);
+  assert.equal(store.queue.items[1].profileId, "pm");
+  // A chosen profile tags every item.
+  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending" }, { url: u2, title: "Data Scientist Intern", status: "pending" }], running: false, currentIndex: -1, tabId: null };
+  const q2 = await send({ type: "queueStart", profileChoice: "ds" }, extSender);
+  assert.deepEqual(q2.items.map((i) => i.profileId), ["ds", "ds"]);
+  // Start's choice is saved on every pending item, earlier tags included, except one picked by hand
+  // for that row (queueSetProfile).
+  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending", profileId: "ds" }, { url: u2, title: "Data Scientist Intern", status: "pending", profileId: "pm", profileSet: true }], running: false, currentIndex: -1, tabId: null };
+  delete store[artKey(u1)];
+  const q3 = await send({ type: "queueStart" }, extSender);
+  assert.deepEqual(q3.items.map((i) => i.profileId), ["pm", "pm"], "best fit retags the first; the hand pick stays");
+  store.queue = { items: [{ url: u1, title: "Product Manager Intern", status: "pending", profileId: "pm" }, { url: u2, title: "Data Scientist Intern", status: "pending", profileId: "pm", profileSet: true }], running: false, currentIndex: -1, tabId: null };
+  const q4 = await send({ type: "queueStart", profileChoice: "ds" }, extSender);
+  assert.deepEqual(q4.items.map((i) => i.profileId), ["ds", "pm"], "an explicit choice retags, except the hand pick");
+  // Only OpenApply's own pages may change a job's or an item's profile.
+  for (const type of ["setJobProfile", "queueSetProfile"]) {
+    assert.ok(!bg.CONTENT_MESSAGES.has(type), type);
+    await assert.rejects(send({ type, url: u1, profileId: "pm" }, pageOf(u1)), /Not allowed here\./);
+  }
+});
+
+// The job page picks a best fit from the list row (type, category, places); the background must see
+// the same inputs (fitInputs, sent with saveJob and matchScore) and land on the same profile.
+test("profiles: the background's best fit matches the job page's for a row with no role match", async () => {
+  const { profileForJob, fitInputs } = await import("../src/lib/profiles.js");
+  twoProfiles();
+  profileOf("pm").preferences = { roles: ["Product Manager"], jobTypes: ["Full-time"] };
+  profileOf("ds").preferences = { roles: ["Data Scientist"], jobTypes: ["Internship"], categories: ["Data Science"] };
+  const row = { id: "r1", url: "https://jobs.lever.co/acme/r1", title: "Analyst Intern", company: "Acme", type: "Internship", category: "Data Science", locations: ["Remote"], remote: true, posted: Date.now() - 86400000 };
+  const page = profileForJob(row, store.profiles);
+  assert.equal(page, "ds", "the page's pick from the row");
+  assert.equal(profileForJob({ title: row.title }, store.profiles), "pm", "a title alone picks the other profile");
+  await send({ type: "saveJob", url: row.url, job: { ...fitInputs(row), description: "x" } }, extSender);
+  assert.equal((await send({ type: "getProfile", url: row.url }, extSender)).profileId, page);
+  captureReply(JSON.stringify({ score: 70, verdict: "apply", strengths: [], gaps: [] }));
+  const url2 = "https://jobs.lever.co/acme/r2";
+  await send({ type: "matchScore", url: url2, job: { ...fitInputs({ ...row, url: url2 }), description: "SQL" } }, extSender);
+  assert.equal(store[artKey(url2)].profileId, page, "the score saves the same profile");
+});
+
+// The side panel names its tab: in Autopilot's tab, the run's item decides, as it does for the page's
+// own fill, so the panel's Tailor and the run's Autofill can't land on different profiles.
+test("profiles: the side panel's tabId in Autopilot's tab resolves to the run's item", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/sp1";
+  store[artKey(url)] = { profileId: "ds" };
+  store.queue = { items: [{ url, title: "Data Scientist", status: "running", profileId: "pm" }], running: true, currentIndex: 0, tabId: 12 };
+  assert.equal((await send({ type: "getProfile", url, tabId: 12 }, extSender)).profileName, "Product");
+  assert.equal((await send({ type: "getProfile", url }, extSender)).profileName, "DS", "without the tab: the job's own choice");
+  assert.equal((await send({ type: "getProfile", url, tabId: 13 }, extSender)).profileName, "DS", "another tab: the job's own choice");
+  // Switching from that panel changes the run's item too (it comes first in that tab).
+  await send({ type: "setJobProfile", url, tabId: 12, profileId: "ds" }, extSender);
+  assert.equal(store.queue.items[0].profileId, "ds");
+  assert.equal(store.queue.items[0].profileSet, true);
+  assert.equal((await send({ type: "getProfile", url, tabId: 12 }, extSender)).profileName, "DS");
+  // From another tab, the queue is left alone.
+  await send({ type: "setJobProfile", url, tabId: 13, profileId: "pm" }, extSender);
+  assert.equal(store.queue.items[0].profileId, "ds");
+  assert.equal(store[artKey(url)].profileId, "pm");
+});
+
+test("profiles: a deleted profile falls back to best fit", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/d1";
+  store[artKey(url)] = { profileId: "gone", job: { title: "Data Scientist", company: "Acme" } };
+  assert.equal((await send({ type: "getProfile" }, pageOf(url))).profileName, "DS", "best fit, not the active profile");
+  // A queue item tagged with a deleted profile: the same.
+  store.queue = { items: [{ url, title: "Data Scientist", status: "running", profileId: "gone" }], running: true, currentIndex: 0, tabId: 8 };
+  assert.equal((await send({ type: "getProfile" }, pageOf(url))).profileName, "DS");
+  // Nothing to go on: the active profile.
+  assert.equal((await send({ type: "getProfile" }, pageOf("https://jobs.lever.co/acme/none", 9))).profileName, "Product");
+});
+
+test("profiles: a cover letter saves the job's profile's defaults", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/l1";
+  store[artKey(url)] = { profileId: "ds" };
+  captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."], rows: [{ need: "SQL", proof: "Built dashboards" }] }));
+  const options = { template: "tformat", header: { email: true, phone: false, location: false, linkedin: false, github: false, website: false }, length: "short", tone: "direct" };
+  await send({ type: "coverLetter", url, job: { title: "Data Scientist", company: "Acme" }, options }, extSender);
+  assert.deepEqual(profileOf("ds").letter, { template: "tformat", header: options.header, length: "short", tone: "direct" });
+  assert.equal(profileOf("pm").letter, null, "the other profile's defaults are untouched");
+  assert.equal(store.settings.letter, undefined, "not the settings");
+  // Autofill for another DS job uses DS's defaults.
+  const prompts = captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."], rows: [] }));
+  const auto = await send({ type: "coverLetter", url: "https://jobs.lever.co/acme/l2", job: { title: "Data Scientist", company: "Acme" } }, pageOf("https://jobs.lever.co/acme/l2"));
+  assert.equal(auto.coverLetterTemplate, "tformat");
+  assert.match(prompts[0], /Template "T-format"/);
+  assert.equal(store[artKey("https://jobs.lever.co/acme/l2")].profileId, "ds", "the first letter saves the job's profile");
+});
+
+test("profiles: tracker records the profile used", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/t1";
+  store[artKey(url)] = { profileId: "ds" };
+  await send({ type: "filled", url, job: { title: "Data Scientist", company: "Acme" }, summary: { missing: [] } }, pageOf(url));
+  assert.equal(store.tracker[0].profileId, "ds");
+  const u2 = "https://jobs.lever.co/acme/t2";
+  await send({ type: "submitted", url: u2, job: { title: "Product Manager", company: "Acme" } }, pageOf(u2));
+  assert.equal(store.tracker.find((a) => a.url === u2).profileId, "pm", "best fit for a job with no choice saved");
+  const u3 = "https://jobs.lever.co/acme/t3";
+  store[artKey(u3)] = { profileId: "ds" };
+  await send({ type: "track", app: { url: u3, title: "Analyst", company: "Acme", status: "Saved" } }, extSender);
+  assert.equal(store.tracker.find((a) => a.url === u3).profileId, "ds");
+});
+
+test("profiles: a resume read into a profile updates its entries instead of adding them again", async () => {
+  twoProfiles();
+  const parsed = { firstName: "Ann", experience: [{ title: "Data Intern", company: "Contoso", start: "2024", end: "2024", bullets: ["Built dashboards in SQL and Python"] }, { title: "Analyst", company: "Fabrikam", start: "2025", end: "Present", bullets: ["Forecast demand"] }], education: [], projects: [], skills: ["SQL", "Python"] };
+  reply(JSON.stringify(parsed));
+  const view = await send({ type: "parseResume", base64: "QUJD", name: "ds.pdf", profileId: "ds" }, extSender);
+  assert.equal(view.profileName, "DS");
+  assert.deepEqual(view.experience.map((e) => e.title), ["Data Intern", "Analyst"]);
+  assert.equal(store.profile.experience.length, 3, "Data Intern matched, Analyst added");
+  assert.deepEqual(profileOf("pm").picks.experience, ["x1"], "the other profile is untouched");
+  // Again: nothing new.
+  reply(JSON.stringify(parsed));
+  await send({ type: "parseResume", base64: "QUJD", name: "ds.pdf", profileId: "ds" }, extSender);
+  assert.equal(store.profile.experience.length, 3);
+  // A new profile from the resume.
+  reply(JSON.stringify(parsed));
+  const made = await send({ type: "parseResume", base64: "QUJD", name: "ds.pdf", newProfileName: "Analytics" }, extSender);
+  assert.equal(made.profileName, "Analytics");
+  assert.equal(store.profiles.list.length, 3);
+  assert.equal(store.profiles.active, "pm", "not switched to by itself");
+  // Without a target (a CV): only read, nothing picked.
+  reply(JSON.stringify(parsed));
+  const raw = await send({ type: "parseResume", base64: "QUJD", name: "cv.pdf" }, extSender);
+  assert.equal(raw.experience[1].title, "Analyst");
+  assert.equal(raw.profileId, undefined);
+});
+
+// Re-add resume (and Autofill with tailoring off) after the job's profile changed: the tailored resume
+// was made for the other profile, so that profile's own resume goes, with a note saying why.
+test("profiles: a tailored resume from another profile isn't attached; the job's profile's resume is", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/ra1";
+  store[artKey(url)] = { profileId: "pm" };
+  captureReply(JSON.stringify({ entries: [{ id: "exp:0", bullets: ["Ran 30 user interviews"] }], notes: [] }));
+  await send({ type: "tailor", url, job: { title: "Product Manager Intern", company: "Acme", description: "Interviews" } }, pageOf(url));
+  assert.equal(store[artKey(url)].tailoredProfileId, "pm");
+  assert.equal((await send({ type: "getResumeFile", url }, pageOf(url))).tailored, true, "same profile: the tailored one");
+  await send({ type: "setJobProfile", url, profileId: "ds" }, extSender);
+  const file = await send({ type: "getResumeFile", url }, pageOf(url));
+  assert.equal(file.tailored, false);
+  assert.equal(file.base64, "RFM=", "DS's own resume");
+  assert.match(file.note, /another profile/);
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).tailoredStale, true);
+  // A tailored resume the user edited by hand stays theirs.
+  store[artKey(url)].tailoredEdited = true;
+  assert.equal((await send({ type: "getResumeFile", url }, pageOf(url))).tailored, true);
+});
+
+// The side panel's queue rows score each job with the row's profile, never its best fit.
+test("profiles: matchScore from OpenApply's pages uses the profileId it's given", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/ms1";
+  captureReply(JSON.stringify({ score: 64, verdict: "stretch", strengths: [], gaps: [] }));
+  await send({ type: "matchScore", url, job: { title: "Data Scientist Intern", company: "Acme" }, profileId: "pm" }, extSender);
+  assert.equal(store[artKey(url)].profileId, "pm", "the row's profile, not DS (best fit)");
+  // Without one: best fit.
+  const url2 = "https://jobs.lever.co/acme/ms2";
+  captureReply(JSON.stringify({ score: 64, verdict: "stretch", strengths: [], gaps: [] }));
+  await send({ type: "matchScore", url: url2, job: { title: "Data Scientist Intern", company: "Acme" } }, extSender);
+  assert.equal(store[artKey(url2)].profileId, "ds");
+  // An unknown id falls back to the usual order.
+  const url3 = "https://jobs.lever.co/acme/ms3";
+  captureReply(JSON.stringify({ score: 64, verdict: "stretch", strengths: [], gaps: [] }));
+  await send({ type: "matchScore", url: url3, job: { title: "Data Scientist Intern", company: "Acme" }, profileId: "gone" }, extSender);
+  assert.equal(store[artKey(url3)].profileId, "ds");
+});
+
+// The same for cover letters: one written for another profile isn't attached (Autofill then writes a
+// new one when it may), and getArtifacts says it's out of date. One the user edited stays theirs.
+test("profiles: a cover letter from another profile isn't attached; an edited one is", async () => {
+  twoProfiles();
+  const url = "https://jobs.lever.co/acme/cl1";
+  store[artKey(url)] = { profileId: "pm" };
+  captureReply(JSON.stringify({ paragraphs: ["Opening.", "Closing."] }));
+  await send({ type: "coverLetter", url, job: { title: "Product Manager Intern", company: "Acme" } }, extSender);
+  assert.equal(store[artKey(url)].coverLetterProfileId, "pm");
+  assert.ok(await send({ type: "getCoverLetterFile", url }, pageOf(url)), "same profile: attached");
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).coverLetterStale, undefined);
+  await send({ type: "setJobProfile", url, profileId: "ds" }, extSender);
+  assert.equal(await send({ type: "getCoverLetterFile", url }, pageOf(url)), null, "another profile's letter: nothing");
+  assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).coverLetterStale, true);
+  // Letters from before (no coverLetterProfileId) aren't another profile's.
+  delete store[artKey(url)].coverLetterProfileId;
+  assert.ok(await send({ type: "getCoverLetterFile", url }, pageOf(url)));
+  store[artKey(url)].coverLetterProfileId = "pm";
+  // A hand edit is the user's own words: attached whatever the profile.
+  await send({ type: "saveArtifacts", url, patch: { coverLetter: store[artKey(url)].coverLetter + "\nP.S." } }, extSender);
+  assert.equal(store[artKey(url)].coverLetterEdited, true);
+  store[artKey(url)].coverLetterProfileId = "pm";
+  assert.ok(await send({ type: "getCoverLetterFile", url }, pageOf(url)), "edited: attached");
+});
+
+// Review Focus 1: an update with "Tailor from CV" on but no CV keeps resume-mode tailored resumes.
+test("update: tailorFromCv on without a CV doesn't make resume-mode tailored resumes stale", async () => {
+  delete store.profiles;
+  store.settings = { ...SETTINGS, tailorFromCv: true };
+  store.profile = {
+    firstName: "Ann", lastName: "Lee", email: "ann@example.com",
+    experience: [{ title: "Data Intern", company: "Contoso", start: "2024", end: "2024", bullets: ["Built dashboards in SQL"] }],
+    education: [], projects: [], other: [], skills: [{ label: "", items: ["SQL"] }], preferences: { roles: [] },
+  };
+  store.documents = [{ id: "d1", kind: "resume", name: "r", base64: "UkU=", isDefault: true }];
+  const url = "https://jobs.lever.co/acme/up1";
+  store[artKey(url)] = { tailoredText: "Ann Lee\n## Experience\n- x", tailoredPdf: "UA==", tailoredMode: "resume" };
+  const art = await send({ type: "getArtifacts", url }, pageOf(url));
+  assert.equal(art.tailoredStale, undefined);
+  assert.equal(store.settings.tailorFromCv, false);
+});
+
+// The content script names its job's address (an adapter's jobUrl(), e.g. SuccessFactors'), so the
+// profile it fills with is the one Tailor and the resume upload use. Only on the sender's own site.
+test("profiles: a content script's getProfile uses its jobUrl on the same site only", async () => {
+  twoProfiles();
+  const page = "https://career4.successfactors.com/careers?company=nw&session=abc";
+  const job = "https://career4.successfactors.com/careers?company=nw&career_job_req_id=77";
+  store[artKey(job)] = { profileId: "ds" };
+  store[artKey(page)] = { profileId: "pm" };
+  assert.equal((await send({ type: "getProfile", url: job }, pageOf(page))).profileName, "DS", "same site: the job's address");
+  const other = "https://evil.example.com/careers?company=nw&career_job_req_id=77";
+  store[artKey(other)] = { profileId: "ds" };
+  assert.equal((await send({ type: "getProfile", url: other }, pageOf(page))).profileName, "Product", "another site: the page's own address");
+  assert.equal((await send({ type: "getProfile", url: "http://career4.successfactors.com/x" }, pageOf(page))).profileName, "Product", "not https: ignored");
+  const view = await send({ type: "getProfile", url: job }, pageOf(page));
+  assert.ok(!("resumePdf" in view) && !("cv" in view) && !("answers" in view));
 });

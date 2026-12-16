@@ -135,8 +135,12 @@ export function cvResume({ profile, cv = {}, ranked = [], skills = [], font = "h
 }
 
 // Changes when the CV or the resume's header changes: a CV-built resume made before is out of date.
+// Entry ids (given to every entry when profiles came in) aren't content: a CV with ids hashes the same
+// as it did without them.
 export function cvHash(profile) {
-  const s = JSON.stringify(profile.cv || {}) + "\n" + resumeHead(profile.resumeText || "");
+  const noIds = (list) => (Array.isArray(list) ? list.map((e) => (e && typeof e === "object" && !Array.isArray(e) ? (({ id, ...rest }) => rest)(e) : e)) : list);
+  const cv = Object.fromEntries(Object.entries(profile.cv || {}).map(([k, v]) => [k, noIds(v)]));
+  const s = JSON.stringify(cv) + "\n" + resumeHead(profile.resumeText || "");
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);

@@ -1,14 +1,14 @@
 // Matches: one recommended job at a time, ranked from your job preferences.
 
 import { h, icon, menu, setChildren, pageTitle } from "../ui.js";
-import { store, jobs, go } from "../app.js";
+import { store, jobs, go, multiProfile, profileName, searchPrefs, bestFitId, fitTag, degreeLevel } from "../app.js";
 import { jobKey, logMatchView, STREAK_VIEWS, getJobAlerts, updateJobAlerts } from "../../lib/storage.js";
 import { forYouList } from "../../lib/alerts.js";
-import { userDegreeLevel } from "../../lib/jobs.js";
 import { appliedMatcher } from "../../lib/tracker.js";
 import { renderJobDetail } from "./job-detail.js";
 
-const state = { mode: "foryou", index: 0 };
+// profileFilter: "all", or a profile's id (jobs whose best fit is that profile; only with 2+ profiles).
+const state = { mode: "foryou", index: 0, profileFilter: "all" };
 let nav = null;
 // Jobs the last job alert named: first in the list and tagged New on this visit (read once per visit;
 // the stored list is cleared as the page opens).
@@ -27,14 +27,14 @@ document.addEventListener("keydown", (e) => {
 // objects when they change) and on every visit to the page.
 let memo = null;
 function list() {
-  const deps = [store.jobsCache, store.tracker, store.hidden, store.profile, store.profile.preferences, state.mode];
+  const deps = [store.jobsCache, store.tracker, store.hidden, store.profile, store.profile.preferences, store.profiles, store.base, state.mode, state.profileFilter];
   if (memo && memo.deps.every((d, i) => d === deps[i])) return memo.items;
   memo = { deps, items: buildList() };
   return memo.items;
 }
 
 function buildList() {
-  const prefs = store.profile.preferences || {};
+  const prefs = searchPrefs();
   const tracked = new Map(store.tracker.map((a) => [jobKey(a.url), a]));
   const hidden = new Set(store.hidden);
   // Also the same posting under another link, when you applied through the company's own page.
@@ -43,7 +43,10 @@ function buildList() {
   if (state.mode === "saved") return all.filter((j) => tracked.get(jobKey(j.url))?.status === "Saved" && !applied(j));
   // A role posted several times is one match (job-detail switches between its openings). Jobs the
   // last alert named come first, even outside the job type / category filters.
-  return forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id), degreeLevel: userDegreeLevel(store.profile) });
+  // One profile picked: the jobs that fit it best, filtered before the list's cap.
+  const one = multiProfile() && state.profileFilter !== "all" ? state.profileFilter : null;
+  const items = forYouList(all, { prefs, skip: (j) => hidden.has(j.id) || tracked.has(jobKey(j.url)) || applied(j), isFresh: (j) => freshIds.has(j.id), degreeLevel: degreeLevel(), limit: one ? Infinity : 300 });
+  return one ? items.filter((j) => bestFitId(j) === one).slice(0, 300) : items;
 }
 
 // One "Loading match…" card until the posting, requirements, and skills are in, then the whole match
@@ -73,6 +76,8 @@ export async function render() {
       freshShown = true;
       updateJobAlerts((s) => ({ ...s, fresh: [] })).catch(() => {});
     }
+    // A filter for a profile that was deleted shows every profile again.
+    if (state.profileFilter !== "all" && !store.profiles?.list?.some((p) => p.id === state.profileFilter)) state.profileFilter = "all";
     const items = list();
     state.index = Math.max(0, Math.min(state.index, items.length - 1));
     const job = items[state.index];
@@ -83,6 +88,17 @@ export async function render() {
         { label: "For you", onClick: () => ((state.mode = "foryou"), (state.index = 0), draw()) },
         { label: "Saved jobs", onClick: () => ((state.mode = "saved"), (state.index = 0), draw()) },
       ]);
+
+    // With 2+ profiles: narrow For you to the jobs one profile fits best.
+    const profileBtn = multiProfile() && state.mode === "foryou"
+      ? h("button", { class: "sort-btn profile-filter", "aria-label": `Show matches for: ${state.profileFilter === "all" ? "All profiles" : profileName(state.profileFilter)}` }, state.profileFilter === "all" ? "All profiles" : profileName(state.profileFilter), icon("down", "sm"))
+      : null;
+    if (profileBtn)
+      profileBtn.onclick = () =>
+        menu(profileBtn, [
+          { label: "All profiles", onClick: () => ((state.profileFilter = "all"), (state.index = 0), draw()) },
+          ...store.profiles.list.map((p) => ({ label: p.name, onClick: () => ((state.profileFilter = p.id), (state.index = 0), draw()) })),
+        ]);
 
     const step = (d) => {
       const i = Math.max(0, Math.min(items.length - 1, state.index + d));
@@ -102,16 +118,17 @@ export async function render() {
         h("button", { class: "btn", disabled: state.index >= items.length - 1, onclick: next, "aria-keyshortcuts": "ArrowRight" }, "Next", icon("right", "sm"))
       );
 
-    const prefs = store.profile.preferences || {};
-    const noPrefs = !prefs.roles?.length && !prefs.jobTypes?.length && !prefs.categories?.length;
+    const prefs = searchPrefs();
+    const none = (p) => !p.roles?.length && !p.jobTypes?.length && !p.categories?.length;
+    const noPrefs = Array.isArray(prefs) ? prefs.every(none) : none(prefs);
 
     setChildren(page,
-      pageTitle(modeBtn, items.length ? `Match ${state.index + 1} of ${items.length}` : null),
+      pageTitle(modeBtn, items.length ? `Match ${state.index + 1} of ${items.length}` : null, ...(profileBtn ? [profileBtn] : [])),
       noPrefs && state.mode === "foryou"
         ? h("div", { class: "hint-bar" }, icon("target", "sm"), "Tell OpenApply what you're looking for to sharpen these matches.", h("a", { href: "#profile/preferences" }, "Set job preferences"))
         : null,
       job
-        ? h("div", { "data-tour": "matches" }, state.mode === "foryou" && isFresh(job) ? h("span", { class: "new-tag" }, "New") : null, matchCard(job, draw))
+        ? h("div", { "data-tour": "matches" }, state.mode === "foryou" && isFresh(job) ? h("span", { class: "new-tag" }, "New") : null, fitTag(job), matchCard(job, draw))
         : h("div", { class: "card empty-state", "data-tour": "matches" },
             icon("matches", "xl"),
             h("h2", {}, state.mode === "saved" ? "No saved jobs yet" : "No matches right now"),

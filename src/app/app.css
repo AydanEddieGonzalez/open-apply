@@ -326,6 +326,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .pager.floating .btn:disabled { opacity: 0.4; }
 .pager-hint { font-size: 0.75rem; color: var(--muted); padding: 0 8px 0 4px; }
 .new-tag { display: inline-block; margin-bottom: 8px; padding: 2px 10px; border-radius: 999px; background: var(--info-soft); color: var(--info-ink); font-size: 0.75rem; font-weight: 650; }
+/* The profile that fits a job best (only with 2+ profiles): Matches, Jobs rows, the tracker. */
+.profile-tag { display: inline-block; margin: 0 6px 8px 0; padding: 2px 10px; border-radius: 999px; background: var(--sunken); color: var(--ink); font-size: 0.75rem; font-weight: 600; }
+.job-row .profile-tag, .board-card .profile-tag, .job-cell .profile-tag { margin: 4px 0 0; padding: 1px 8px; }
+.profile-pick { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
 .hint-bar { display: flex; align-items: center; gap: 10px; background: var(--info-soft); color: var(--info-ink); border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; }
 .hint-bar a { margin-left: auto; font-weight: 600; }
 
@@ -390,6 +394,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .check-row:hover { background: var(--sunken); }
 .check-row input { accent-color: var(--brand); width: 16px; height: 16px; }
 .menu-input { margin: 4px 4px 8px; }
+.menu-head { padding: 6px 12px 4px; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
 .modal { border: 0; border-radius: var(--r-card); padding: 0; width: min(640px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-pop); }
 .modal[open] { animation: modal-in 240ms var(--ease); }
 .modal::backdrop { background: rgba(10, 14, 20, 0.45); animation: fade-in 200ms ease-out; }
@@ -465,6 +470,7 @@ textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .queue li.current { background: var(--brand-softer); margin: 0 -16px; padding: 14px 16px; border-radius: 12px; }
 .queue a { text-decoration: none; overflow-wrap: anywhere; }
 .queue a:hover { text-decoration: underline; }
+.queue .profile-tag { margin: 4px 0 0; }
 .status-pill { font-size: 0.8125rem; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: var(--chip); color: var(--ink-2); white-space: nowrap; }
 .q-running, .s-in-progress { background: var(--ai-soft); color: var(--ai); }
 .q-review { background: var(--need-soft); color: var(--need-ink); }
@@ -504,6 +510,8 @@ textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .docs-top .search { min-width: 260px; }
 .docs-top .segmented button { font-size: 0.9375rem; padding: 8px 18px; }
 .doc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px; }
+.doc-group + .doc-group { margin-top: 28px; }
+.doc-group-head { display: flex; align-items: baseline; gap: 10px; font-size: 1rem; margin-bottom: 12px; }
 .doc-card { display: flex; flex-direction: column; gap: 12px; background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; }
 .doc-card.new { cursor: pointer; }
 .paper-btn { position: relative; padding: 0; border: 0; background: none; cursor: pointer; display: block; transition: transform var(--t-press) var(--ease); }
@@ -609,6 +617,28 @@ h2.big { font-size: 1.3125rem; letter-spacing: -0.016em; margin-bottom: 22px; }
 .add-entry:hover:not(:disabled) { background: none; color: var(--brand-ink); }
 .bullets { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); }
 .bullets li { margin-bottom: 4px; }
+/* Profiles (Career hub): the switcher, shared notes, entries not on this profile, the PDF mismatch. */
+.profile-switch { gap: 6px; }
+.profile-switch strong { font-weight: 700; }
+.new-profile-link { padding: 6px 0; }
+.menu button svg { vertical-align: -2px; margin-right: 6px; }
+.shared-note { display: flex; align-items: center; gap: 6px; margin: -8px 0 12px; }
+.pref .shared-note { margin: -4px 0 10px; }
+.own-wording { margin-top: 6px; }
+.not-here { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.not-here > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
+.not-here > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.entries.off { margin-top: 10px; }
+.entries.off > li { align-items: center; padding: 12px 0; }
+.entries.off > li:first-child { padding-top: 0; }
+.mismatch-card { display: flex; align-items: center; gap: 14px; background: var(--need-soft); border-color: var(--need-soft); color: var(--need-ink); }
+.mismatch-card .muted { color: var(--need-ink); opacity: 0.85; }
+.choice-list { display: grid; gap: 10px; }
+.choice-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px 16px; text-align: left; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); font: inherit; color: inherit; cursor: pointer; }
+.choice-btn:hover { border-color: var(--brand); background: var(--brand-softer); }
+.choice-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.choice-btn strong { display: flex; align-items: center; gap: 8px; }
+.letter-for { margin: 14px 0 4px; font-size: 0.9375rem; }
 .skill-group { margin-bottom: 16px; }
 .skill-group:last-child { margin-bottom: 0; }
 .skill-group > div:first-child { margin-bottom: 8px; }

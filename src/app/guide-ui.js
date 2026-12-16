@@ -27,7 +27,7 @@ export async function startGuide() {
   }
   document.addEventListener("oa:routed", () => sync({ routed: true }));
   document.addEventListener("oa:store", (e) => {
-    if (e.detail.some((k) => ["guide", "settings", "documents", "profile", "activity", "tracker"].includes(k))) sync();
+    if (e.detail.some((k) => ["guide", "settings", "documents", "profile", "profiles", "activity", "tracker"].includes(k))) sync();
   });
   addEventListener("resize", place);
   addEventListener("scroll", place, { passive: true });

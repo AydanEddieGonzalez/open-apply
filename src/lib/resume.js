@@ -166,7 +166,7 @@ export function mergeParsedResume(profile, parsed) {
 
 // Skills already in the profile that the newly read resume doesn't list (ones the user added by
 // hand) are kept: in the group with the same label, or in their own group.
-function keepOwnSkills(parsed, existing) {
+export function keepOwnSkills(parsed, existing) {
   const key = (s) => String(s || "").trim().toLowerCase();
   const have = new Set(parsed.flatMap((g) => g.items.map(key)));
   const out = parsed.map((g) => ({ ...g, items: [...g.items] }));

@@ -83,3 +83,30 @@ test("review: Associate's alone is an Associate degree", () => {
   assert.equal(degreeRequirement({ degrees: ["Associate's", "Bachelor's"] }).min, 1);
   assert.equal(degreeLevelOf("Associate Product Manager"), null);
 });
+
+// Profiles: a view holds only the schools its profile picks, and its flat degree is the latest-ending
+// school's. The degree filter reads the whole history (the base) instead.
+test("profiles: a profile that picks no school still filters by the history's degree", async () => {
+  const { profileView, historyDegreeLevel } = await import("../src/lib/profiles.js");
+  const { quickFit } = await import("../src/lib/fit.js");
+  const { forYouList } = await import("../src/lib/alerts.js");
+  const base = {
+    education: [
+      { id: "e1", school: "MIT", degree: "Master of Science", start: "2018", end: "2020", bullets: [] },
+      { id: "e2", school: "Open University", degree: "Bachelor of Arts", start: "2024", end: "Present", bullets: [] },
+    ],
+    experience: [], projects: [], other: [], skills: [{ label: "", items: ["Python"] }],
+  };
+  const view = profileView(base, { id: "p", picks: { education: [], experience: [], projects: [], other: [] }, skills: [{ label: "", items: ["Python"] }], preferences: {} });
+  assert.equal(view.education.length, 0, "the profile picks no school");
+  assert.equal(userDegreeLevel(view), 2, "the view alone reads lower");
+  const level = historyDegreeLevel(base);
+  assert.equal(level, 3, "the history's highest degree");
+  assert.equal(historyDegreeLevel({ degree: "BS", education: [] }), 2, "no history: the typed degree");
+  const job = { id: "m", title: "Research Engineer", company: "Acme", url: "https://x.com/m", posted: Date.now(), locations: [], degrees: ["Master's"] };
+  assert.deepEqual(forYouList([job], { degreeLevel: level }).map((j) => j.id), ["m"], "Matches keeps a Master's job");
+  const text = "Python ".repeat(40) + "\nMaster's degree required.";
+  const fit = quickFit(job, text, { ...view, resumeText: "Python" }, { degreeLevel: level });
+  assert.ok(fit.strengths.some((s) => /Master's, which you have/.test(s)), fit.strengths.join("; "));
+  assert.ok(!fit.gaps.some((g) => /Requires/.test(g)), fit.gaps.join("; "));
+});

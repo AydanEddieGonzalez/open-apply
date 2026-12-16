@@ -3,12 +3,13 @@
 // Requirements at a glance, Skills (with resume match and tailoring), and AI tools.
 
 import { h, icon, companyLogo, timeAgo, locationLabel, send, toast, busy, menu, downloadBase64, setChildren } from "../ui.js";
-import { store } from "../app.js";
+import { store, multiProfile, profileName, bestFitId, degreeLevel } from "../app.js";
 import { localNote } from "../local-ai-ui.js";
-import { jobKey, updateHiddenJobs } from "../../lib/storage.js";
-import { fetchJobDetails, experienceLevel, sponsorshipFromText, degreeRequirement, userDegreeLevel, DEGREE_NAMES } from "../../lib/jobs.js";
+import { jobKey, updateHiddenJobs, getProfile } from "../../lib/storage.js";
+import { fetchJobDetails, experienceLevel, sponsorshipFromText, degreeRequirement, DEGREE_NAMES } from "../../lib/jobs.js";
 import { keywordMatch, candidateSkills } from "../../lib/keywords.js";
 import { quickFit } from "../../lib/fit.js";
+import { fitInputs } from "../../lib/profiles.js";
 import { APPLIED_STAGES } from "../../lib/tracker.js";
 import { openLetterDialog } from "../letter-form.js";
 import { templateOf } from "../../lib/letter-templates.js";
@@ -245,7 +246,7 @@ export function renderJobDetail(job, { onHide } = {}) {
       showAbout(0);
       // Remember the description so tailoring and autofill can use it later.
       // Posted date and pay too, so the side panel's job card can show them on the application page.
-      send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations[0] || "", description: text.slice(0, 20000), posted: job.posted || 0, salary: details?.salary || job.salary || "" } }).catch(() => {});
+      send("saveJob", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, location: job.locations[0] || "", description: text.slice(0, 20000), posted: job.posted || 0, salary: details?.salary || job.salary || "" } }).catch(() => {});
     } else {
       about.replaceChildren(
         h("div", { class: "empty-inline" },
@@ -255,18 +256,53 @@ export function renderJobDetail(job, { onHide } = {}) {
       );
       seg.hidden = true;
     }
-    side.replaceChildren(...sidebar(job, text));
+    await drawSide(side, job, text);
   })().catch(() => {});
 
   return el;
 }
 
-function sidebar(job, text) {
-  const profile = store.profile;
-  // One request for this job's saved resume, letter, and fit score, shared by the parts below.
+// The sidebar, read with the job's profile. With one profile that's the profile, as always. With 2+
+// it's the job's own choice (saved on the job), else its best fit, and "Profile: <name>" changes it
+// (setJobProfile: tailoring, letters, autofill, and the fit score then use it too).
+async function drawSide(side, job, text) {
+  if (!multiProfile()) return side.replaceChildren(...sidebar(job, text));
   const artifacts = send("getArtifacts", { url: job.url });
   artifacts.catch(() => {});
-  const out = [fitSection(job, text, artifacts)].filter(Boolean);
+  const art = await artifacts.catch(() => ({}));
+  const known = (id) => store.profiles.list.some((p) => p.id === id);
+  const id = known(art?.profileId) ? art.profileId : bestFitId(job);
+  const profile = await getProfile({ profileId: id }).catch(() => store.profile);
+  side.replaceChildren(profilePicker(side, job, text, profile.profileId || id), ...sidebar(job, text, { profile, artifacts }));
+}
+
+function profilePicker(side, job, text, id) {
+  const name = profileName(id) || "Best fit";
+  // The label names the profile, so a screen reader hears which one is picked.
+  const btn = h("button", { class: "sort-btn", "aria-label": `Profile for this job: ${name}` }, `Profile: ${name}`, icon("down", "sm"));
+  btn.onclick = () =>
+    menu(btn, store.profiles.list.map((p) => ({
+      label: p.name,
+      onClick: async () => {
+        if (p.id === id) return;
+        try {
+          await send("setJobProfile", { url: job.url, profileId: p.id });
+          await drawSide(side, job, text);
+        } catch (e) {
+          toast(e.message, "err");
+        }
+      },
+    })));
+  return h("div", { class: "profile-pick" }, btn);
+}
+
+function sidebar(job, text, { profile = store.profile, artifacts = null } = {}) {
+  // One request for this job's saved resume, letter, and fit score, shared by the parts below.
+  if (!artifacts) {
+    artifacts = send("getArtifacts", { url: job.url });
+    artifacts.catch(() => {});
+  }
+  const out = [fitSection(job, text, artifacts, profile)].filter(Boolean);
 
   // Requirements at a Glance
   const level = experienceLevel(job);
@@ -274,7 +310,7 @@ function sidebar(job, text) {
   const levelOk = !wantType.length || wantType.includes(job.type);
   // The same reading as the fit score and the Matches filter: required, preferred, equivalent.
   const deg = degreeRequirement(job, text);
-  const myDegree = userDegreeLevel(profile);
+  const myDegree = degreeLevel(); // the whole history's, not this profile's schools
   const degText = deg.min != null
     ? DEGREE_NAMES[deg.min] + (deg.equivalent ? " or equivalent experience" : "") + (deg.preferred > deg.min ? ` (${DEGREE_NAMES[deg.preferred]} preferred)` : "")
     : deg.preferred != null ? `${DEGREE_NAMES[deg.preferred]} preferred` : "";
@@ -304,7 +340,7 @@ function sidebar(job, text) {
   const tailorBtn = h("button", { class: "btn primary block" }, "Tailor my resume");
   tailorBtn.onclick = () =>
     busy(tailorBtn, "Tailoring…", async () => {
-      const art = await send("tailor", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } });
+      const art = await send("tailor", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, description: text.slice(0, 20000) } });
       showTailored(tailorBox, art, job);
       toast("Tailored resume saved. It'll be uploaded when you autofill this job.");
     });
@@ -334,16 +370,19 @@ function sidebar(job, text) {
   // The button opens the cover letter pop-up (template, look and tone, what to say); Write sends them.
   const coverBox = h("div", { class: "tailor-out" });
   const coverBtn = h("button", { class: "btn block", "aria-haspopup": "dialog" }, icon("documents", "sm"), "Write a cover letter");
-  coverBtn.onclick = () =>
+  // The job's profile (the one the letter is written with) gives the defaults.
+  coverBtn.onclick = async () => {
+    const profile = await send("getProfile", { url: job.url }).catch(() => store.profile);
     openLetterDialog({
-      profile: store.profile,
-      saved: store.settings?.letter,
+      profile,
+      saved: profile?.letter ?? store.settings?.letter,
       onWrite: async (options) => {
-        const art = await send("coverLetter", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
+        const art = await send("coverLetter", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, description: text.slice(0, 20000) }, options });
         showCover(coverBox, art, job);
         toast("Cover letter saved. It'll be uploaded when you autofill this job.");
       },
     });
+  };
   out.push(h("section", { class: "side-sec" }, h("h2", {}, "AI tools"), h("div", { class: "stack" }, coverBtn, coverBox)));
   artifacts.then((art) => art.coverLetterPdf && showCover(coverBox, art, job)).catch(() => {});
   return out;
@@ -388,12 +427,11 @@ function showTailored(box, art, job) {
 // The AI call waits for a short dwell so flicking through Matches doesn't spend a call per job.
 const FIT_DWELL_MS = 900;
 
-function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url })) {
-  const profile = store.profile;
+function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url }), profile = store.profile) {
   const s = store.settings;
   const box = h("div", { class: "fit-box", "aria-live": "polite" });
   const sec = h("section", { class: "side-sec" }, h("h2", {}, "Your fit"), box);
-  const quick = quickFit(job, text, profile);
+  const quick = quickFit(job, text, profile, { degreeLevel: degreeLevel() });
   const aiOn = !!(s.autoFitScore && s.keys[s.provider] && text && profile.resumeText);
 
   // With the AI score on, show "Loading" until it arrives instead of the quick estimate first:
@@ -405,7 +443,7 @@ function fitSection(job, text, artifacts = send("getArtifacts", { url: job.url }
   if (!aiOn) return sec;
 
   const run = () =>
-    send("matchScore", { url: job.url, job: { title: job.title, company: job.company, description: text.slice(0, 20000) } })
+    send("matchScore", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, description: text.slice(0, 20000) } })
       .then((m) => box.isConnected && showFit(box, m))
       .catch((e) => {
         if (!box.isConnected) return;
@@ -514,7 +552,7 @@ export async function addToAutopilot(job) {
 // before it: the tab starts blank, its panel opens in the create callback, then the background marks
 // the tab for autofill and sends it to the job.
 export function apply(job) {
-  send("saveJob", { url: job.url, job: { title: job.title, company: job.company, location: job.locations?.[0] || "", posted: job.posted || 0, salary: job.salary || "" } }).catch(() => {});
+  send("saveJob", { url: job.url, job: { ...fitInputs(job), title: job.title, company: job.company, location: job.locations?.[0] || "", posted: job.posted || 0, salary: job.salary || "" } }).catch(() => {});
   chrome.tabs.create({ url: "about:blank" }, (tab) => {
     // Same per-tab panel the background sets up on new tabs; set here too in case that hasn't run yet.
     chrome.sidePanel.setOptions({ tabId: tab.id, path: `src/sidepanel/sidepanel.html?tabId=${tab.id}`, enabled: true }).catch(() => {});

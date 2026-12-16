@@ -324,6 +324,11 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
 .job-salary { color: var(--ink-2); font-weight: 550; }
 .job-meta:empty, .job-salary:empty { display: none; }
 .job-site { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.profile-pick { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.75rem; color: var(--muted); }
+.profile-pick[hidden] { display: none; }
+.profile-pick select { flex: 1; min-width: 0; }
+.readd { margin: 0 0 10px; }
+.readd[hidden] { display: none; }
 
 .notice.stay { display: flex; flex-direction: column; gap: 2px; background: var(--ai-soft); color: var(--ink); border-color: color-mix(in srgb, var(--ai) 25%, transparent); }
 .notice.stay span { color: var(--muted); font-size: 0.75rem; }
@@ -408,6 +413,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
 .now-actions { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
 .now-actions .btn { flex: 1; }
 .queue-head { margin-top: 4px; }
+.queue-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
 .row.tight { margin: 0; gap: 6px; flex-wrap: nowrap; }
 .queue-bar { height: 4px; border-radius: 999px; background: var(--sunken); overflow: hidden; margin: 2px 0 6px; }
 .queue-bar i { display: block; height: 100%; background: var(--brand); transition: width 400ms var(--ease); }
