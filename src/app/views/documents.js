@@ -285,7 +285,22 @@ export async function render(ctx, params) {
   };
   drawUploads();
   drawTailored();
-  const built = isResume ? await builtSection(ctx) : null;
+  // The built resumes redraw in place when a profile changes anywhere (the editor's window, another tab).
+  const built = isResume ? h("div", {}, await builtSection(ctx)) : null;
+  if (built) {
+    let timer = null;
+    const onStore = (e) => {
+      if (!e.detail.some((k) => k === "profile" || k === "profiles" || k === "documents")) return;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (!built.isConnected) return;
+        const fresh = await builtSection(ctx).catch(() => null);
+        if (built.isConnected) built.replaceChildren(...(fresh ? [fresh] : []));
+      }, 400);
+    };
+    document.addEventListener("oa:store", onStore);
+    addEventListener("hashchange", () => document.removeEventListener("oa:store", onStore), { once: true });
+  }
 
   // The page re-renders on switch, so start the thumb where it last was and let it slide over.
   const kindIndex = { resume: 0, cover: 1, cv: 2 }[state.kind];

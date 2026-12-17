@@ -19,18 +19,24 @@ function node(tag, attrs = {}, text) {
   return e;
 }
 
-// One piece of text at its exact PDF width (textLength), so a browser font with slightly different
-// metrics can't move what follows.
+// One piece of text at its exact PDF width (textLength, by spacing: letters are never stretched), so a
+// browser font with slightly different metrics can't move what follows.
 function piece(svg, { x, y, size, text, bold, italic, gray, spacing = 0 }, family) {
-  const w = textWidth(text, size, { bold, italic }, family) + spacing * [...text].length;
-  const shown = fromWinAnsi(text);
-  if (!shown.trim()) return w;
+  const style = { bold, italic };
+  const width = (t) => textWidth(t, size, style, family) + spacing * [...t].length;
+  const w = width(text);
+  // Only the visible letters are drawn, at their offset: a browser fitting textLength ignores spaces at
+  // either end, which pulled "a" into "pipeline".
+  const lead = text.match(/^ */)[0];
+  const core = text.trim();
+  if (!core) return w;
+  const cw = width(core);
   svg.append(node("text", {
-    x: x.toFixed(2), y: (PAGE_SIZE.h - y).toFixed(2), "font-size": size.toFixed(2),
+    x: (x + width(lead)).toFixed(2), y: (PAGE_SIZE.h - y).toFixed(2), "font-size": size.toFixed(2),
     "font-weight": bold ? 700 : null, "font-style": italic ? "italic" : null,
-    fill: gray != null ? `rgb(${Math.round(gray * 255)},${Math.round(gray * 255)},${Math.round(gray * 255)})` : null,
-    textLength: w > 0 ? w.toFixed(2) : null, lengthAdjust: "spacingAndGlyphs",
-  }, shown));
+    fill: gray != null ? grayOf(gray) : null,
+    textLength: cw > 0 ? cw.toFixed(2) : null, lengthAdjust: "spacing",
+  }, fromWinAnsi(core)));
   return w;
 }
 

@@ -1123,7 +1123,13 @@ if (!ownTabId) chrome.tabs.onActivated.addListener(() => refresh());
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (tabId === current.tabId && info.status === "complete") setTimeout(refresh, 600);
 });
+// The tailored resume and cover letter redraw when they change elsewhere (the editor's window).
+let artTimer = null;
 chrome.storage.onChanged.addListener((changes) => {
+  if (current.url && Object.keys(changes).some((k) => k.startsWith("job:") || k === "profile" || k === "profiles")) {
+    clearTimeout(artTimer);
+    artTimer = setTimeout(() => loadArtifacts().catch(() => {}), 400);
+  }
   if (changes.settings || changes.profile || changes.profiles || changes.documents) checkSetup();
   // Profiles added, renamed, or deleted: the switcher and Autopilot's tags.
   if (changes.profiles) {
