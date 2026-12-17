@@ -11,6 +11,7 @@ import { getProfile } from "../../lib/storage.js";
 import { resumeDoc, docToText } from "../../lib/resume-doc.js";
 import { stripMarks } from "../../lib/marks.js";
 import { resumeTemplate } from "../../lib/resume-templates.js";
+import { resumePaper } from "../paper.js";
 import { openEditor } from "../editor/editor.js";
 
 const state = { kind: "resume", q: "" };
@@ -223,7 +224,12 @@ function paper(text, kind) {
     if (kind === "resume" && i === 0) p.append(h("div", { class: "pp-name" }, l));
     else if (kind === "resume" && i === 1) p.append(h("div", { class: "pp-contact" }, l));
     else if (l.startsWith("## ")) p.append(h("div", { class: "pp-sec" }, l.slice(3)));
-    else if (l.startsWith("### ")) p.append(h("div", { class: "pp-entry" }, l.slice(4).split(" | ").join("   ")));
+    else if (l.startsWith("### ")) {
+      // Title and place on the left, dates on the right, as the PDF draws them.
+      const parts = l.slice(4).split(" | ").filter(Boolean);
+      const right = parts.length > 1 ? parts.pop() : "";
+      p.append(h("div", { class: "pp-entry" }, h("span", {}, parts.join(", ")), right ? h("span", { class: "pp-when" }, right) : null));
+    }
     else if (l.startsWith("- ")) p.append(h("div", { class: "pp-bullet" }, l.slice(2)));
     else p.append(h("div", { class: "pp-line" }, l));
   });
@@ -350,9 +356,15 @@ async function builtSection(ctx) {
     h("div", { class: "doc-grid" }, cards));
 }
 
+// A sketch of the built resume in its template's look: name style, section titles, one- or
+// two-line headings and font. Drawn from the doc, so it changes as soon as the profile does.
+function builtPaper(v) {
+  const look = resumeTemplate(v.template || "modern").look;
+  return resumePaper(resumeDoc(v), look, v.resumeFont && look.fonts.includes(v.resumeFont) ? v.resumeFont : look.font);
+}
+
 function builtCard(v, ctx) {
   const entries = ["education", "experience", "projects", "other"].some((k) => v[k]?.length);
-  const text = entries ? docToText(resumeDoc(v)).split("\n").map(stripMarks).join("\n") : "";
   const name = multiProfile() ? `${v.profileName} resume` : "Your resume";
   const pdf = async () => {
     const b = await send("builtResume", { profileId: v.profileId });
@@ -367,7 +379,7 @@ function builtCard(v, ctx) {
   const fileName = [v.firstName, v.lastName, "Resume"].filter(Boolean).join("_").replace(/[^\w.-]+/g, "_") + ".pdf";
   const sub = v.ownPdf ? "Uploads your own PDF instead" : entries ? resumeTemplate(v.template || "modern").name : "No entries yet";
   return h("div", { class: "doc-card built" },
-    h("button", { class: "paper-btn", "aria-label": `Edit ${name}`, disabled: !!v.ownPdf, onclick: edit }, paper(text, "resume")),
+    h("button", { class: "paper-btn", "aria-label": `Edit ${name}`, disabled: !!v.ownPdf, onclick: edit }, entries ? builtPaper(v) : paper("", "resume")),
     h("div", { class: "doc-foot" },
       h("div", { class: "grow" }, h("div", { class: "doc-name" }, name), h("div", { class: "muted small" }, sub)),
       h("div", { class: "row built-actions" },

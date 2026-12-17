@@ -437,3 +437,8 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI 
 .local-ai-box { margin-top: 16px; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 10px; }
 .local-ai-box h4 { margin: 0 0 4px; font-size: 0.875rem; }
 .local-ai-box .btn { margin-top: 8px; }
+
+/* Tailored resume and cover letter: a page sketch (paper.css); a click opens the editor. */
+.paper-btn { container: paper / inline-size; display: block; width: 100%; padding: 0; margin: 8px 0; border: 0; background: none; cursor: pointer; transition: transform 120ms ease; }
+.paper-btn:hover .paper { border-color: #c4c8ce; box-shadow: 0 4px 14px rgba(0,0,0,0.08); }
+.paper-btn:active { transform: scale(0.985); }

@@ -774,7 +774,7 @@ function smallCaps(text, size, bold = false) {
 }
 
 // An entry's heading parts for the templates: what leads, what follows, dates, location.
-function headingOf(e) {
+export function headingOf(e) {
   const f = e.fields || {};
   const dates = [f.start, f.end].filter(Boolean).join(" - ");
   if (e.heading) {
@@ -847,7 +847,7 @@ function layoutDoc(doc, look, base, font) {
   const { name = "", contact = [] } = doc.header || {};
   if (name) {
     const size = look.name === "centered-caps" ? base * 2.3 : base * (centered ? 1.9 : 2);
-    const runs = look.name === "centered-caps" ? smallCaps(name, size) : [{ text: W(name), bold: true }];
+    const runs = look.name === "centered-caps" ? smallCaps(name, size, true) : [{ text: W(name), bold: true }];
     ensure(size);
     put(centered ? (PAGE_W - width(runs, size)) / 2 : left, size, runs);
     y -= size * 1.25;

@@ -1,0 +1,36 @@
+/* Paper sketches of resumes and letters (paper.js), shared by Documents and the side panel. */
+.paper {
+  aspect-ratio: 8.5 / 11; background: #fff; border: 1px solid #e3e5e8; border-radius: 4px; overflow: hidden; padding: 3.1em 2.7em;
+  font-family: Georgia, "Times New Roman", serif; color: #222; font-size: 5.2px; line-height: 1.35; text-align: left;
+}
+/* Inside a sized box (paper-btn) everything scales with its width: 5.2px on a 410px card. */
+@container paper (min-width: 1px) { .paper { font-size: 1.27cqw; } }
+.paper.blank, .paper.new { display: grid; place-items: center; }
+.pp-name { text-align: center; font-size: 2.1em; font-weight: 700; }
+.pp-contact { text-align: center; margin-bottom: 1.15em; color: #444; }
+.pp-sec { font-variant: small-caps; font-weight: 700; font-size: 1.25em; border-bottom: 0.6px solid #333; margin: 0.8em 0 0.3em; }
+.pp-entry { font-weight: 700; margin-top: 0.4em; display: flex; justify-content: space-between; gap: 1.5em; }
+.pp-when { flex: none; font-weight: 400; }
+/* Built resumes: the sketch follows the template's look. */
+.built-paper.pp-sans { font-family: Helvetica, Arial, sans-serif; }
+.built-paper.pp-serif { font-family: "CMU Serif", "Latin Modern Roman", Georgia, "Times New Roman", serif; }
+.built-paper .pp-entry.pp-sub { font-weight: 400; font-style: italic; margin-top: 0; }
+.built-paper .pp-sub .pp-when { font-style: italic; }
+.built-paper .pp-tech { font-weight: 400; }
+.built-paper.pp-name-centered-caps .pp-name { font-variant: small-caps; font-size: 2.3em; }
+.built-paper.pp-name-left .pp-name, .built-paper.pp-name-left .pp-contact { text-align: left; }
+.built-paper.pp-sec-smallcaps-rule .pp-sec { font-weight: 400; font-size: 1.35em; }
+.built-paper.pp-sec-rule .pp-sec { font-variant: normal; text-transform: uppercase; }
+.built-paper.pp-sec-bold .pp-sec { font-variant: normal; border-bottom: 0; }
+.built-paper.pp-sec-light .pp-sec { font-variant: normal; text-transform: uppercase; font-weight: 400; color: #777; border-bottom: 0; letter-spacing: 0.04em; }
+.pp-bullet { padding-left: 1.15em; position: relative; }
+.pp-bullet::before { content: "\2022"; position: absolute; left: 0.2em; }
+
+/* Letters */
+.letter-paper { padding: 3.5em 3.1em; line-height: 1.45; }
+.letter-paper.pp-sans { font-family: Helvetica, Arial, sans-serif; }
+.letter-paper.pp-serif { font-family: Georgia, "Times New Roman", serif; }
+.letter-paper .pp-lhead { margin-bottom: 1.6em; color: #444; }
+.letter-paper.pp-head-centered .pp-lhead, .letter-paper.pp-head-minimal .pp-lhead { text-align: center; }
+.letter-paper .pp-lname { font-size: 1.8em; font-weight: 700; color: #222; }
+.letter-paper .pp-para { margin-bottom: 1em; }

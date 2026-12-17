@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenApply</title>
   <link rel="stylesheet" href="sidepanel.css" />
+  <link rel="stylesheet" href="../app/paper.css" />
   <link rel="stylesheet" href="../app/letter-form.css" />
 </head>
 <body>
@@ -96,10 +97,9 @@
         <div class="doc-body">
           <div id="tailored-local"></div>
           <div id="tailored-notes" class="notes"></div>
-          <textarea id="tailored-text" rows="18" spellcheck="false"></textarea>
+          <button id="tailored-paper" class="paper-btn" aria-label="Edit the tailored resume"></button>
           <div class="row">
             <button id="edit-tailored" class="btn primary">Edit</button>
-            <button id="save-tailored" class="btn">Save edits</button>
             <button id="dl-tailored" class="btn">Download PDF</button>
           </div>
         </div>
@@ -109,10 +109,9 @@
         <summary><span>Cover letter</span><span class="chev" aria-hidden="true"></span></summary>
         <div class="doc-body">
           <div id="cover-local"></div>
-          <textarea id="cover-text" rows="14"></textarea>
+          <button id="cover-paper" class="paper-btn" aria-label="Edit the cover letter"></button>
           <div class="row">
             <button id="edit-cover" class="btn primary">Edit</button>
-            <button id="save-cover" class="btn">Save edits</button>
             <button id="copy-cover" class="btn">Copy</button>
             <button id="dl-cover" class="btn">Download PDF</button>
           </div>

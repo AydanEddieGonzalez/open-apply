@@ -69,6 +69,7 @@ src/lib/resume.js          structured resume sections -> resumeText (the ## / ##
 src/lib/tailor.js          tailoring (pure): structure-locked bullets (tailorEntries, applyBullets, lockedResume) and the CV build that fills exactly one page (cvEntries, cvResume, cvHash)
 src/lib/letter.js          cover letter assembly per template: salutation(), assembleLetter() (header, date, Dear ..., body, tone sign-off + name), letterBody(), hasHeader()
 src/lib/letter-templates.js  the 9 cover letter templates (content shape + PDF look), letterOptions(), focusChoices(), letterHeader()
+src/app/paper.js           page sketches in the template's look (resumePaper(doc, look, font), letterPaper(text)): Documents' built cards and the side panel's tailored resume and cover letter (a click opens the editor); styles in paper.css, sized by the paper-btn container
 src/app/letter-form.js     the cover letter pop-up (openLetterDialog: a <dialog> with 3 steps and Back/Next: template; header items, length, tone; focus, mention), shared by job-detail and the side panel; styles in letter-form.css
 src/app/                   full-tab dashboard (Simplify-style layout): app.js hash router + store, ui.js helpers,
                            views/ home, matches, jobs, job-detail (shared), autopilot, tracker, documents, profile
