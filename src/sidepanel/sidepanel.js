@@ -11,10 +11,9 @@ import { startAutopilot } from "../app/autopilot-start.js";
 import { statusLabel } from "../lib/queue-labels.js";
 import { openFeedbackDialog } from "../app/feedback-form.js";
 import { localNote, refreshAiLocal } from "../app/local-ai-ui.js";
-import { resumePaper, letterPaper } from "../app/paper.js";
+import { resumePreview, letterPreview, letterFont, resumeFontFor, fillPreview } from "../app/paper.js";
 import { docFromText } from "../lib/resume-doc.js";
-import { resumeTemplate } from "../lib/resume-templates.js";
-import { templateOf } from "../lib/letter-templates.js";
+import { sidebarSkills } from "../lib/letter-templates.js";
 import { stripMarks } from "../lib/marks.js";
 
 const $ = (id) => document.getElementById(id);
@@ -404,18 +403,16 @@ async function loadArtifacts() {
   current.profile = profile;
   if (art.tailoredText) {
     $("tailored").hidden = false;
-    // A sketch of the page in its template; a click opens the editor (as in Documents).
-    const look = resumeTemplate(art.tailoredTemplate || profile?.template || "modern").look;
-    const font = profile?.resumeFont && look.fonts.includes(profile.resumeFont) ? profile.resumeFont : look.font;
-    $("tailored-paper").replaceChildren(resumePaper(art.tailoredDoc || docFromText(art.tailoredText), look, font));
+    // The first page as the PDF draws it; a click opens the editor (as in Documents).
+    const template = art.tailoredTemplate || profile?.template || "modern";
+    fillPreview($("tailored-paper"), resumePreview(art.tailoredDoc || docFromText(art.tailoredText), { template, size: art.tailoredSize ?? null, font: resumeFontFor(profile, template) }));
     const outdated = art.tailoredStale ? "Made from an older version of your resume. Tailor again to include your latest profile." : "";
     $("tailored-notes").textContent = [outdated, art.tailoredNotes].filter(Boolean).join("\n\n");
     $("tailored-local").replaceChildren(...(art.tailoredMadeBy === "chrome" ? [localNote({ newTab: true })] : []));
   } else $("tailored").hidden = true;
   if (art.coverLetter) {
     $("cover").hidden = false;
-    const lt = templateOf(art.coverLetterTemplate)?.look || {};
-    $("cover-paper").replaceChildren(letterPaper(art.coverLetter, { font: lt.font || "times", header: lt.header }));
+    fillPreview($("cover-paper"), letterFont(profile).then((font) => letterPreview(art.coverLetter, { template: art.coverLetterTemplate || "modern", font, skills: sidebarSkills(profile || {}) })));
     current.coverText = art.coverLetter;
     $("cover-local").replaceChildren(...(art.coverLetterMadeBy === "chrome" ? [localNote({ newTab: true })] : []));
   } else $("cover").hidden = true;

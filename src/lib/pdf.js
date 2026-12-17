@@ -949,6 +949,29 @@ export function resumeDocInfo(doc, opts = {}) {
   return { pages: pages.length, size, remaining: pages.remaining };
 }
 
+/** A resume doc's pages as drawing ops (what renderResume builds the PDF from): { pages, size, family }. */
+export function resumePages(doc, opts = {}) {
+  return fitDoc(doc, opts);
+}
+
+/** A letter's pages as drawing ops, as letterToPdf lays them out: { pages, family }. */
+export function letterPages(text, { font = "helvetica", template = "modern", skills = [] } = {}) {
+  const t = templateOf(template);
+  const parts = String(text || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  let header = null;
+  if (hasHeader(parts)) {
+    const head = parts.shift().split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    header = { name: head[0], contact: head.slice(1).flatMap((l) => l.split(" | ")).map((x) => x.trim()).filter(Boolean) };
+  }
+  const family = t.look.font || font;
+  return { pages: layoutLetter(header, parts, family, t, skills), family };
+}
+
+// WinAnsi text (as ops hold it) back to Unicode, for drawing it on a page.
+const FROM_WIN_ANSI = Object.fromEntries(Object.entries(WIN_ANSI).filter(([, code]) => code >= 0x80 && code <= 0x9f).map(([ch, code]) => [String.fromCharCode(code), ch]));
+export const fromWinAnsi = (s = "") => [...s].map((c) => FROM_WIN_ANSI[c] ?? c).join("");
+export const PAGE_SIZE = { w: 612, h: 792 };
+
 function fitDoc(doc, { template, size = null, fit = true, font = null } = {}) {
   const { look } = resumeTemplate(template);
   const family = font || look.font;

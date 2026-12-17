@@ -1,56 +1,102 @@
-// Paper sketches: a small page drawn from a resume doc or a letter's text, in the template's look
-// (name style, section titles, one- or two-line headings, serif or sans). Shared by Documents and
-// the side panel. Plain DOM, no helpers, so any page can import it. Styles: paper.css.
+// Page previews: the first page of a resume or letter drawn as SVG from the same layout the PDF is
+// built from (pdf.js resumePages / letterPages), so sizes, positions and line breaks match the PDF.
+// Shared by Documents and the side panel. Styles and the CMU Serif faces: paper.css.
 
-import { headingOf } from "../lib/pdf.js";
-import { stripMarks } from "../lib/marks.js";
+import { resumePages, letterPages, fromWinAnsi, textWidth, loadBundledFonts, PAGE_SIZE } from "../lib/pdf.js";
+import { detectResumeFont } from "../lib/fonts.js";
+import { resumeTemplate } from "../lib/resume-templates.js";
 
-function el(tag, cls, ...kids) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  for (const k of kids.flat()) if (k != null && k !== false && k !== "") e.append(k instanceof Node ? k : String(k));
+const SVG = "http://www.w3.org/2000/svg";
+const FAMILY = { helvetica: "Helvetica, Arial, sans-serif", times: '"Times New Roman", Times, serif', cmu: '"OA CMU Serif", "Times New Roman", serif', courier: '"Courier New", Courier, monospace' };
+
+// CMU Serif's widths come from its files (the PDF measures with them too).
+const fontsReady = () => loadBundledFonts((p) => fetch(chrome.runtime.getURL(p)).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)));
+
+function node(tag, attrs = {}, text) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) e.setAttribute(k, String(v));
+  if (text != null) e.textContent = text;
   return e;
 }
 
-const FONT_CLASS = { cmu: "pp-serif", times: "pp-serif", helvetica: "pp-sans" };
+// One piece of text at its exact PDF width (textLength), so a browser font with slightly different
+// metrics can't move what follows.
+function piece(svg, { x, y, size, text, bold, italic, gray, spacing = 0 }, family) {
+  const w = textWidth(text, size, { bold, italic }, family) + spacing * [...text].length;
+  const shown = fromWinAnsi(text);
+  if (!shown.trim()) return w;
+  svg.append(node("text", {
+    x: x.toFixed(2), y: (PAGE_SIZE.h - y).toFixed(2), "font-size": size.toFixed(2),
+    "font-weight": bold ? 700 : null, "font-style": italic ? "italic" : null,
+    fill: gray != null ? `rgb(${Math.round(gray * 255)},${Math.round(gray * 255)},${Math.round(gray * 255)})` : null,
+    textLength: w > 0 ? w.toFixed(2) : null, lengthAdjust: "spacingAndGlyphs",
+  }, shown));
+  return w;
+}
 
-/** A resume doc in a template's look ({ name, sectionTitle, heading, font }). */
-export function resumePaper(doc, look, font = look.font) {
-  const p = el("div", `paper built-paper ${FONT_CLASS[font] || "pp-serif"} pp-name-${look.name} pp-sec-${look.sectionTitle}`);
-  const { name = "", contact = [] } = doc.header || {};
-  if (name) p.append(el("div", "pp-name", name));
-  if (contact.length) p.append(el("div", "pp-contact", contact.map((c) => c.text).join(" | ")));
-  if (doc.summary) p.append(el("div", "pp-line", stripMarks(doc.summary)));
-  const row = (cls, left, right) => el("div", cls, el("span", "", left), right ? el("span", "pp-when", right) : null);
-  for (const s of doc.sections || []) {
-    p.append(el("div", "pp-sec", s.title));
-    for (const e of s.entries || []) {
-      const hd = headingOf(e);
-      if (look.heading === "two-line" && e.kind !== "projects" && hd.secondary) {
-        p.append(row("pp-entry", hd.primary, hd.dates), row("pp-entry pp-sub", hd.secondary, hd.location));
-      } else {
-        const lead = e.kind === "projects" && hd.secondary ? [hd.primary, el("i", "pp-tech", " | " + hd.secondary)] : [hd.primary, hd.secondary].filter(Boolean).join(", ");
-        p.append(row("pp-entry", lead, hd.dates));
+function drawPage(ops, family) {
+  const svg = node("svg", { viewBox: `0 0 ${PAGE_SIZE.w} ${PAGE_SIZE.h}`, "font-family": FAMILY[family] || FAMILY.helvetica, "aria-hidden": "true" });
+  svg.append(node("rect", { width: PAGE_SIZE.w, height: PAGE_SIZE.h, fill: "#fff" }));
+  const Y = (y) => (PAGE_SIZE.h - y).toFixed(2);
+  for (const op of ops) {
+    if (op.kind === "text") piece(svg, { x: op.x, y: op.y, size: op.size, text: op.s, bold: op.bold, gray: op.gray, spacing: op.spacing }, family);
+    else if (op.kind === "runs") {
+      let x = op.x;
+      for (const r of op.runs) {
+        const size = r.size || op.size;
+        const w = piece(svg, { x, y: op.y, size, text: r.text, bold: r.bold, italic: r.italic, gray: op.gray }, family);
+        if (r.underline) svg.append(node("line", { x1: x.toFixed(2), x2: (x + w).toFixed(2), y1: Y(op.y - op.size * 0.12), y2: Y(op.y - op.size * 0.12), stroke: "#000", "stroke-width": (op.size * 0.05).toFixed(2) }));
+        x += w;
       }
-      for (const b of e.bullets || []) p.append(el("div", "pp-bullet", stripMarks(b)));
-    }
-    for (const it of s.items || []) {
-      const t = stripMarks(it);
-      const m = !s.bulleted && /^([^:]{1,40}):\s+(.+)$/.exec(t);
-      p.append(s.bulleted ? el("div", "pp-bullet", t) : el("div", "pp-line", m ? [el("b", "", m[1] + ": "), m[2]] : t));
-    }
+    } else if (op.kind === "line") svg.append(node("line", { x1: op.x1, x2: op.x2, y1: Y(op.y), y2: Y(op.y), stroke: grayOf(op.gray ?? 0.3), "stroke-width": 0.6 }));
+    else if (op.kind === "vline") svg.append(node("line", { x1: op.x, x2: op.x, y1: Y(op.y1), y2: Y(op.y2), stroke: grayOf(op.gray ?? 0.3), "stroke-width": 0.6 }));
+  }
+  return svg;
+}
+const grayOf = (g) => `rgb(${Math.round(g * 255)},${Math.round(g * 255)},${Math.round(g * 255)})`;
+
+function frame(svg, pages) {
+  const p = document.createElement("div");
+  p.className = "paper svg-paper";
+  p.append(svg);
+  if (pages > 1) {
+    const more = document.createElement("span");
+    more.className = "pp-more";
+    more.textContent = `${pages} pages`;
+    p.append(more);
   }
   return p;
 }
 
-/** A letter's text as a page: header lines, then paragraphs. Bullets and T-format rows stay lines. */
-export function letterPaper(text, { font = "times", header = "left" } = {}) {
-  const p = el("div", `paper letter-paper ${FONT_CLASS[font] || "pp-serif"} pp-head-${header}`);
-  const blocks = String(text || "").split(/\n\s*\n/).map((b) => b.split("\n").map((l) => stripMarks(l).trim()).filter(Boolean)).filter((b) => b.length);
-  blocks.forEach((lines, i) => {
-    const b = el("div", i === 0 && lines.length <= 4 && lines[0].length < 60 ? "pp-lhead" : "pp-para");
-    lines.forEach((l, j) => b.append(el("div", i === 0 && j === 0 && b.className === "pp-lhead" ? "pp-lname" : "", l)));
-    p.append(b);
-  });
-  return p;
+/** A resume doc's first page in its template: { template, size (null = fit), font }. */
+export async function resumePreview(doc, { template, size = null, font = null } = {}) {
+  await fontsReady().catch(() => {});
+  const { pages, family } = resumePages(doc, { template, size, fit: true, font });
+  return frame(drawPage(pages[0] || [], family), pages.length);
+}
+
+/** A letter's first page in its template: { template, font, skills }. */
+export async function letterPreview(text, { template = "modern", font = "helvetica", skills = [] } = {}) {
+  await fontsReady().catch(() => {});
+  const { pages, family } = letterPages(text, { template, font, skills });
+  return frame(drawPage(pages[0] || [], family), pages.length);
+}
+
+/** The font a letter template with no font of its own uses: the uploaded resume's (as background.js). */
+export async function letterFont(profile) {
+  const base64 = profile?.resumePdf?.base64;
+  if (!base64) return "helvetica";
+  return (await detectResumeFont(base64).catch(() => ({ family: "helvetica" }))).family || "helvetica";
+}
+
+/** A resume's font in a template: the profile's pick when the template offers it (as background.js). */
+export function resumeFontFor(profile, template) {
+  const { look } = resumeTemplate(template);
+  return profile?.resumeFont && look.fonts.includes(profile.resumeFont) ? profile.resumeFont : look.font;
+}
+
+/** Fills box with a preview once it's drawn; a failure leaves a blank page. */
+export function fillPreview(box, promise) {
+  promise.then((p) => box.replaceChildren(p)).catch((e) => console.warn("OpenApply: preview failed", e));
+  return box;
 }

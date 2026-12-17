@@ -11,7 +11,7 @@ import { getProfile } from "../../lib/storage.js";
 import { resumeDoc, docToText } from "../../lib/resume-doc.js";
 import { stripMarks } from "../../lib/marks.js";
 import { resumeTemplate } from "../../lib/resume-templates.js";
-import { resumePaper } from "../paper.js";
+import { resumePreview, resumeFontFor, fillPreview } from "../paper.js";
 import { openEditor } from "../editor/editor.js";
 
 const state = { kind: "resume", q: "" };
@@ -359,8 +359,8 @@ async function builtSection(ctx) {
 // A sketch of the built resume in its template's look: name style, section titles, one- or
 // two-line headings and font. Drawn from the doc, so it changes as soon as the profile does.
 function builtPaper(v) {
-  const look = resumeTemplate(v.template || "modern").look;
-  return resumePaper(resumeDoc(v), look, v.resumeFont && look.fonts.includes(v.resumeFont) ? v.resumeFont : look.font);
+  const template = v.template || "modern";
+  return fillPreview(h("div", { class: "paper" }), resumePreview(resumeDoc(v), { template, size: v.resumeSize ?? null, font: resumeFontFor(v, template) }));
 }
 
 function builtCard(v, ctx) {

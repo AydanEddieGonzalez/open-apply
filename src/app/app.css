@@ -514,7 +514,7 @@ textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .doc-group-head { display: flex; align-items: baseline; gap: 10px; font-size: 1rem; margin-bottom: 12px; }
 .doc-card { display: flex; flex-direction: column; gap: 12px; background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; }
 .doc-card.new { cursor: pointer; }
-.paper-btn { container: paper / inline-size; position: relative; padding: 0; border: 0; background: none; cursor: pointer; display: block; transition: transform var(--t-press) var(--ease); }
+.paper-btn { position: relative; padding: 0; border: 0; background: none; cursor: pointer; display: block; transition: transform var(--t-press) var(--ease); }
 .paper { border-color: var(--line); transition: border-color var(--t-ui) var(--ease), box-shadow 240ms var(--ease); }
 .paper.new { color: #555; background: var(--surface); }
 .doc-card.new:hover .paper.new, .paper-btn:hover .paper { border-color: var(--line-strong); box-shadow: var(--shadow-pop); }
