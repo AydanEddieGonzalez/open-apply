@@ -4,7 +4,7 @@ Text to paste into the Chrome Web Store developer dashboard. tests/store.test.mj
 
 ## Name
 
-OpenApply - AI Job Application Autofill, Resume Tailor & Tracker
+OpenApply - Job Application Autofill with Your Own AI Key
 
 ## Short description
 
@@ -30,7 +30,7 @@ Found a problem? Send feedback from the side panel or Settings: it opens an emai
 
 Private by design: no server and no account. Your profile, resumes, and tracker stay in your browser, and AI requests go straight from your browser to the provider you pick.
 
-Works on Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Oracle, and SAP SuccessFactors job pages, plus Amazon, Google, and Microsoft careers (beta), and on other sites when you choose "Try it anyway".
+Works on the most common job application systems, and on other sites when you choose "Try it anyway".
 
 Open source (MIT): https://github.com/AydanEddieGonzalez/open-apply
 

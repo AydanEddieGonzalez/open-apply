@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "OpenApply - AI Job Application Autofill, Resume Tailor & Tracker",
+  "name": "OpenApply - Job Application Autofill with Your Own AI Key",
   "short_name": "OpenApply",
   "version": "0.2.0",
   "description": "Open-source job application copilot: autofill, AI resume tailoring, cover letters, and tracking, with your own AI key.",
