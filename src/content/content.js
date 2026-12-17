@@ -868,6 +868,8 @@
   async function waitForSignIn(mode = "queue") {
     // Accounts are made or signed into only in an Autopilot run (here) or when the user presses the
     // side panel's Autofill (oa:fill). The dashboard's Apply and the shortcut leave it to the user.
+    // The site sends the user back to the form after the sign-in, maybe at another address.
+    OA.send("queueExpect", { sign: true }).catch(() => {});
     const said = mode === "queue" ? await handleAccount(mode).catch(() => "") : "";
     progress(said ? `${said} If the site emails you a verification link, open it, then come back and reload this tab.` : "Sign in or create an account on this site. OpenApply continues once you're on the application form. If the site emails you a verification link, open it, then come back and reload this tab.");
     OA.send("queueNote", { note: said || "Waiting for you to sign in or create an account. Verified in another tab? Reload this one." }).catch(() => {});
@@ -905,6 +907,8 @@
     await currentJob();
     if (adapter.needsSignIn?.() && !(await waitForSignIn(mode))) return;
     if (!adapter.isApplicationPage()) {
+      // Apply may lead to another address (the job site's form, a sign-in): it's this job's page too.
+      await OA.send("queueExpect").catch(() => {});
       const r = await reachForm();
       // Workday's Apply opens its sign-in panel without a page load, so no new page would pick
       // this up: wait for the sign-in right here, then fill.

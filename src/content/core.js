@@ -1901,10 +1901,11 @@
   // The review gate for unknown sites: Autopilot may press Submit only where an adapter was written for the site.
   // Never on unknown sites, nor on sites whose forms are still handled the generic way (generic: true).
   // Autopilot's own click on Next or Submit: after the wait, only if the run is still going (the user
-  // may have pressed Pause meanwhile). Returns whether it clicked.
+  // may have pressed Pause meanwhile) and this page is still the queued job's. Returns whether it
+  // clicked. click: true tells the run a page this click loads (the next step, a thank-you page) is the job's.
   OA.clickInRun = async (btn, wait = 0) => {
     await OA.sleep(wait);
-    if (!(await OA.send("queueRun").catch(() => false))) return false;
+    if (!(await OA.send("queueRun", { click: true }).catch(() => false))) return false;
     btn.click();
     return true;
   };
