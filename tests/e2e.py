@@ -2197,6 +2197,12 @@ def main():
         app.click("label[for=provider-openai]")
         check(app.is_visible("#key-openai") and not app.is_visible("#key-anthropic") and "No key yet" in app.inner_text(".key-status"), "settings: picking a provider shows its key field and status")
         app.click("label[for=provider-anthropic]")
+        # The key saves when you leave its box and is checked once (the Anthropic mock answers).
+        app.fill("#key-anthropic", "sk-ant-test2"); app.press("#key-anthropic", "Tab")
+        app.wait_for_function("() => /Key works|didn't|invalid|error/i.test(document.querySelector('#set-ai .key-status')?.textContent || '')", timeout=15000)
+        st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
+        check(st["keys"]["anthropic"] == "sk-ant-test2" and "Key works" in app.inner_text("#set-ai .key-status"), f"settings: a pasted key saves on leaving the box and is checked ({app.inner_text('#set-ai .key-status')!r})")
+        app.fill("#key-anthropic", "sk-ant-test"); app.press("#key-anthropic", "Tab"); app.wait_for_timeout(1500)
         app.click(".key-reveal >> visible=true")
         check(app.get_attribute("#key-anthropic", "type") == "text", "settings: Show reveals the key")
         app.click(".key-reveal >> visible=true")
@@ -2213,13 +2219,15 @@ def main():
         check((prof.get("letter") or {}).get("template") == "story" and st["keys"]["anthropic"] == "sk-ant-test", "settings: the default letter template saves on the profile")
         shot("settings")
         app.evaluate("() => document.getElementById('set-applying').scrollIntoView()"); shot("settings-2")
-        # Toggle a behavior, then save the AI card: the toggle must survive.
+        # Toggle a behavior, then change a model on the AI card (it saves at once): the toggle must survive.
         app.locator(".setting-row", has_text="Check \"I agree\"").locator("label.switch").click()
         app.wait_for_timeout(300)
-        app.locator(".card", has_text="AI provider").locator("button.btn.primary", has_text="Save").click()
+        app.select_option("#model-anthropic", "claude-sonnet-5-5")
+        app.dispatch_event("#model-anthropic", "change")
         app.wait_for_timeout(500)
         st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
         check(st.get("autoConsent") is True and st["keys"]["anthropic"] == "sk-ant-test", "#20 saving the AI card keeps a behavior toggled after render")
+        check(app.locator(".set-index").count() == 0 and app.locator("#set-ai button.btn").count() == 0, "settings: no jump pills and no Save buttons on the AI card")
         sw.evaluate("async () => { const { settings } = await chrome.storage.local.get('settings'); settings.autoConsent = false; await chrome.storage.local.set({ settings }); }")
 
         app.goto(base + "#tracker"); app.wait_for_selector(".board")
@@ -3302,7 +3310,7 @@ def main():
         app.evaluate("() => document.getElementById('e2e-no-nudge')?.remove()")
         app.wait_for_selector(".nudge.floating", timeout=5000)
         shown = app.locator(".nudge.floating").get_attribute("data-id")
-        app.click(".card:has(#key-anthropic) button:has-text('Save')")
+        app.select_option("#letter-template", "story"); app.wait_for_timeout(300)
         app.wait_for_timeout(2500)
         check(app.locator(".nudge.floating").count() == 1 and app.locator(".nudge.floating").get_attribute("data-id") == shown, "a save doesn't make the corner reminder slide in again")
 
