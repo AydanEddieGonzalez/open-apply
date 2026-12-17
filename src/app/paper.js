@@ -4,7 +4,9 @@
 
 import { resumePages, letterPages, fromWinAnsi, textWidth, loadBundledFonts, PAGE_SIZE } from "../lib/pdf.js";
 import { detectResumeFont } from "../lib/fonts.js";
-import { resumeTemplate } from "../lib/resume-templates.js";
+import { resumeTemplate, defaultTemplateFor } from "../lib/resume-templates.js";
+import { docFromText } from "../lib/resume-doc.js";
+import { escapeMarks } from "../lib/marks.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const FAMILY = { helvetica: "Helvetica, Arial, sans-serif", times: '"Times New Roman", Times, serif', cmu: '"OA CMU Serif", "Times New Roman", serif', courier: '"Courier New", Courier, monospace' };
@@ -105,4 +107,27 @@ export function resumeFontFor(profile, template) {
 export function fillPreview(box, promise) {
   promise.then((p) => box.replaceChildren(p)).catch((e) => console.warn("OpenApply: preview failed", e));
   return box;
+}
+
+/** The font of an uploaded PDF: helvetica, times or courier (as background.js reads it). */
+export async function pdfFont(base64) {
+  if (!base64) return "helvetica";
+  return (await detectResumeFont(base64).catch(() => ({ family: "helvetica" }))).family || "helvetica";
+}
+
+// An upload's text is plain: its stars and underscores print as written.
+const literalText = (text) => String(text || "").split("\n").map((l) => {
+  const [, pre = "", rest = l] = /^(#{2,3} |- )?(.*)$/.exec(l) || [];
+  return pre + escapeMarks(rest);
+}).join("\n");
+
+/**
+ * An uploaded file's first page from its text, drawn like the built resumes: a resume or CV in the
+ * template closest to the file's font (Classic for serif, Modern otherwise), a letter in Modern.
+ */
+export async function uploadPreview({ text, base64, kind }) {
+  const font = await pdfFont(base64);
+  if (kind === "cover") return letterPreview(text, { template: "modern", font });
+  const template = defaultTemplateFor(font);
+  return resumePreview(docFromText(literalText(text)), { template, font: resumeTemplate(template).look.fonts.includes(font) ? font : null });
 }

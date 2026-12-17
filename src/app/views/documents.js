@@ -11,7 +11,7 @@ import { getProfile } from "../../lib/storage.js";
 import { resumeDoc, docToText } from "../../lib/resume-doc.js";
 import { stripMarks } from "../../lib/marks.js";
 import { resumeTemplate } from "../../lib/resume-templates.js";
-import { resumePreview, resumeFontFor, fillPreview } from "../paper.js";
+import { resumePreview, resumeFontFor, fillPreview, uploadPreview } from "../paper.js";
 import { openEditor } from "../editor/editor.js";
 
 const state = { kind: "resume", q: "" };
@@ -457,7 +457,7 @@ function docCard(d, ctx) {
   more.onclick = () => menu(more, items);
   return h("div", { class: "doc-card" },
     h("button", { class: "paper-btn", "aria-label": `Preview ${d.name}`, onclick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
-      paper(text, d.kind),
+      text ? fillPreview(h("div", { class: "paper" }), uploadPreview({ text, base64: d.base64, kind: d.kind })) : paper("", d.kind),
       d.isDefault ? h("span", { class: "default-star", title: d.kind === "cv" ? "The CV read last" : multiProfile() ? "This profile's resume" : "Default resume" }, icon("star", "sm")) : null
     ),
     h("div", { class: "doc-foot" },
