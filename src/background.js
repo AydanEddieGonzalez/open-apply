@@ -41,7 +41,7 @@ import { withoutGuessedEligibility, tailorResumePrompt, coverLetterPrompt, answe
 import { STAGES_OUT, mergeFound, withContactStatus, guessEmail, undoContactReply } from "./lib/outreach.js";
 import { resumeToPdf, letterToPdf, bytesToBase64, pdfFileName, unrenderableChars, renderResume, loadBundledFonts } from "./lib/pdf.js";
 import { resumeDoc, docToText, docFromText } from "./lib/resume-doc.js";
-import { escapeMarks } from "./lib/marks.js";
+import { escapeMarks, stripMarks } from "./lib/marks.js";
 import { resumeTemplate, defaultTemplateFor } from "./lib/resume-templates.js";
 import { getBuiltPdf, putBuiltPdf } from "./lib/pdf-store.js";
 import { detectResumeFont, fontSignature } from "./lib/fonts.js";
@@ -718,7 +718,7 @@ const handlers = {
     return {
       name: pdfFileName(profile.firstName, profile.lastName, "Cover_Letter"),
       base64: art.coverLetterPdf,
-      text: art.coverLetter,
+      text: String(art.coverLetter || "").split("\n").map(stripMarks).join("\n"), // plain text, no formatting marks
       body: letterBody(art.coverLetter), // for a cover letter text box: no header
       ...(art.coverLetterMadeBy === "chrome" ? { madeBy: "chrome" } : {}),
     };

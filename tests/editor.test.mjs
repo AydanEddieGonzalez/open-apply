@@ -23,9 +23,9 @@ globalThis.chrome = {
 };
 
 const S = await import("../src/lib/storage.js");
-const { applyEdit, profileFnFor } = await import("../src/app/editor/blocks.js");
+const { applyEdit, profileFnFor, letterParts, joinLetter, blockLines, linesBlock, templateSwitch } = await import("../src/app/editor/blocks.js");
 const { sanitizePaste } = await import("../src/app/editor/rich-line.js");
-const { latestOnly } = await import("../src/app/editor/editor.js");
+const { latestOnly, tailoredSession } = await import("../src/app/editor/editor.js");
 const { resumeDoc } = await import("../src/lib/resume-doc.js");
 
 const twoProfiles = () => {
@@ -139,4 +139,55 @@ test("a preview render that finishes after a newer one is dropped", async () => 
   const fresh = take(wait(5, "new"));
   assert.deepEqual(await fresh, { ok: true, value: "new" });
   assert.deepEqual(await old, { ok: false });
+});
+
+test("a tailored doc refuses fact edits, new entries and removals", () => {
+  const doc = resumeDoc({ firstName: "Jo", experience: [{ id: "x1", title: "A", end: "2025", bullets: ["one"] }] });
+  for (const e of [
+    { type: "field", entryId: "x1", field: "end", value: "2026" },
+    { type: "addEntry", sectionKey: "experience" },
+    { type: "removeEntry", entryId: "x1" },
+  ]) assert.deepEqual(applyEdit(doc, e), doc, e.type);
+});
+
+test("a tailored edit saves the job's copy and never the profile", async () => {
+  twoProfiles();
+  const before = JSON.stringify({ profile: store.profile, profiles: store.profiles });
+  const sent = [];
+  const send = async (type, payload) => {
+    sent.push({ type, payload });
+    return { ...payload.patch, tailoredPdf: "UERG" };
+  };
+  const doc = resumeDoc({ firstName: "Jo", experience: [{ id: "x1", title: "A", bullets: ["one"] }] });
+  const s = tailoredSession({ url: "https://boards.greenhouse.io/acme/jobs/1", art: { tailoredDoc: doc, tailoredTemplate: "jakes" }, send });
+  s.edit({ type: "bullet", entryId: "x1", index: 0, value: "**one**" });
+  s.edit({ type: "field", entryId: "x1", field: "title", value: "B" });
+  await s.save();
+  assert.equal(JSON.stringify({ profile: store.profile, profiles: store.profiles }), before);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, "saveArtifacts");
+  const patch = sent[0].payload.patch;
+  assert.deepEqual(patch.tailoredDoc.sections[0].entries[0].bullets, ["**one**"]);
+  assert.equal(patch.tailoredDoc.sections[0].entries[0].fields.title, "A");
+  assert.equal(patch.tailoredTemplate, "jakes");
+});
+
+test("a letter splits into a read-only head and tail around editable blocks, and joins back", () => {
+  const text = "Jo Lee\njo@x.io | 555\n\nMay 1, 2026\n\nAcme\n\nDear Acme Hiring Team,\n\nI built **this**.\n\n- one\n- two\n\nWhat you need | What I bring\nSQL | Wrote it daily\n\nSincerely,\n\nJo Lee";
+  const parts = letterParts(text);
+  assert.match(parts.head, /^Jo Lee[\s\S]*Dear Acme Hiring Team,$/);
+  assert.equal(parts.tail, "Sincerely,\n\nJo Lee");
+  assert.equal(parts.blocks.length, 3);
+  assert.equal(joinLetter(parts), text);
+  const rows = blockLines(parts.blocks[2]);
+  assert.deepEqual(rows[1], { kind: "row", cells: ["SQL", "Wrote it daily"] });
+  assert.deepEqual(blockLines(parts.blocks[1]).map((l) => l.kind), ["bullet", "bullet"]);
+  for (const b of parts.blocks) assert.equal(linesBlock(blockLines(b)), b);
+});
+
+test("switching letter templates redraws the same shape and rewrites a new one", () => {
+  assert.equal(templateSwitch("classic", "modern"), "redraw");
+  assert.equal(templateSwitch("classic", "tformat"), "rewrite");
+  assert.equal(templateSwitch("projects", "problem"), "rewrite");
+  assert.equal(templateSwitch("tformat", "tformat"), "redraw");
 });
