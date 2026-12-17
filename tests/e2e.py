@@ -2091,7 +2091,9 @@ def main():
         app.evaluate(RESTORE_JS, before_cv)
         app.goto(base + "#documents")
         app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
-        check(app.locator("section[aria-labelledby=docs-yours] .doc-card").count() == 2 and app.locator(".doc-card.built").count() == 1, "your resumes: the built resume, then the New card and the upload")
+        app.wait_for_timeout(500)
+        yours_n, built_n = app.locator("section[aria-labelledby=docs-yours] .doc-card").count(), app.locator(".doc-card.built").count()
+        check(yours_n == 2 and built_n == 1, f"your resumes: the built resume, then the New card and the upload ({yours_n} uploaded, {built_n} built)")
         tailored = app.locator(".tailor-grid .tailor-card")
         check(tailored.count() >= 2, f"tailored for jobs: one card per job ({tailored.count()})")
         first = tailored.first

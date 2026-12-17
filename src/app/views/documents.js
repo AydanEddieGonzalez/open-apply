@@ -11,7 +11,7 @@ import { getProfile } from "../../lib/storage.js";
 import { resumeDoc, docToText } from "../../lib/resume-doc.js";
 import { stripMarks } from "../../lib/marks.js";
 import { resumeTemplate } from "../../lib/resume-templates.js";
-import { resumePaper } from "../paper.js";
+import { resumePreview, resumeFontFor, fillPreview, uploadPreview } from "../paper.js";
 import { openEditor } from "../editor/editor.js";
 
 const state = { kind: "resume", q: "" };
@@ -285,7 +285,22 @@ export async function render(ctx, params) {
   };
   drawUploads();
   drawTailored();
-  const built = isResume ? await builtSection(ctx) : null;
+  // The built resumes redraw in place when a profile changes anywhere (the editor's window, another tab).
+  const built = isResume ? h("div", {}, await builtSection(ctx)) : null;
+  if (built) {
+    let timer = null;
+    const onStore = (e) => {
+      if (!e.detail.some((k) => k === "profile" || k === "profiles" || k === "documents")) return;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (!built.isConnected) return;
+        const fresh = await builtSection(ctx).catch(() => null);
+        if (built.isConnected) built.replaceChildren(...(fresh ? [fresh] : []));
+      }, 400);
+    };
+    document.addEventListener("oa:store", onStore);
+    addEventListener("hashchange", () => document.removeEventListener("oa:store", onStore), { once: true });
+  }
 
   // The page re-renders on switch, so start the thumb where it last was and let it slide over.
   const kindIndex = { resume: 0, cover: 1, cv: 2 }[state.kind];
@@ -359,8 +374,8 @@ async function builtSection(ctx) {
 // A sketch of the built resume in its template's look: name style, section titles, one- or
 // two-line headings and font. Drawn from the doc, so it changes as soon as the profile does.
 function builtPaper(v) {
-  const look = resumeTemplate(v.template || "modern").look;
-  return resumePaper(resumeDoc(v), look, v.resumeFont && look.fonts.includes(v.resumeFont) ? v.resumeFont : look.font);
+  const template = v.template || "modern";
+  return fillPreview(h("div", { class: "paper" }), resumePreview(resumeDoc(v), { template, size: v.resumeSize ?? null, font: resumeFontFor(v, template) }));
 }
 
 function builtCard(v, ctx) {
@@ -442,7 +457,7 @@ function docCard(d, ctx) {
   more.onclick = () => menu(more, items);
   return h("div", { class: "doc-card" },
     h("button", { class: "paper-btn", "aria-label": `Preview ${d.name}`, onclick: () => window.open(base64ToBlobUrl(d.base64), "_blank") },
-      paper(text, d.kind),
+      text ? fillPreview(h("div", { class: "paper" }), uploadPreview({ text, base64: d.base64, kind: d.kind })) : paper("", d.kind),
       d.isDefault ? h("span", { class: "default-star", title: d.kind === "cv" ? "The CV read last" : multiProfile() ? "This profile's resume" : "Default resume" }, icon("star", "sm")) : null
     ),
     h("div", { class: "doc-foot" },
