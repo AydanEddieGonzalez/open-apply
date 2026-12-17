@@ -669,6 +669,11 @@ const handlers = {
   // the job page) is out of date: that profile's own resume goes instead, with a note. Autofill would
   // tailor again first when tailoring is on; Re-add never tailors by itself. One the user edited by
   // hand stays theirs.
+  // The resume a profile's autofill uploads, drawn from its entries (Documents' Preview and Download).
+  // Extension pages only (not in CONTENT_MESSAGES). null with "Upload my own PDF instead" on.
+  async builtResume({ profileId } = {}) {
+    return builtResume(await getProfile({ profileId }));
+  },
   async getResumeFile(msg, sender) {
     const { url } = msg;
     const [saved, profile] = await Promise.all([getJobArtifacts(url), profileForUrl(url, tabOf(msg, sender))]);

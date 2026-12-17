@@ -900,6 +900,7 @@ PAGES["/oa-auto/careers/apply"] = """<!doctype html><html><head><title>Apply: Da
 <label for="em">Email *</label><input id="em" type="email" required><label for="ph">Phone</label><input id="ph">
 <button type="submit">Submit application</button></form></body></html>"""
 PAGES["/oa-auto/blog/post"] = "<!doctype html><html><head><title>Our spring update</title></head><body><h1>Spring update</h1><p>News.</p></body></html>"
+PAGES["/litware/jobs/5151"] = GH_PAGE  # the editor checks' job (made-up company)
 SF_HOST = "career8.successfactors.com"
 PAGES["/portalcareer"] = _fixture("successfactors-apply.html")
 ORC_HOST = "bluefin.fa.us2.oraclecloud.com"
@@ -1244,6 +1245,123 @@ def two_profiles(ctx, sw, ext_id, check, app, base):
     titles = wd.eval_on_selector_all("[id$='--jobTitle']", "els => els.map(e => e.value)")
     check(titles == ["Research Assistant", "Data Engineer Intern"], f"two profiles: Workday fills My Experience with exactly DS's jobs ({titles})")
     wd.close()
+
+    sw.evaluate("(s) => chrome.storage.local.set(s)", saved)
+
+# ---------- The resume editor (made-up profile, one profile) ----------
+ED_EXPERIENCE = [
+    {"id": "x-ed1", "title": "Support Engineer", "company": "Litware Inc", "location": "Remote", "start": "Jan 2026", "end": "Present", "bullets": ["Answered 40 tickets a week"]},
+    {"id": "x-ed2", "title": "IT Intern", "company": "Tailspin Toys", "location": "Austin", "start": "Jun 2025", "end": "Aug 2025", "bullets": ["Imaged 200 laptops"]},
+]
+ED_JOB = "https://boards.greenhouse.io/litware/jobs/5151"
+
+def editor_checks(ctx, sw, ext_id, check, app, base):
+    shared = {k: v for k, v in PROFILE.items() if k not in ("resumeText", "school", "gradYear", "currentCompany")}
+    seed = {
+        "profile": {**shared, "firstName": "Riley", "lastName": "Park",
+                    "education": [{"id": "e-ed1", "school": "Lakeside College", "degree": "Bachelor's", "major": "Computer Science", "start": "Aug 2022", "end": "May 2026", "gpa": "", "bullets": []}],
+                    "experience": ED_EXPERIENCE, "projects": [], "other": [], "answers": [], "preferences": {"companies": []}},
+        "profiles": {"active": "p-ed", "marksVersion": 1, "list": [
+            {"id": "p-ed", "name": "My profile", "picks": {"education": ["e-ed1"], "experience": ["x-ed1", "x-ed2"], "projects": [], "other": []}, "bullets": {},
+             "skills": [{"label": "", "items": ["SQL"]}], "preferences": {}, "resumeDocId": None, "letter": None, "template": "modern", "notes": "", "createdAt": 1, "builtNoteSeen": False}]},
+        "documents": [],
+        "settings": {**SETTINGS, "autoTailor": False, "tailorOnFill": False, "tailorFromCv": False},
+    }
+    saved = sw.evaluate("() => chrome.storage.local.get(['profile', 'profiles', 'documents', 'settings'])")
+    sw.evaluate("(s) => chrome.storage.local.set(s)", seed)
+    send = lambda pg, m: pg.evaluate("async (m) => (await chrome.runtime.sendMessage(m)).data", m)
+    view = lambda: send(app, {"type": "getProfile", "profileId": "p-ed"})
+    pdf_text = lambda b64: __import__("base64").b64decode(b64).decode("latin1") if b64 else ""
+    shown_src = "() => document.querySelector('.ed-dialog .ed-pdf:not(.ed-loading)')?.src || ''"
+    new_src = "(s) => { const f = document.querySelector('.ed-dialog .ed-pdf:not(.ed-loading)'); return !!f && f.src !== s; }"
+    gh_url = "https://boards.greenhouse.io/litware/jobs/4242"
+
+    # Career hub: the one-time note opens the editor; a bullet typed there lands in the profile and the preview.
+    try:
+        app.goto(base + "#profile"); app.reload()
+        app.wait_for_selector(".built-note", timeout=8000)
+        check(app.locator(".built-note").count() == 1, "editor: the Career hub shows the one-time note")
+        before = send(app, {"type": "getResumeFile", "url": gh_url})
+        app.click(".built-note button:has-text('Open editor')")
+        app.wait_for_selector(".ed-dialog[open] .ed-pdf:not(.ed-loading)", timeout=15000)
+        check("Resume · My profile" in app.inner_text(".ed-dialog .ed-top h2"), "editor: the dialog names the profile")
+        src0 = app.evaluate(shown_src)
+        app.click(".ed-dialog .ed-rich[data-entry='x-ed1'][data-index='0']")
+        app.keyboard.press("End"); app.keyboard.type(" quickly")
+        ok = False
+        for _ in range(8):
+            app.wait_for_timeout(250)
+            if view()["experience"][0]["bullets"][0].endswith("quickly"): ok = True; break
+        check(ok, f"editor: typing into a bullet saves it to the profile within 2s ({view()['experience'][0]['bullets'][0]!r})")
+        app.wait_for_function(new_src, arg=src0, timeout=8000)
+        check(True, "editor: the preview is drawn again after an edit")
+        src1 = app.evaluate(shown_src)
+        app.select_option(".ed-dialog select[aria-label=Template]", "jakes")
+        app.wait_for_function(new_src, arg=src1, timeout=10000)
+        check(view().get("template") == "jakes", "editor: picking Jake's saves the profile's template and redraws the preview")
+        app.click(".ed-dialog .ed-top button:has-text('Done')")
+        app.wait_for_function("() => !document.querySelector('.ed-dialog')", timeout=5000)
+        after = send(app, {"type": "getResumeFile", "url": gh_url})
+        text = pdf_text(after.get("base64"))
+        check(after.get("base64") != before.get("base64") and "quickly" in text and "CMUSerif" in text,
+              f"editor: autofill's resume is the edited one, in Jake's font ({'quickly' in text}, {'CMUSerif' in text})")
+        app.reload(); app.wait_for_selector("button:has-text('Edit resume')", timeout=8000)
+        check(app.locator(".built-note").count() == 0, "editor: the one-time note doesn't come back")
+    except Exception as e:
+        check(False, f"editor: Career hub editor ({e})")
+
+    # A job's tailored resume, from Documents: facts can't be edited, wording can, and a link is a PDF link.
+    app.evaluate("""async (u) => {
+        const S = await import('/src/lib/storage.js'); const D = await import('/src/lib/resume-doc.js');
+        const v = await S.getProfile({ profileId: 'p-ed' });
+        const doc = D.resumeDoc(v);
+        await S.saveJobArtifacts(u, { tailoredDoc: doc, tailoredText: D.docToText(doc), tailoredTemplate: 'modern', tailoredPdf: 'JVBERi0xLjQK',
+            tailoredProfileId: 'p-ed', tailoredEdited: false, job: { title: 'Support Engineer', company: 'Litware' } }); }""", ED_JOB)
+    art = lambda: app.evaluate("async (u) => (await import('/src/lib/storage.js')).getJobArtifacts(u)", ED_JOB)
+    try:
+        app.goto(base + "#documents"); app.reload()
+        app.click("button[aria-label='Edit the resume for Litware']", timeout=8000)
+        app.wait_for_selector(".ed-dialog[open] .ed-rich[data-entry='x-ed1']", timeout=10000)
+        check("Litware" in app.inner_text(".ed-dialog .ed-top h2") and app.locator(".ed-dialog .ed-fields input").count() == 0,
+              "editor: a tailored resume names the job and has no editable title or dates")
+        line = ".ed-dialog .ed-rich[data-entry='x-ed1'][data-index='0']"
+        app.click(line); app.keyboard.press("End"); app.keyboard.type(" now")
+        app.evaluate("() => { window.prompt = () => 'https://riley.dev'; }")
+        app.click(line); app.keyboard.press("Home"); app.keyboard.press("Shift+End")
+        app.keyboard.press("Control+k")
+        app.wait_for_timeout(1500)
+        app.click(".ed-dialog .ed-top button:has-text('Done')")
+        app.wait_for_function("() => !document.querySelector('.ed-dialog')", timeout=8000)
+        a = art()
+        bullet = a["tailoredDoc"]["sections"][1]["entries"][0]["bullets"][0] if a.get("tailoredDoc") else ""
+        check(a.get("tailoredEdited") is True and "now" in bullet, f"editor: a tailored bullet edit saves the job's copy, hand-edited ({bullet!r})")
+        check("](https://riley.dev)" in bullet and "/URI" in pdf_text(a.get("tailoredPdf")), "editor: Ctrl+K adds a link that's a link in the tailored PDF")
+        check(not view()["experience"][0]["bullets"][0].endswith("now"), "editor: a tailored edit leaves the profile's bullet alone")
+    except Exception as e:
+        check(False, f"editor: tailored resume ({e})")
+
+    # The side panel's Edit opens the editor in its own window.
+    job = ctx.new_page()
+    job.goto(ED_JOB); job.wait_for_timeout(1500); job.bring_to_front()
+    tid = sw.evaluate("async () => (await chrome.tabs.query({ url: '*://*.greenhouse.io/litware/*' }))[0]?.id")
+    pnl = ctx.new_page()
+    pnl.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={tid}")
+    try:
+        pnl.wait_for_selector("#tailored:not([hidden])", timeout=10000)
+        pnl.click("#tailored summary")
+        with ctx.expect_page(timeout=8000) as win:
+            pnl.click("#edit-tailored")
+        popup = win.value
+        popup.wait_for_load_state()
+        check("#edit/tailored/" in popup.url, f"editor: the side panel's Edit opens a window on the tailored resume ({popup.url})")
+        popup.wait_for_selector(".ed-dialog[open]", timeout=10000)
+        check(True, "editor: the window shows the editor")
+        popup.close()
+    except Exception as e:
+        diag = pnl.evaluate("""async (u) => ({ site: document.getElementById('site')?.textContent, actions: !document.getElementById('actions').hidden,
+            unsupported: !document.getElementById('unsupported')?.hidden, art: Object.keys((await chrome.runtime.sendMessage({ type: 'getArtifacts', url: u })).data || {}) })""", ED_JOB)
+        check(False, f"editor: side panel Edit ({e}) {diag} tab={tid} url={job.url}")
+    pnl.close(); job.close()
 
     sw.evaluate("(s) => chrome.storage.local.set(s)", saved)
 
@@ -1973,7 +2091,7 @@ def main():
         app.evaluate(RESTORE_JS, before_cv)
         app.goto(base + "#documents")
         app.goto(base + "#documents"); app.wait_for_selector(".doc-grid")
-        check(app.locator(".doc-grid .doc-card").count() == 2, "your resumes: the New card and the upload")
+        check(app.locator("section[aria-labelledby=docs-yours] .doc-card").count() == 2 and app.locator(".doc-card.built").count() == 1, "your resumes: the built resume, then the New card and the upload")
         tailored = app.locator(".tailor-grid .tailor-card")
         check(tailored.count() >= 2, f"tailored for jobs: one card per job ({tailored.count()})")
         first = tailored.first
@@ -3259,6 +3377,7 @@ def main():
             check(tried == want, f"panel: {'a job-looking unknown page is tried by itself' if want else 'a plain page is not tried'} ({site!r})")
             pnl.close(); site_pg.close()
         two_profiles(ctx, sw, ext_id, check, app, base)
+        editor_checks(ctx, sw, ext_id, check, app, base)
         check(not errors, "no page errors on dashboard: " + "; ".join(errors))
         ctx.close()
 

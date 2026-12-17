@@ -13,6 +13,7 @@ import { fitInputs } from "../../lib/profiles.js";
 import { APPLIED_STAGES } from "../../lib/tracker.js";
 import { openLetterDialog } from "../letter-form.js";
 import { templateOf } from "../../lib/letter-templates.js";
+import { openEditor } from "../editor/editor.js";
 
 const entryFor = (url) => store.tracker.find((a) => jobKey(a.url) === jobKey(url));
 
@@ -393,6 +394,7 @@ function showCover(box, art, job) {
     h("div", { class: "tailored-ready" },
       icon("checkCircle", "ok"),
       h("span", {}, "Cover letter ready", art.coverLetterTemplate ? h("span", { class: "muted" }, ` · ${templateOf(art.coverLetterTemplate).name}`) : null),
+      h("button", { class: "link", onclick: () => editOnPage(box, job, "letter") }, "Edit"),
       h("a", { class: "link", href: "#documents/cover" }, "View"),
       h("button", { class: "link", onclick: () => downloadBase64(art.coverLetterPdf, `Cover_Letter_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
     ),
@@ -411,11 +413,19 @@ function skillChip(name, have) {
   return h("span", { class: "chip-sk " + (have ? "have" : "") }, have ? icon("checkCircle", "sm") : null, name);
 }
 
+// The editor on this job's tailored resume or cover letter; the line is drawn again after.
+async function editOnPage(box, job, kind) {
+  await openEditor({ kind, url: job.url }).catch((e) => toast(e.message, "err"));
+  const art = await send("getArtifacts", { url: job.url }).catch(() => null);
+  if (art) (kind === "tailored" ? showTailored : showCover)(box, art, job);
+}
+
 function showTailored(box, art, job) {
   setChildren(box,
     h("div", { class: "tailored-ready" },
       icon("checkCircle", "ok"),
       h("span", {}, "Tailored resume ready"),
+      h("button", { class: "link", onclick: () => editOnPage(box, job, "tailored") }, "Edit"),
       h("button", { class: "link", onclick: () => downloadBase64(art.tailoredPdf, `Resume_${(job.company || "job").replace(/\W+/g, "_")}.pdf`) }, "Download")
     ),
     art.tailoredMadeBy === "chrome" ? localNote() : null,

@@ -1163,3 +1163,12 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
 .local-ai-box { margin-top: 16px; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 10px; }
 .local-ai-box h4 { margin: 0 0 4px; font-size: 0.875rem; }
 .local-ai-box .btn { margin-top: 8px; }
+
+/* Resume editor entry points (editor/editor.js) */
+.built-note { display: flex; align-items: center; gap: 14px; background: var(--brand-softer); border-color: var(--brand-soft); }
+.own-pdf-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 6px 0 4px; }
+.tailor-file-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.tailor-edit { font-size: 12px; }
+.doc-card.built .doc-foot { flex-wrap: wrap; gap: 6px; }
+.built-actions { gap: 4px; }
+.paper-btn:disabled { cursor: default; opacity: 0.7; }

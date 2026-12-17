@@ -7,6 +7,11 @@ import { saveDocuments, updateBase, getDocuments, setActiveProfile, getProfiles,
 import { sectionsFromParsed, profileToResumeText } from "../../lib/resume.js";
 import { addToHistory } from "../../lib/profiles.js";
 import { segmented } from "./job-detail.js";
+import { getProfile } from "../../lib/storage.js";
+import { resumeDoc, docToText } from "../../lib/resume-doc.js";
+import { stripMarks } from "../../lib/marks.js";
+import { resumeTemplate } from "../../lib/resume-templates.js";
+import { openEditor } from "../editor/editor.js";
 
 const state = { kind: "resume", q: "" };
 
@@ -274,6 +279,7 @@ export async function render(ctx, params) {
   };
   drawUploads();
   drawTailored();
+  const built = isResume ? await builtSection(ctx) : null;
 
   // The page re-renders on switch, so start the thumb where it last was and let it slide over.
   const kindIndex = { resume: 0, cover: 1, cv: 2 }[state.kind];
@@ -289,8 +295,9 @@ export async function render(ctx, params) {
       }, { from: segFrom }),
       h("button", { class: "btn", onclick: add }, icon("plus", "sm"), "Add")
     ),
+    built,
     h("section", { class: "docs-sec", "aria-labelledby": "docs-yours" },
-      h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-yours" }, { resume: "Your resumes", cover: "Your cover letters", cv: "Your CV" }[state.kind])),
+      h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-yours" }, { resume: "Uploaded", cover: "Your cover letters", cv: "Your CV" }[state.kind])),
       uploadsBody
     ),
     h("section", { class: "docs-sec", "aria-labelledby": "docs-tailored" },
@@ -316,6 +323,51 @@ function resumeGroups(docs, newCard, ctx) {
       h("h3", { class: "doc-group-head" }, g.title, g.note ? h("span", { class: "muted small" }, g.note) : null),
       h("div", { class: "doc-grid" }, g.id === shownId ? newCard : null, ...g.docs.map((d) => docCard(d, ctx)))
     ));
+}
+
+// Opens the editor on a job's tailored resume or cover letter, then draws the page again.
+async function editTailored(j, f, ctx) {
+  await openEditor({ kind: f.kind === "resume" ? "tailored" : "letter", url: j.url }).catch((e) => toast(e.message, "err"));
+  ctx.refresh();
+}
+
+// Each profile's resume as autofill uploads it: built from its entries in its template, with Edit,
+// Preview and Download. A profile on "Upload my own PDF instead" says so.
+async function builtSection(ctx) {
+  const list = store.profiles?.list?.length ? store.profiles.list : [{ id: store.profile?.profileId, name: store.profile?.profileName }];
+  const views = await Promise.all(list.map((p) => getProfile({ profileId: p.id }).catch(() => null)));
+  const cards = views.filter(Boolean).map((v) => builtCard(v, ctx));
+  if (!cards.length) return null;
+  return h("section", { class: "docs-sec", "aria-labelledby": "docs-built" },
+    h("div", { class: "docs-sec-head" }, h("h2", { id: "docs-built" }, multiProfile() ? "Built from your profiles" : "Built from your profile")),
+    h("p", { class: "muted small docs-sec-sub" }, "What autofill uploads when a job has no tailored resume. Edit the wording, order and look."),
+    h("div", { class: "doc-grid" }, cards));
+}
+
+function builtCard(v, ctx) {
+  const entries = ["education", "experience", "projects", "other"].some((k) => v[k]?.length);
+  const text = entries ? docToText(resumeDoc(v)).split("\n").map(stripMarks).join("\n") : "";
+  const name = multiProfile() ? `${v.profileName} resume` : "Your resume";
+  const pdf = async () => {
+    const b = await send("builtResume", { profileId: v.profileId });
+    if (!b?.base64) throw new Error("This profile uploads your own PDF.");
+    return b.base64;
+  };
+  const edit = async () => {
+    await openEditor({ kind: "profile", profileId: v.profileId }).catch((e) => toast(e.message, "err"));
+    await reloadProfiles({ view: true });
+    ctx.refresh();
+  };
+  const fileName = [v.firstName, v.lastName, "Resume"].filter(Boolean).join("_").replace(/[^\w.-]+/g, "_") + ".pdf";
+  const sub = v.ownPdf ? "Uploads your own PDF instead" : entries ? resumeTemplate(v.template || "modern").name : "No entries yet";
+  return h("div", { class: "doc-card built" },
+    h("button", { class: "paper-btn", "aria-label": `Edit ${name}`, disabled: !!v.ownPdf, onclick: edit }, paper(text, "resume")),
+    h("div", { class: "doc-foot" },
+      h("div", { class: "grow" }, h("div", { class: "doc-name" }, name), h("div", { class: "muted small" }, sub)),
+      h("div", { class: "row built-actions" },
+        h("button", { class: "btn small", disabled: !!v.ownPdf, onclick: edit }, "Edit"),
+        h("button", { class: "btn small ghost", disabled: !!v.ownPdf || !entries, onclick: () => pdf().then((b) => window.open(base64ToBlobUrl(b), "_blank")).catch((e) => toast(e.message, "err")) }, "Preview"),
+        h("button", { class: "btn small ghost", disabled: !!v.ownPdf || !entries, onclick: () => pdf().then((b) => downloadBase64(b, fileName)).catch((e) => toast(e.message, "err")) }, "Download"))));
 }
 
 // One job's tailored documents: which job (logo, company, title), a button per file, and actions.
@@ -347,7 +399,9 @@ function tailoredCard(j, ctx) {
       more
     ),
     h("div", { class: "tailor-files" },
-      files.map((f) => h("button", { class: "tailor-file " + f.kind, title: `Preview the ${f.label.toLowerCase()}`, onclick: () => preview(f) }, icon("documents", "sm"), f.label))
+      files.map((f) => h("span", { class: "tailor-file-wrap" },
+        h("button", { class: "tailor-file " + f.kind, title: `Preview the ${f.label.toLowerCase()}`, onclick: () => preview(f) }, icon("documents", "sm"), f.label),
+        h("button", { class: "link tailor-edit", "aria-label": `Edit the ${f.label.toLowerCase()} for ${company}`, onclick: () => editTailored(j, f, ctx) }, "Edit")))
     ),
     h("div", { class: "muted small" }, j.at ? `Tailored ${timeAgo(j.at)}` : "")
   );
@@ -363,7 +417,7 @@ function docCard(d, ctx) {
     { label: "Download", onClick: () => downloadBase64(d.base64, d.name.replace(/[^\w.-]+/g, "_") + ".pdf") },
   ];
   if (d.kind === "resume" && !d.isDefault) items.push({ label: "Set as default", onClick: () => setDefault(d, ctx) });
-  if (d.kind === "resume") items.push({ label: "Fill profile from this resume", onClick: () => importResume(d).then(() => ctx.refresh()).catch((e) => toast(e.message, "err")) });
+  if (d.kind === "resume") items.push({ label: "Read again", onClick: () => importResume(d).then(() => ctx.refresh()).catch((e) => toast(e.message, "err")) });
   if (d.kind === "cv") items.push({ label: d.isDefault ? "Read this CV again" : "Read into my history", onClick: () => useCv(d, ctx) });
   items.push({ label: "Rename", onClick: () => rename(d, ctx) });
   items.push({ label: "Delete", danger: true, onClick: () => remove(d, ctx) });
