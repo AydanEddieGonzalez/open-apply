@@ -911,27 +911,32 @@ async function saveSetting(patch, msg = "Saved.") {
   if (msg) toast(msg, "ok");
 }
 
-function settingsCard(id, ic, title, desc, ...children) {
-  return h("section", { class: "card set-card", id: "set-" + id, "aria-labelledby": `set-${id}-title` },
-    h("header", { class: "set-head" },
-      h("span", { class: "set-ic" }, icon(ic)),
-      h("div", {}, h("h2", { id: `set-${id}-title` }, title), h("p", { class: "muted small" }, desc))),
-    ...children);
+// A settings section: a small title over a grouped list of rows, and at most one short footer line.
+function settingsCard(id, title, footer, ...rows) {
+  return h("section", { class: "set-sec", id: "set-" + id, "aria-labelledby": `set-${id}-title` },
+    h("h2", { id: `set-${id}-title` }, title),
+    h("div", { class: "card set-card" }, ...rows),
+    footer ? h("p", { class: "set-foot" }, footer) : null);
 }
 
-function settingRow(k, title, desc, { onChange, warn } = {}) {
+// One switch row. sub is a short second line, only where it matters (safety, privacy).
+function settingRow(k, title, sub, { onChange, warn } = {}) {
   const s = store.settings;
   return h("div", { class: "setting-row" + (warn && s[k] ? " warn" : "") },
-    h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)),
+    h("div", { class: "grow" }, h("strong", {}, title), sub ? h("div", { class: "set-sub" }, sub) : null),
     toggleSwitch(!!s[k], async (v) => {
-      await saveSetting({ [k]: v });
+      await saveSetting({ [k]: v }, "");
       onChange?.(v);
     }, title));
 }
 
+// A row with a control on the right (a dropdown, a link button).
+const controlRow = (title, control, sub) =>
+  h("div", { class: "setting-row" }, h("div", { class: "grow" }, h("strong", {}, title), sub ? h("div", { class: "set-sub" }, sub) : null), control);
+
 // A model dropdown (models.js) with "Custom model ID" for anything else; quick pickers also offer
-// "Same as the main model" (saved as ""). value() is what gets saved.
-function modelPicker(id, provider, current, { quick = false } = {}) {
+// "Same as the main model" (saved as ""). value() is what gets saved; onChange runs on a pick.
+function modelPicker(id, provider, current, { quick = false, onChange } = {}) {
   const list = modelChoices(provider, { quick });
   const known = list.some((m) => m.id === current);
   const custom = h("input", { id: id + "-custom", value: known ? "" : current, placeholder: "Model ID", spellcheck: false, "aria-label": "Custom model ID", hidden: known || (quick && !current) });
@@ -942,36 +947,76 @@ function modelPicker(id, provider, current, { quick = false } = {}) {
   select.addEventListener("change", () => {
     custom.hidden = select.value !== "custom";
     if (!custom.hidden) custom.focus();
+    else onChange?.();
   });
+  custom.addEventListener("change", () => custom.value.trim() && onChange?.());
   return {
     el: h("div", { class: "model-picker" }, select, custom),
     value: () => (select.value === "custom" ? custom.value.trim() : select.value),
   };
 }
 
-const rowGroup = (title, ...rows) => h("div", { class: "set-group" }, h("h3", {}, title), ...rows);
-
 function settingsSection(ctx) {
-  const index = [["ai", "AI provider"], ["applying", "Applying"], ["letters", "Cover letters"], ["jobs", "Jobs"], ["inbox-check", "Inbox check"], ["data", "Data"]];
-  const jump = h("nav", { class: "set-index", "aria-label": "Settings sections" },
-    index.map(([id, label]) => h("button", { type: "button", class: "filter-pill", onclick: () => document.getElementById(id === "inbox-check" ? id : "set-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" }) }, label)));
-  return [jump, aiSettingsCard(ctx), applyingCard(ctx), lettersCard(), jobsCard(), inboxCard(), dataCard(ctx)];
+  return [aiSettingsCard(ctx), applyingCard(ctx), lettersCard(), jobsCard(), inboxCard(), dataCard(ctx)];
 }
 
-// The AI provider: pick one of three, then its key. Every provider's fields stay in the form (only
-// the picked one shows), so switching back and forth never loses a typed key.
+// The AI provider: pick one of three, then paste its key. Everything saves as it changes: the
+// provider on a pick, the key when you leave the box (then it's checked once), models on a pick.
+// Every provider's fields stay in the form (only the picked one shows), so switching back and forth
+// never loses a typed key.
 function aiSettingsCard(ctx) {
   const s = store.settings;
   let picked = s.provider;
   const keyInputs = {};
   const modelInputs = {};
   const fastInputs = {};
+  const status = h("span", { class: "key-status", "aria-live": "polite" });
+  const setStatus = (kind, text) => {
+    status.className = "key-status " + kind;
+    status.replaceChildren(icon(kind === "ok" ? "checkCircle" : kind === "bad" ? "x" : "key", "sm"), text);
+  };
+  const showStatus = () => (keyInputs[picked].value.trim() ? setStatus("ok", "Key saved") : setStatus("off", "No key yet"));
+
+  // Only these fields come from this card; everything else is the live settings, so a switch flipped
+  // elsewhere since this page rendered is never reverted.
+  const saveModels = (id) => saveSetting({
+    models: { ...store.settings.models, [id]: modelInputs[id].value() || DEFAULT_SETTINGS.models[id] },
+    fastModels: { ...store.settings.fastModels, [id]: fastInputs[id].value() },
+  }, "Saved.");
+  const localHolder = h("div");
+  const drawLocal = () => localHolder.replaceChildren(store.settings.keys?.[store.settings.provider] ? "" : localAiBox({
+    onChange: async (state) => {
+      if (state !== "available") return;
+      const pending = store.documents.find((d) => d.kind === "resume" && d.pendingImport);
+      if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
+    },
+  }));
+  const saveKey = async (id) => {
+    const key = keyInputs[id].value.trim();
+    if (key === (store.settings.keys?.[id] || "")) return;
+    await saveSetting({ keys: { ...store.settings.keys, [id]: key } }, "");
+    drawLocal();
+    if (!key) return showStatus();
+    setStatus("off", "Checking…");
+    try {
+      await send("testKey");
+      setStatus("ok", "Key works");
+    } catch (e) {
+      setStatus("bad", e.message || "That key didn't work");
+      return;
+    }
+    // A resume uploaded before there was a key gets read now.
+    const pending = store.documents.find((d) => d.kind === "resume" && d.pendingImport);
+    if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
+  };
 
   const panes = PROVIDERS.map((p) => {
-    keyInputs[p.id] = h("input", { id: "key-" + p.id, type: "password", placeholder: p.ph, autocomplete: "off", spellcheck: false, value: s.keys[p.id] || "" });
-    modelInputs[p.id] = modelPicker("model-" + p.id, p.id, s.models[p.id] || "");
-    fastInputs[p.id] = modelPicker("fast-model-" + p.id, p.id, s.fastModels?.[p.id] || "", { quick: true });
-    const reveal = h("button", { type: "button", class: "btn small key-reveal", "aria-label": `Show ${p.name} key` }, "Show");
+    keyInputs[p.id] = h("input", { id: "key-" + p.id, type: "password", placeholder: p.ph, autocomplete: "off", spellcheck: false, value: s.keys[p.id] || "", "aria-label": `${p.name} API key` });
+    keyInputs[p.id].addEventListener("change", () => saveKey(p.id).catch((e) => toast(e.message, "err")));
+    keyInputs[p.id].addEventListener("input", showStatus);
+    modelInputs[p.id] = modelPicker("model-" + p.id, p.id, s.models[p.id] || "", { onChange: () => saveModels(p.id) });
+    fastInputs[p.id] = modelPicker("fast-model-" + p.id, p.id, s.fastModels?.[p.id] || "", { quick: true, onChange: () => saveModels(p.id) });
+    const reveal = h("button", { type: "button", class: "key-reveal", "aria-label": `Show ${p.name} key` }, "Show");
     reveal.onclick = () => {
       const shown = keyInputs[p.id].type === "text";
       keyInputs[p.id].type = shown ? "password" : "text";
@@ -979,101 +1024,47 @@ function aiSettingsCard(ctx) {
       reveal.setAttribute("aria-label", `${shown ? "Show" : "Hide"} ${p.name} key`);
     };
     return h("div", { class: "key-pane", "data-provider": p.id, hidden: p.id !== picked },
-      h("label", { class: "field", for: "key-" + p.id },
-        h("span", { class: "key-label" }, `${p.name} API key`, h("a", { class: "link small", href: p.keyUrl, target: "_blank", rel: "noopener" }, "Get a key", icon("external", "sm")))),
-      h("div", { class: "key-input" }, keyInputs[p.id], reveal),
-      h("p", { class: "muted small" }, "Stored only in this browser and sent only to ", p.name, ". Exports never include it."),
+      h("div", { class: "setting-row key-row" },
+        h("div", { class: "grow" },
+          h("div", { class: "key-label" }, h("strong", {}, "API key"), h("a", { class: "link small", href: p.keyUrl, target: "_blank", rel: "noopener" }, "Get a key", icon("external", "sm"))),
+          h("div", { class: "key-input" }, keyInputs[p.id], reveal))),
       h("details", { class: "key-advanced" },
         h("summary", {}, "Models"),
-        h("div", { class: "form-grid" },
-          h("div", { class: "field" }, h("label", { for: "model-" + p.id }, "Main model"), modelInputs[p.id].el, h("span", { class: "muted small field-note" }, "Tailoring, cover letters, and answers.")),
-          h("div", { class: "field" }, h("label", { for: "fast-model-" + p.id }, "Quick model"), fastInputs[p.id].el, h("span", { class: "muted small field-note" }, "Fit scores and other short jobs."))))
-    );
+        controlRow("Main model", modelInputs[p.id].el),
+        controlRow("Quick model", fastInputs[p.id].el, "Fit scores and other short jobs")));
   });
 
-  const status = h("span", { class: "key-status" });
-  const showStatus = () => {
-    const has = !!keyInputs[picked].value.trim();
-    status.className = "key-status " + (has ? "ok" : "off");
-    status.replaceChildren(icon(has ? "checkCircle" : "key", "sm"), has ? "Key added" : "No key yet");
-  };
   const tiles = h("div", { class: "provider-tiles", role: "radiogroup", "aria-label": "Provider", "data-tour": "key" },
-    PROVIDERS.map((p) => {
-      const input = h("input", { type: "radio", name: "provider", value: p.id, id: "provider-" + p.id, checked: p.id === picked, onchange: () => pick(p.id) });
-      const saved = !!s.keys[p.id];
-      return h("label", { class: "provider-tile", for: "provider-" + p.id },
-        input,
-        h("span", { class: "provider-body" },
-          h("strong", {}, p.name, p.badge ? h("span", { class: "provider-badge" }, p.badge) : null),
-          h("span", { class: "muted small" }, p.product),
-          saved ? h("span", { class: "provider-saved" }, icon("check", "sm"), "Key saved") : null));
-    }));
-  function pick(id) {
+    PROVIDERS.map((p) => h("label", { class: "provider-tile", for: "provider-" + p.id },
+      h("input", { type: "radio", name: "provider", value: p.id, id: "provider-" + p.id, checked: p.id === picked, onchange: () => pick(p.id) }),
+      h("span", { class: "provider-body" }, p.name))));
+  // The status line sits under the shown provider's key box.
+  const placeStatus = () => panes.find((pane) => pane.dataset.provider === picked)?.querySelector(".key-row .grow").append(status);
+  async function pick(id) {
     picked = id;
     for (const pane of panes) pane.hidden = pane.dataset.provider !== id;
+    placeStatus();
     showStatus();
+    await saveSetting({ provider: id }, "");
+    drawLocal();
   }
-  for (const p of PROVIDERS) keyInputs[p.id].addEventListener("input", showStatus);
+  placeStatus();
   showStatus();
+  drawLocal();
 
-  // Only the AI fields come from this card. Everything else is taken from the live settings, so
-  // a behavior toggled after this page rendered (e.g. "I agree" boxes) isn't reverted by Save.
-  const saveAi = async () => {
-    const next = await updateSettings((s) => {
-      s.provider = picked;
-      for (const { id } of PROVIDERS) {
-        s.keys = { ...s.keys, [id]: keyInputs[id].value.trim() };
-        s.models = { ...s.models, [id]: modelInputs[id].value() || DEFAULT_SETTINGS.models[id] };
-        s.fastModels = { ...s.fastModels, [id]: fastInputs[id].value() };
-      }
-      return s;
-    });
-    store.settings = next;
-    // A resume uploaded before there was a key gets read now.
-    const pending = next.keys[next.provider] && store.documents.find((d) => d.kind === "resume" && d.pendingImport);
-    if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
-  };
-  const saveBtn = h("button", { class: "btn primary" }, "Save");
-  saveBtn.onclick = () => busy(saveBtn, "Saving…", async () => {
-    await saveAi();
-    toast("Saved.", "ok");
-    ctx.refresh();
-  });
-  const testBtn = h("button", { class: "btn" }, "Save and test");
-  testBtn.onclick = () =>
-    busy(testBtn, "Testing…", async () => {
-      await saveAi();
-      await send("testKey");
-      toast(`Your ${providerName()} key works.`, "ok");
-    });
-
-  return settingsCard("ai", "sparkle", "AI provider", "Bring your own key. You only need one. Requests go straight from your browser to the provider.",
-    h("div", { class: "set-group" }, h("h3", {}, "Provider"), tiles),
+  return settingsCard("ai", "AI provider", "Your key stays in this browser and goes only to the provider. Exports never include it.",
+    h("div", { class: "setting-row" }, h("div", { class: "grow" }, tiles)),
     ...panes,
-    h("div", { class: "set-actions" }, status, h("div", { class: "row" }, testBtn, saveBtn)),
-    // No key: Chrome's built-in AI instead (it runs on this computer and is less accurate).
-    s.keys[s.provider]
-      ? null
-      : localAiBox({
-          onChange: async (state) => {
-            if (state !== "available") return;
-            const pending = store.documents.find((d) => d.kind === "resume" && d.pendingImport);
-            if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
-          },
-        })
-  );
+    localHolder);
 }
 
 function applyingCard(ctx) {
-  return settingsCard("applying", "briefcase", "Applying", "What OpenApply does on its own while it fills an application.",
-    rowGroup("Resume",
-      settingRow("tailorOnFill", "Tailor when I autofill", "When you press Autofill or Apply, rewrite your resume's bullets for the job first. Autopilot has its own switch."),
-      settingRow("tailorFromCv", "Tailor from my whole history", "Picks the best of everything you've done for each job, not just this profile's entries.")),
-    rowGroup("Questions",
-      settingRow("answerCustomQuestions", "Answer custom questions with AI", "Questions it can't answer truthfully are left for you."),
-      settingRow("autoConsent", "Check \"I agree\" and \"I certify\" boxes", "When off, you check them yourself during review.")),
-    rowGroup("Submitting",
-      settingRow("autoSubmit", "Auto-submit in Autopilot", "Submits only when nothing required is missing. When off, OpenApply always stops for your review.", { warn: true, onChange: () => ctx.refresh() }))
+  return settingsCard("applying", "Applying", "OpenApply never makes things up. A question it can't answer truthfully is left for you.",
+    settingRow("tailorOnFill", "Tailor when I autofill", "Autopilot has its own switch"),
+    settingRow("tailorFromCv", "Tailor from my whole history"),
+    settingRow("answerCustomQuestions", "Answer custom questions with AI"),
+    settingRow("autoConsent", "Check \"I agree\" and \"I certify\" boxes", "Off: you check them during review"),
+    settingRow("autoSubmit", "Auto-submit in Autopilot", "Only when nothing required is missing", { warn: true, onChange: () => ctx.refresh() })
   );
 }
 
@@ -1088,46 +1079,35 @@ function lettersCard() {
     toast("Saved.", "ok");
   };
   const select = (id, label, entries, value, key) =>
-    field(label, h("select", { id, value, onchange: (e) => save({ [key]: e.target.value }) }, entries.map(([v, text]) => h("option", { value: v }, text))));
-  return settingsCard("letters", "documents", "Cover letters", "Defaults for new letters. Your last choices in the cover letter window are saved here.",
-    settingRow("autoCoverLetter", "Write a cover letter when asked", "Only when the form has a cover letter field. It uses the defaults below."),
-    multiProfile() ? h("h3", { class: "letter-for" }, `Defaults for ${shownName()}`) : null,
-    h("div", { class: "form-grid three" },
-      select("letter-template", "Template", TEMPLATES.map((t) => [t.id, t.name]), o.template, "template"),
-      select("letter-length", "Length", Object.entries(LENGTHS).map(([id, l]) => [id, `${l.label} (${l.words} words)`]), o.length, "length"),
-      select("letter-tone", "Tone", Object.entries(TONES).map(([id, t]) => [id, t.label]), o.tone, "tone"))
+    controlRow(label, h("select", { id, value, "aria-label": label, onchange: (e) => save({ [key]: e.target.value }) }, entries.map(([v, text]) => h("option", { value: v }, text))));
+  return settingsCard("letters", "Cover letters", multiProfile() ? `Defaults for ${shownName()}.` : "",
+    settingRow("autoCoverLetter", "Write one when a form asks"),
+    select("letter-template", "Template", TEMPLATES.map((t) => [t.id, t.name]), o.template, "template"),
+    select("letter-length", "Length", Object.entries(LENGTHS).map(([id, l]) => [id, `${l.label} (${l.words} words)`]), o.length, "length"),
+    select("letter-tone", "Tone", Object.entries(TONES).map(([id, t]) => [id, t.label]), o.tone, "tone")
   );
 }
 
+// Job lists save as they change (a link when you leave its box, a switch at once); jobs reload.
 function jobsCard() {
-  const feeds = store.settings.jobFeeds || DEFAULT_SETTINGS.jobFeeds;
-  const feedInputs = feeds.map((f) => h("input", { value: f.url, "aria-label": `${f.name} list URL`, spellcheck: false }));
-  const saveLists = h("button", { class: "btn primary" }, "Save lists");
-  saveLists.onclick = async () => {
-    await saveSetting({ jobFeeds: feeds.map((f, i) => ({ ...f, url: feedInputs[i].value.trim() })) }, "Saved. Jobs will reload.");
+  const feeds = () => store.settings.jobFeeds || DEFAULT_SETTINGS.jobFeeds;
+  const saveFeed = async (i, patch) => {
+    await saveSetting({ jobFeeds: feeds().map((f, j) => (j === i ? { ...f, ...patch } : f)) }, "Saved. Jobs will reload.");
     store.jobsPromise = null;
   };
-  const refresh = h("button", { class: "btn" }, "Refresh jobs now");
-  refresh.onclick = () => busy(refresh, "Refreshing…", async () => {
-    store.jobsPromise = null;
-    const { jobs } = await import("../app.js");
-    const c = await jobs({ force: true });
-    toast(`Loaded ${c.jobs.length.toLocaleString()} jobs.`, "ok");
-  });
-  return settingsCard("jobs", "jobs", "Jobs", "How jobs are found and shown in Matches and Jobs.",
-    rowGroup("Showing jobs",
-      settingRow("autoFitScore", "Score my fit with AI automatically", "When you open a job, the quick model scores it once and saves the result. Off shows only the free instant estimate."),
-      settingRow("showLogos", "Show company logos", "Icons come from DuckDuckGo's icon service, which sees the names of companies you browse. Off shows initials."),
-      settingRow("jobAlerts", "Job alerts", "A notification when new jobs match your roles or a company you follow. Checks every 6 hours while Chrome is open.")),
-    rowGroup("Job lists",
-      h("p", { class: "muted small set-note" }, "Public community lists OpenApply reads. Change a link if a list moves."),
-      feeds.map((f, i) =>
-        h("div", { class: "setting-row" },
-          h("div", { class: "grow" }, h("strong", {}, f.name), feedInputs[i]),
-          toggleSwitch(f.enabled !== false, (v) => (feeds[i] = { ...feeds[i], enabled: v }), `Use ${f.name} list`)
-        )
-      ),
-      h("div", { class: "row" }, saveLists, refresh))
+  return settingsCard("jobs", "Jobs", "",
+    settingRow("autoFitScore", "Score my fit with AI"),
+    settingRow("showLogos", "Company logos", "From DuckDuckGo, which sees the company names"),
+    settingRow("jobAlerts", "Job alerts", "New matches and followed companies, every 6 hours"),
+    h("details", { class: "key-advanced" },
+      h("summary", {}, "Job lists"),
+      feeds().map((f, i) => {
+        const url = h("input", { value: f.url, "aria-label": `${f.name} list URL`, spellcheck: false });
+        url.addEventListener("change", () => url.value.trim() && saveFeed(i, { url: url.value.trim() }));
+        return h("div", { class: "setting-row" },
+          h("div", { class: "grow" }, h("strong", {}, f.name), url),
+          toggleSwitch(f.enabled !== false, (v) => saveFeed(i, { enabled: v }), `Use ${f.name} list`));
+      }))
   );
 }
 
@@ -1263,17 +1243,15 @@ function inboxCard() {
   const showEnabled = async () => {
     const acct = store.settings.inboxAccount;
     const state = await send("inboxState").catch(() => null);
-    const checkBtn = h("button", { class: "btn" }, "Check now");
+    const checkBtn = h("button", { class: "link" }, "Check now");
     checkBtn.onclick = () =>
       busy(checkBtn, "Checking…", async () => {
         await send("inboxCheckNow");
         await showEnabled();
       });
-    box.replaceChildren(
-      acct ? h("div", { class: "muted small" }, `Signed in as ${acct.address}`) : null,
-      lastLine(state && state.lastCheck),
-      h("div", { class: "row" }, checkBtn)
-    );
+    box.replaceChildren(h("div", { class: "setting-row inbox-state" },
+      h("div", { class: "grow" }, acct ? h("strong", {}, acct.address) : null, lastLine(state && state.lastCheck)),
+      checkBtn));
   };
 
   // After a failure the toggle shows what's actually saved, whatever the click asked for.
@@ -1330,11 +1308,9 @@ function inboxCard() {
 
   if (store.settings.inboxCheck) showEnabled();
 
-  const card = settingsCard("inbox", "mail", "Inbox check", "Moves jobs in your tracker when a company replies. Off until you turn it on.",
+  const card = settingsCard("inbox", "Inbox check", "Only replies about applications, from companies you track, are read by your AI.",
     h("div", { class: "setting-row" },
-      h("div", { class: "grow" },
-        h("strong", {}, "Check my inbox for replies"),
-        h("div", { class: "muted small" }, "Once an hour, OpenApply looks at your unread Gmail. Only emails that look like replies about your applications, from companies you're tracking, are read by your AI provider.")),
+      h("div", { class: "grow" }, h("strong", {}, "Check Gmail for replies"), h("div", { class: "set-sub" }, "Hourly. Moves jobs in your tracker when a company writes back")),
       sw),
     box
   );
@@ -1343,17 +1319,6 @@ function inboxCard() {
 }
 
 function dataCard(ctx) {
-  const perm = h("span", { class: "muted small" });
-  const grant = h("button", { class: "btn" }, "Allow on all sites");
-  chrome.permissions.contains({ origins: ["<all_urls>"] }).then((has) => {
-    grant.disabled = has;
-    perm.textContent = has ? "Enabled on all sites" : "";
-  });
-  grant.onclick = async () => {
-    const ok = await chrome.permissions.request({ origins: ["<all_urls>"] });
-    toast(ok ? "Enabled on all sites." : "Not granted.", ok ? "ok" : "err");
-    ctx.refresh();
-  };
   const importInput = h("input", { type: "file", accept: "application/json", hidden: true });
   importInput.onchange = async () => {
     try {
@@ -1365,22 +1330,29 @@ function dataCard(ctx) {
       toast("Import failed: " + e.message, "err");
     }
   };
-  const action = (title, desc, ...controls) =>
-    h("div", { class: "setting-row" }, h("div", { class: "grow" }, h("strong", {}, title), h("div", { class: "muted small" }, desc)), h("div", { class: "row" }, ...controls));
-  const card = settingsCard("data", "shield", "Data", "Everything stays in this browser. Nothing is sent to OpenApply.",
-    action("Back up your data", "Your profiles, tracker, and documents as a file. API keys and saved passwords are never included.",
-      h("button", { class: "btn", onclick: async () => {
-        // As stored now, not this page's copy: answers learned on an application since it opened are kept.
-        const blob = new Blob([JSON.stringify(await exportData(), null, 2)], { type: "application/json" });
-        h("a", { href: tempObjectUrl(blob), download: "openapply-export.json" }).click();
-      } }, "Export data"),
-      h("button", { class: "btn", onclick: () => importInput.click() }, "Import"),
-      importInput),
-    action("Other job sites", "Greenhouse, Lever, Ashby, and Workday work out of the box. To autofill anywhere else, allow OpenApply on all sites.", perm, grant),
-    action("Feedback", "Something broke, or you have an idea? This opens an email to the developer that you send yourself.",
-      h("button", { class: "btn", onclick: () => openFeedbackDialog() }, "Send feedback")),
-    action("Tour", "Walk through setup again, including the side panel tips on your next application.",
-      h("button", { class: "btn", onclick: () => startTour({ replay: true }) }, "Replay the tour"))
+  // Each action is one full-width row, like a list in iOS Settings.
+  const action = (label, onclick, attrs = {}) => h("button", { type: "button", class: "setting-row set-action", onclick, ...attrs }, h("span", { class: "grow" }, label), icon("right", "sm"));
+  const sites = action("Allow on all sites", async () => {
+    const ok = await chrome.permissions.request({ origins: ["<all_urls>"] });
+    toast(ok ? "Enabled on all sites." : "Not granted.", ok ? "ok" : "err");
+    ctx.refresh();
+  });
+  chrome.permissions.contains({ origins: ["<all_urls>"] }).then((has) => {
+    if (!has) return;
+    sites.disabled = true;
+    sites.replaceChildren(h("span", { class: "grow" }, "Enabled on all sites"), icon("check", "sm"));
+  });
+  const card = settingsCard("data", "Data", "Everything stays in this browser. Exports never include API keys or passwords.",
+    action("Export data", async () => {
+      // As stored now, not this page's copy: answers learned on an application since it opened are kept.
+      const blob = new Blob([JSON.stringify(await exportData(), null, 2)], { type: "application/json" });
+      h("a", { href: tempObjectUrl(blob), download: "openapply-export.json" }).click();
+    }),
+    action("Import data", () => importInput.click()),
+    importInput,
+    sites,
+    action("Send feedback", () => openFeedbackDialog()),
+    action("Replay the tour", () => startTour({ replay: true }))
   );
   card.classList.add("data-card");
   return card;

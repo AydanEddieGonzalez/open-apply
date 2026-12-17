@@ -32,7 +32,7 @@ export function setupSteps({ settings, profile, documents = [], tracker = [], ac
 export const TOUR = [
   // Not auto: Save would move on before they could press Test right next to it.
   // side: the pop-over sits beside its target, so the fields under it stay visible.
-  { id: "key", route: "#profile/settings", anchor: "key", auto: false, side: true, title: "Add your AI key", body: "Pick a provider here and paste its key below, then click Save. Test checks that it works. The key stays in this browser. No key? Turn on Chrome's built-in AI below instead." },
+  { id: "key", route: "#profile/settings", anchor: "key", auto: false, side: true, title: "Add your AI key", body: "Pick a provider here and paste its key below. It saves and is checked right away, and stays in this browser. No key? Turn on Chrome's built-in AI below instead." },
   { id: "resume", route: "#documents", anchor: "new-resume", auto: true, title: "Upload your resume", body: "Pick your resume PDF. OpenApply reads it and fills in your profile for you." },
   { id: "profile", route: "#profile", anchor: "profile", auto: false, title: "Check your details", body: "This is what goes into every application. Fix anything the resume import got wrong, then click Next." },
   { id: "prefs", route: "#profile/preferences", anchor: "prefs", auto: true, title: "Tell it what you want", body: "Add the roles, job types, and places you're after. Your matches are picked from these." },
