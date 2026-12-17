@@ -6,7 +6,7 @@
 
 import { templateOf } from "./letter-templates.js";
 import { hasHeader } from "./letter.js";
-import { parseMarks } from "./marks.js";
+import { parseMarks, escapeMarks } from "./marks.js";
 import { readTtf, subsetTtf } from "./ttf.js";
 import { resumeTemplate } from "./resume-templates.js";
 
@@ -409,8 +409,10 @@ export function parseResume(text) {
  * Auto-shrinks font size (down to 8.5pt) to try to fit on one page; overflows to more pages if needed.
  * font: "helvetica" (default), "times", or "courier".
  */
-export function resumeToPdf(text, { title = "Resume", font = "helvetica" } = {}) {
-  const blocks = parseResume(text);
+export function resumeToPdf(text, { title = "Resume", font = "helvetica", marks = true } = {}) {
+  // marks: false for text written without formatting marks (pasted, whole-text tailoring, older
+  // resumes): its stars and underscores print as written.
+  const blocks = parseResume(text).map((b) => (!marks && (b.type === "bullet" || b.type === "text") ? { ...b, text: escapeMarks(b.text) } : b));
   for (let base = 10.5; base >= 8.5; base -= 0.5) {
     const pages = layout(blocks, base, font);
     if (pages.length === 1 || base <= 8.5) return buildPdf(pages, title, font);

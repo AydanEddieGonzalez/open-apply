@@ -126,3 +126,72 @@ test("a web page's profile carries no built PDF", async () => {
   assert.ok(!("builtPdf" in view));
   assert.doesNotMatch(JSON.stringify(view), /JVBERi/);
 });
+
+// ---------- Final review fixes ----------
+const { saveJobArtifacts, getJobArtifacts } = await import("../src/lib/storage.js");
+
+test("a location-only edit draws the resume again (the cache key covers every drawn field)", async () => {
+  store.profile = structuredClone(OLD);
+  store.profile.experience[0].location = "Austin, TX";
+  const first = await send({ type: "getResumeFile", url }, page);
+  await updateProfile((v) => {
+    v.experience[0].location = "Denver, CO";
+    return v;
+  });
+  const second = await send({ type: "getResumeFile", url }, page);
+  assert.notEqual(second.base64, first.base64);
+  assert.ok((await textOf(second.base64)).includes("Denver"));
+});
+
+test("a profile with only skills (its PDF never read) keeps uploading that PDF", async () => {
+  const own = Buffer.from("%PDF-1.7 own").toString("base64");
+  store.profile = { firstName: "Sam", lastName: "Lee", skills: [{ label: "", items: ["SQL"] }] };
+  store.documents = [{ id: "d1", kind: "resume", name: "sam.pdf", base64: own, isDefault: true }];
+  assert.equal((await send({ type: "getResumeFile", url }, page)).base64, own);
+});
+
+test("a built resume that fails to draw falls back to the uploaded PDF", async () => {
+  const own = Buffer.from("%PDF-1.7 own").toString("base64");
+  store.profile = structuredClone(OLD);
+  store.documents = [{ id: "d1", kind: "resume", name: "jordan.pdf", base64: own, isDefault: true }];
+  await send({ type: "getResumeFile", url }, page);
+  // Jake's needs the bundled font, which can't be fetched here: the build throws.
+  await updateProfile((v) => ({ ...v, template: "jakes" }));
+  const file = await send({ type: "getResumeFile", url }, page);
+  assert.equal(file.base64, own);
+});
+
+test("a job site's profile has plain bullets: no marks or escapes reach form fields", async () => {
+  store.profile = structuredClone(OLD);
+  await updateProfile((v) => {
+    v.experience[0].bullets[0] = "**Built** dashboards in [SQL](https://x.io)";
+    v.summary = "*Curious* analyst";
+    return v;
+  });
+  const view = await send({ type: "getProfile" }, page);
+  assert.deepEqual(view.experience[0].bullets, ["Built dashboards in SQL", "Wrote __init__ and *args [1] in C++"]);
+  assert.equal(view.summary, "Curious analyst");
+  assert.doesNotMatch(view.resumeText, /\\[_*[\]]|\*\*/);
+});
+
+test("pasted resume text prints as written: __init__ isn't underlined", async () => {
+  store.profile = { firstName: "Sam", lastName: "Lee", resumeText: "Sam Lee\n## Experience\n- Wrote __init__ and *args files" };
+  const file = await send({ type: "getResumeFile", url }, page);
+  assert.ok((await textOf(file.base64)).includes("Wrote __init__ and *args files"));
+});
+
+test("a tailored resume edited as text keeps its formatting; an old one stays literal", async () => {
+  store.profile = structuredClone(OLD);
+  await send({ type: "getResumeFile", url }, page);
+  const marked = "https://boards.greenhouse.io/acme/jobs/11";
+  await saveJobArtifacts(marked, { tailoredText: "Jordan Rivera\n## Experience\n### Data Intern | Contoso | 2024\n- Old", tailoredMarks: true, tailoredTemplate: "modern", tailoredPdf: "JVBERi0=" });
+  await send({ type: "saveArtifacts", url: marked, patch: { tailoredText: "Jordan Rivera\n## Experience\n### Data Intern | Contoso | 2024\n- **Led** the \\_\\_init\\_\\_ work" } });
+  const art = await send({ type: "getArtifacts", url: marked });
+  assert.equal(art.tailoredDoc.sections[0].entries[0].bullets[0], "**Led** the \\_\\_init\\_\\_ work");
+  assert.equal(art.tailoredMarks, true);
+  const old = "https://boards.greenhouse.io/acme/jobs/12";
+  await saveJobArtifacts(old, { tailoredText: "Jordan Rivera\n## Experience\n### Data Intern | Contoso | 2024\n- Wrote __init__", tailoredPdf: "JVBERi0=" });
+  const oldArt = await send({ type: "getArtifacts", url: old });
+  assert.equal(oldArt.tailoredDoc.sections[0].entries[0].bullets[0], "Wrote \\_\\_init\\_\\_");
+  assert.equal((await getJobArtifacts(old)).tailoredMarks, undefined);
+});

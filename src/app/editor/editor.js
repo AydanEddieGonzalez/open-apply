@@ -37,6 +37,23 @@ export function latestOnly() {
 }
 
 /**
+ * Preview frames load in any order: start() numbers a new one, loaded(n) says whether it may be
+ * shown (no newer frame has been shown already).
+ */
+export function newestFrame() {
+  let started = 0;
+  let shown = 0;
+  return {
+    start: () => ++started,
+    loaded(n) {
+      if (n < shown) return false;
+      shown = n;
+      return true;
+    },
+  };
+}
+
+/**
  * A job's tailored resume being edited: edits change a copy of its doc (applyEdit), save() sends the
  * job's copy to the background (which redraws it and marks it hand-edited). Never the profile.
  */
@@ -95,6 +112,7 @@ export async function openEditor({ kind = "profile", profileId, url, fullWindow 
 // onUndo(from, to): the kind's own undo. Returns the parts the kind fills.
 function shell({ title, fullWindow, onUndo, onRedo, beforeClose }) {
   const take = latestOnly();
+  const frames = newestFrame();
   let shownUrl = null;
   const format = (cmd) => {
     const line = document.activeElement?.closest?.(".ed-rich");
@@ -143,9 +161,15 @@ function shell({ title, fullWindow, onUndo, onRedo, beforeClose }) {
     const bytes = typeof pdf === "string" ? base64ToBytes(pdf) : pdf;
     const blobUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
     const next = h("iframe", { class: "ed-pdf ed-loading", title: "Preview" });
+    const n = frames.start();
+    next.dataset.n = n;
     next.addEventListener("load", () => {
-      if (!next.isConnected) return URL.revokeObjectURL(blobUrl);
-      for (const old of frameBox.querySelectorAll("iframe")) if (old !== next) old.remove();
+      // A frame older than the one shown, loading late: dropped, never shown over it.
+      if (!next.isConnected || !frames.loaded(n)) {
+        next.remove();
+        return URL.revokeObjectURL(blobUrl);
+      }
+      for (const old of frameBox.querySelectorAll("iframe")) if (Number(old.dataset.n) < n) old.remove();
       next.classList.remove("ed-loading");
       if (shownUrl) URL.revokeObjectURL(shownUrl);
       shownUrl = blobUrl;
@@ -322,6 +346,12 @@ function sizePicker(value, onPick) {
 async function profileEditor({ profileId, fullWindow }) {
   let view = await getProfile({ profileId });
   profileId = view.profileId || profileId;
+  // The background picks a template on the first build (classic for a serif upload): ask it first, so
+  // the editor shows the look autofill uploads.
+  if (!view.template && !view.ownPdf && ["education", "experience", "projects", "other"].some((k) => view[k]?.length)) {
+    await sendMessage("builtResume", { profileId }).catch(() => null);
+    view = await getProfile({ profileId });
+  }
   const snapshot = () => structuredClone(Object.fromEntries(RESUME_KEYS.map((k) => [k, view[k] ?? null])));
   const history = undoStack();
 

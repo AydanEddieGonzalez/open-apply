@@ -335,7 +335,13 @@ async function editTailored(j, f, ctx) {
 // Preview and Download. A profile on "Upload my own PDF instead" says so.
 async function builtSection(ctx) {
   const list = store.profiles?.list?.length ? store.profiles.list : [{ id: store.profile?.profileId, name: store.profile?.profileName }];
-  const views = await Promise.all(list.map((p) => getProfile({ profileId: p.id }).catch(() => null)));
+  // A profile with no template yet gets the one the background picks (classic for a serif upload).
+  const views = await Promise.all(list.map(async (p) => {
+    const v = await getProfile({ profileId: p.id }).catch(() => null);
+    if (!v || v.template || v.ownPdf || !["education", "experience", "projects", "other"].some((k) => v[k]?.length)) return v;
+    await send("builtResume", { profileId: v.profileId }).catch(() => null);
+    return getProfile({ profileId: v.profileId }).catch(() => v);
+  }));
   const cards = views.filter(Boolean).map((v) => builtCard(v, ctx));
   if (!cards.length) return null;
   return h("section", { class: "docs-sec", "aria-labelledby": "docs-built" },

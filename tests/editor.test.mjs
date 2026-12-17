@@ -191,3 +191,36 @@ test("switching letter templates redraws the same shape and rewrites a new one",
   assert.equal(templateSwitch("projects", "problem"), "rewrite");
   assert.equal(templateSwitch("tformat", "tformat"), "redraw");
 });
+
+// ---------- Final review fixes ----------
+const { newestFrame } = await import("../src/app/editor/editor.js");
+const { editableBullets, bulletsFromEditable } = await import("../src/lib/marks.js");
+const { answerQuestionsPrompt } = await import("../src/lib/prompts.js");
+
+test("Word's list markers and conditional comments don't end up in a pasted bullet", () => {
+  const word = "<p class=MsoListParagraph><![if !supportLists]><span style='mso-list:Ignore'>·<span>&nbsp;&nbsp;</span></span><![endif]><b>Led</b> the team</p><!--[if gte mso 9]><xml>x</xml><![endif]-->";
+  assert.equal(sanitizePaste(word), "**Led** the team");
+});
+
+test("a preview that finishes loading after a newer one never replaces it", () => {
+  const frames = newestFrame();
+  const a = frames.start();
+  const b = frames.start();
+  assert.equal(frames.loaded(b), true);
+  assert.equal(frames.loaded(a), false);
+  const c = frames.start();
+  assert.equal(frames.loaded(c), true);
+});
+
+test("the Career hub shows bullets as written and saves typed stars literally", () => {
+  const stored = ["Wrote \\_\\_init\\_\\_", "**Led** the team"];
+  const shown = editableBullets(stored);
+  assert.deepEqual(shown, ["Wrote __init__", "**Led** the team"]);
+  assert.deepEqual(bulletsFromEditable(["Wrote __init__ files", "**Led** the team", "Rated 5* by users"], stored), ["Wrote \\_\\_init\\_\\_ files", "**Led** the team", "Rated 5\\* by users"]);
+});
+
+test("AI prompts get the resume without formatting escapes", () => {
+  const { stable, system, prompt } = answerQuestionsPrompt({ profile: { firstName: "Jo", resumeText: "Jo\n## Experience\n- Wrote \\_\\_init\\_\\_ and **led** it" }, job: { title: "X", company: "Y" }, questions: [] });
+  const all = [stable, system, prompt].join("\n");
+  assert.match(all, /Wrote __init__ and led it/);
+});

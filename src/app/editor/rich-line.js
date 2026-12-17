@@ -42,18 +42,23 @@ export function sanitizePaste(html = "") {
   const stack = [];
   let skip = 0;
   const style = () => Object.assign({}, ...stack.map((s) => s.style));
-  const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>|([^<]+)/g;
+  // Word wraps its list markers in <![if !supportLists]> ... <![endif]>: skipped with what's inside.
+  const re = /<!--[\s\S]*?-->|<!\[(if[^\]]*|endif)\]>|<[!?][^>]*>|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>|([^<]+)/g;
   let m;
   while ((m = re.exec(String(html)))) {
-    if (m[4] != null) {
+    if (m[1]) {
+      skip = m[1] === "endif" ? Math.max(0, skip - 1) : skip + 1;
+      continue;
+    }
+    if (m[5] != null) {
       if (skip) continue;
-      const text = decode(m[4]).replace(/\s+/g, " ");
+      const text = decode(m[5]).replace(/\s+/g, " ");
       if (text) runs.push({ ...style(), text });
       continue;
     }
-    if (!m[2]) continue;
-    const name = m[2].toLowerCase();
-    if (m[1]) {
+    if (!m[3]) continue;
+    const name = m[3].toLowerCase();
+    if (m[2]) {
       if (SKIP.has(name)) skip = Math.max(0, skip - 1);
       const at = stack.map((s) => s.name).lastIndexOf(name);
       if (at >= 0) stack.length = at;
@@ -61,12 +66,12 @@ export function sanitizePaste(html = "") {
       continue;
     }
     if (SKIP.has(name)) {
-      if (!/\/\s*$/.test(m[3])) skip++;
+      if (!/\/\s*$/.test(m[4])) skip++;
       continue;
     }
     if (name === "br" || BLOCK.has(name)) runs.push({ text: " " });
-    if (VOID.has(name) || /\/\s*$/.test(m[3])) continue;
-    stack.push({ name, style: tagStyle(name, m[3]) });
+    if (VOID.has(name) || /\/\s*$/.test(m[4])) continue;
+    stack.push({ name, style: tagStyle(name, m[4]) });
   }
   // One line: whitespace collapsed, none at the ends.
   const joined = [];

@@ -419,7 +419,7 @@ const handlers = {
     // the page's own site counts.
     const page = contentUrl(sender);
     const { resumePdf, cv, answers, ...rest } = await profileForUrl(sameSite(url, page) ? url : page, sender.tab?.id);
-    return rest;
+    return plainView(rest);
   },
   // The profile a job uses, chosen on OpenApply's pages (the side panel's or job page's switcher).
   // From the side panel of Autopilot's tab (or a parked job's tab), the queue item's profile changes
@@ -482,9 +482,12 @@ const handlers = {
     // coverLetterStale: the letter was written for another profile than the job's now.
     if (letterForOtherProfile(art, profile, { evenEdited: true })) art = { ...art, coverLetterStale: true };
     if (!art.tailoredText) return art;
-    // A tailored resume from before docs: its doc is read from its text once (literal, as it was
-    // written), so the editor can open it. Its PDF stays as it is.
-    if (!art.tailoredDoc) art = await saveJobArtifacts(url, { tailoredDoc: literalDoc(docFromText(art.tailoredText)) });
+    // A tailored resume with no doc: read from its text once, so the editor can open it. Text written
+    // with formatting marks (tailoredMarks) keeps them; older or whole-text resumes stay literal.
+    if (!art.tailoredDoc) {
+      const read = docFromText(art.tailoredText);
+      art = await saveJobArtifacts(url, { tailoredDoc: art.tailoredMarks ? read : literalDoc(read) });
+    }
     const made = art.tailoredMode || "resume";
     if (tailoredOutdated(art, profile, settings)) return { ...art, tailoredStale: true };
     if (made === "cv") return art; // its header is part of cvHash
@@ -508,7 +511,7 @@ const handlers = {
       const tailoredText = withResumeHead(art.tailoredText, head);
       if (tailoredText !== art.tailoredText) {
         const font = await resumeFont(profile);
-        const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font });
+        const pdf = resumeToPdf(tailoredText, { title: await resumeTitle(profile), font, marks: !!art.tailoredMarks });
         art = await saveJobArtifacts(url, { tailoredText, tailoredPdf: bytesToBase64(pdf), tailoredFont: font, tailoredFrom: resumeHash(profile) });
       }
     }
@@ -532,6 +535,7 @@ const handlers = {
         tailoredFrom: resumeHash(profile),
         tailoredBody: resumeBodyHash(profile),
         tailoredEdited: true,
+        tailoredMarks: true,
       });
       return saveJobArtifacts(url, patch);
     }
@@ -539,10 +543,24 @@ const handlers = {
       const profile = await profileForUrl(url, tabOf(msg, sender));
       const font = await resumeFont(profile);
       if (patch.tailoredText !== undefined) {
-        // Plain text edited by hand: drawn from the text, and its doc is read from it again when needed.
-        patch.tailoredDoc = null;
-        patch.tailoredTemplate = null;
-        patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle(profile), font }));
+        // Text edited by hand (the side panel's box). A resume written with formatting marks stays
+        // one: its doc is read from the text with the marks, in its template. Older or whole-text
+        // resumes are literal text, drawn as written.
+        const art = await getJobArtifacts(url);
+        if (art.tailoredMarks) {
+          const doc = docFromText(patch.tailoredText);
+          const template = art.tailoredTemplate || (await templateFor(profile));
+          const size = art.tailoredSize ?? null;
+          const docFont = fontFor(profile, template);
+          await fontsFor(template, docFont);
+          patch.tailoredDoc = doc;
+          patch.tailoredTemplate = template;
+          patch.tailoredPdf = bytesToBase64(renderResume(doc, { template, font: docFont, size, fit: size == null, title: await resumeTitle(profile) }).bytes);
+        } else {
+          patch.tailoredDoc = null;
+          patch.tailoredTemplate = null;
+          patch.tailoredPdf = bytesToBase64(resumeToPdf(patch.tailoredText, { title: await resumeTitle(profile), font, marks: false }));
+        }
         patch.tailoredFont = font;
         patch.tailoredFrom = resumeHash(profile); // edited against the resume as it is now
         patch.tailoredBody = resumeBodyHash(profile);
@@ -692,7 +710,7 @@ const handlers = {
       const font = await resumeFont(profile);
       // (A resume drawn from a doc keeps its template's font.)
       if (!art.tailoredTemplate && art.tailoredText && (art.tailoredFont || "helvetica") !== font) {
-        const tailoredPdf = bytesToBase64(resumeToPdf(art.tailoredText, { title: await resumeTitle(profile), font }));
+        const tailoredPdf = bytesToBase64(resumeToPdf(art.tailoredText, { title: await resumeTitle(profile), font, marks: !!art.tailoredMarks }));
         await saveJobArtifacts(url, { tailoredPdf, tailoredFont: font });
         return { name, base64: tailoredPdf, tailored: true };
       }
@@ -703,12 +721,13 @@ const handlers = {
     // The user's own PDF: chosen ("Upload my own PDF instead"), or the profile has characters our fonts can't draw.
     if (uploaded && unrenderableProfile(profile)) return { ...uploaded, note: OWN_PDF_NOTE };
     if (uploaded && profile.ownPdf) return { ...uploaded, ...note };
-    const built = await builtResume(profile);
+    // A build that fails (a font that can't load) never leaves the form without a resume.
+    const built = await builtResume(profile).catch((e) => (console.warn("OpenApply: built resume failed", e), null));
     if (built) return { name, base64: built.base64, tailored: false, ...note };
     // A resume kept only as pasted text: the uploaded PDF, else that text drawn.
     if (uploaded) return { ...uploaded, ...note };
     if (profile.resumeText) {
-      return { name, base64: bytesToBase64(resumeToPdf(profile.resumeText, { font: await resumeFont(profile) })), tailored: false, ...note };
+      return { name, base64: bytesToBase64(resumeToPdf(profile.resumeText, { font: await resumeFont(profile), marks: hasResumeEntries(profile) })), tailored: false, ...note };
     }
     return null;
   },
@@ -1889,10 +1908,11 @@ async function tailorJob(url, job, tabId) {
   if (doc) tailoredText = docToText(doc);
   const docFont = doc ? fontFor(profile, template) : null;
   if (doc) await fontsFor(template, docFont);
-  const pdf = doc ? renderResume(doc, { template, size, fit: size == null, title, font: docFont }).bytes : resumeToPdf(tailoredText, { title, font });
+  const pdf = doc ? renderResume(doc, { template, size, fit: size == null, title, font: docFont }).bytes : resumeToPdf(tailoredText, { title, font, marks: false });
   return saveJobArtifacts(url, {
     tailoredText,
     tailoredDoc: doc,
+    tailoredMarks: !!doc,
     tailoredTemplate: template,
     tailoredSize: doc ? size : null,
     tailoredNotes: notes,
@@ -2048,12 +2068,25 @@ async function templateFor(view) {
  * IndexedDB under the profile until what it's drawn from changes. null for a resume kept only as
  * pasted text (no entries) and for a profile that uploads its own PDF.
  */
+// Entries to build a resume from (skills alone are not a resume: that PDF was never read).
+const hasResumeEntries = (v) => ["education", "experience", "projects", "other"].some((k) => v[k]?.length);
+
+// A profile for a job site: bullets, items and the summary as plain text (formatting is for PDFs).
+function plainView(view) {
+  const out = { ...view };
+  for (const k of ["education", "experience", "projects"]) if (Array.isArray(out[k])) out[k] = out[k].map((e) => ({ ...e, bullets: (e.bullets || []).map(stripMarks) }));
+  if (Array.isArray(out.other)) out.other = out.other.map((s) => ({ ...s, items: (s.items || []).map(stripMarks) }));
+  if (out.summary) out.summary = stripMarks(out.summary);
+  if (out.resumeText && hasResumeEntries(view)) out.resumeText = out.resumeText.split("\n").map(stripMarks).join("\n");
+  return out;
+}
+
 export async function builtResume(view) {
-  if (view.ownPdf || !hasStructuredResume(view)) return null;
+  if (view.ownPdf || !hasResumeEntries(view)) return null;
   const template = await templateFor(view);
   const doc = resumeDoc(view);
   const font = fontFor(view, template);
-  const hash = await sha1(JSON.stringify([RENDER_VERSION, docToText(doc), doc.header.contact, template, font, view.resumeSize ?? "fit", view.firstName, view.lastName]));
+  const hash = await sha1(JSON.stringify([RENDER_VERSION, doc, template, font, view.resumeSize ?? "fit"]));
   const key = "profile:" + view.profileId;
   const cached = await getBuiltPdf(key).catch(() => null);
   if (cached?.hash === hash) return cached;

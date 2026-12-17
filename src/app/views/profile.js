@@ -17,6 +17,7 @@ import { modelChoices } from "../../lib/models.js";
 import { siteKey } from "../../lib/vault.js";
 import { unrenderableChars } from "../../lib/pdf.js";
 import { openEditor } from "../editor/editor.js";
+import { stripMarks, editableBullets, bulletsFromEditable } from "../../lib/marks.js";
 
 const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
@@ -370,7 +371,7 @@ function entriesCard(ctx, title, key, summary, fields) {
               h("strong", {}, main || "Untitled"),
               sub ? h("div", {}, sub) : null,
               h("div", { class: "muted small" }, [dates, extra].filter(Boolean).join(" · ")),
-              e.bullets?.length ? h("ul", { class: "bullets" }, e.bullets.map((b) => h("li", {}, b))) : null,
+              e.bullets?.length ? h("ul", { class: "bullets" }, e.bullets.map((b) => h("li", {}, stripMarks(b)))) : null,
               ownWording(ctx, e, own)
             ),
             h("div", { class: "entry-actions" },
@@ -516,7 +517,7 @@ function editEntry(ctx, key, title, fields, index) {
   const inputs = {};
   const body = h("div", { class: "form-grid" },
     fields.map(([k, label, kind]) => {
-      inputs[k] = kind === "lines" ? h("textarea", { rows: 6, value: (cur[k] || []).join("\n") }) : h("input", { value: cur[k] || "" });
+      inputs[k] = kind === "lines" ? h("textarea", { rows: 6, value: editableBullets(cur[k] || []).join("\n") }) : h("input", { value: cur[k] || "" });
       return field(label, inputs[k], kind === "lines" ? "full" : "");
     })
   );
@@ -543,7 +544,7 @@ function editEntry(ctx, key, title, fields, index) {
       onClick: async () => {
         // The entry keeps its id, so the edit changes it in the history instead of adding a copy.
         const entry = cur.id ? { id: cur.id } : {};
-        for (const [k, , kind] of fields) entry[k] = kind === "lines" ? inputs[k].value.split("\n").map((s) => s.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) : inputs[k].value.trim();
+        for (const [k, , kind] of fields) entry[k] = kind === "lines" ? bulletsFromEditable(inputs[k].value.split("\n").map((s) => s.replace(/^[-•*]\s*/, "").trim()).filter(Boolean), cur[k] || []) : inputs[k].value.trim();
         const list = [...(store.profile[key] || [])];
         if (index == null) list.unshift(entry);
         else list[index] = entry;
@@ -605,14 +606,14 @@ function otherCard(ctx) {
   const other = store.profile.other || [];
   return h("div", { class: "card" },
     cardHead("Other sections", () => {
-      const ta = h("textarea", { rows: 12, value: other.map((s) => `${s.heading}\n${s.items.map((i) => "- " + i).join("\n")}`).join("\n\n") });
+      const ta = h("textarea", { rows: 12, value: other.map((s) => `${s.heading}\n${editableBullets(s.items).map((i) => "- " + i).join("\n")}`).join("\n\n") });
       modal("Edit other sections", h("div", {}, h("p", { class: "muted small" }, "One section per block: a heading line, then bullet lines starting with \"-\"."), ta), [
         { label: "Cancel" },
         {
           label: "Save",
           primary: true,
           onClick: async () => {
-            const secs = ta.value.split(/\n\s*\n/).map((b) => b.split("\n").filter(Boolean)).filter((b) => b.length).map(([heading, ...items]) => ({ heading: heading.trim(), items: items.map((i) => i.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) }));
+            const secs = ta.value.split(/\n\s*\n/).map((b) => b.split("\n").filter(Boolean)).filter((b) => b.length).map(([heading, ...items]) => ({ heading: heading.trim(), items: bulletsFromEditable(items.map((i) => i.replace(/^[-•*]\s*/, "").trim()).filter(Boolean), other.flatMap((o) => o.items || [])) }));
             await updateProfile({ other: keepSectionIds(other, secs) });
             ctx.refresh();
           },
@@ -623,9 +624,9 @@ function otherCard(ctx) {
       // With more than one profile each section can move, leave this profile, or go everywhere.
       ? h("ul", { class: "entries" }, other.map((s, i) =>
           h("li", {},
-            h("div", { class: "grow" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((x) => h("li", {}, x)))),
+            h("div", { class: "grow" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((x) => h("li", {}, stripMarks(x))))),
             h("div", { class: "entry-actions" }, moveButtons(ctx, "other", other, i, s.heading), s.id ? entryMenu(ctx, "other", s, s.heading) : null))))
-      : other.map((s) => h("div", { class: "skill-group" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((i) => h("li", {}, i))))),
+      : other.map((s) => h("div", { class: "skill-group" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((i) => h("li", {}, stripMarks(i)))))),
     notHere(ctx, "other", (e) => e.heading)
   );
 }

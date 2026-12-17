@@ -63,6 +63,7 @@ export function historyFacts(base = {}) {
   let edu = null;
   let best = -Infinity;
   for (const e of arr(base.education)) {
+    if (!String(e?.school || "").trim()) continue; // a school just added, still blank
     const r = endRank(e?.end);
     if (!edu || r > best) [edu, best] = [e, r];
   }

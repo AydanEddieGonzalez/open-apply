@@ -115,6 +115,18 @@ export function escapeMarks(s = "") {
 
 export const stripMarks = (s = "") => parseMarks(s).map((r) => r.text).join("");
 
+const formatted = (s) => parseMarks(s).some((r) => r.bold || r.italic || r.underline || r.href);
+
+// Bullets for a plain text box (the Career hub): plain ones as written, formatted ones in marks.
+export const editableBullets = (list = []) => list.map((b) => (formatted(b) ? b : stripMarks(b)));
+
+// Lines from that box back to bullets: a formatted bullet left as it was keeps its formatting;
+// anything typed is literal (a star or underscore is never formatting).
+export function bulletsFromEditable(lines = [], originals = []) {
+  const keep = new Set(originals.filter(formatted));
+  return lines.map((l) => (keep.has(l) ? l : escapeMarks(l)));
+}
+
 // Runs back to marks: styles open and close like a stack, so nesting comes out as **a *b* c**.
 export function toMarks(runs = []) {
   let out = "";
