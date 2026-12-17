@@ -100,3 +100,9 @@ test("default template follows the resume's font", () => {
   assert.equal(resumeTemplate("nope").id, "modern");
   assert.equal(resumeTemplate("jakes").look.font, "cmu");
 });
+
+test("skills lines are plain text: no marks read in them", async () => {
+  const doc = resumeDoc({ ...SAMPLE, skills: [{ label: "Python", items: ["__init__", "*args"] }] });
+  const out = renderResume(doc, { template: "modern" });
+  assert.match(norm(await pdfText(bytesToBase64(out.bytes))), /python: __init__, \*args/);
+});

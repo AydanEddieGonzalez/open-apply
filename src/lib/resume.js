@@ -3,6 +3,7 @@
 // PDF writer renders. Users never have to write this format themselves.
 
 import { resumeDoc, docToText } from "./resume-doc.js";
+import { escapeMarks } from "./marks.js";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -108,21 +109,23 @@ export function cleanTailoredResume(out, masterText = "") {
 export function sectionsFromParsed(parsed = {}) {
   const arr = (x) => (Array.isArray(x) ? x : []);
   const bullets = (x) => arr(x).map(String).filter((s) => s.trim());
+  // A read resume's text is literal: a "*" or "__" in it never turns into formatting.
+  const lines = (x) => bullets(x).map(escapeMarks);
   return {
     education: arr(parsed.education).map((e) => ({
-      school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: bullets(e.bullets),
+      school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: lines(e.bullets),
     })),
     experience: arr(parsed.experience).map((e) => ({
-      title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+      title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: lines(e.bullets),
     })),
     projects: arr(parsed.projects).map((e) => ({
-      name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+      name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: lines(e.bullets),
     })),
     skills: arr(parsed.skills)
       .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
       .filter((g) => g.items.length),
     other: arr(parsed.other)
-      .map((s) => ({ heading: s.heading || "", items: bullets(s.items) }))
+      .map((s) => ({ heading: s.heading || "", items: lines(s.items) }))
       .filter((s) => s.heading && s.items.length),
   };
 }

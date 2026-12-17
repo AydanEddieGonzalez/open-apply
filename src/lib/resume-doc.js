@@ -55,7 +55,7 @@ export function resumeDoc(view = {}) {
   (view.other || []).forEach((s, i) => {
     if (!s.heading || !s.items?.length) return;
     const key = `other:${i}`;
-    byKey[key] = { key, title: s.heading, items: s.items.map((b) => String(b).trim()).filter(Boolean), bulleted: true };
+    byKey[key] = { key, title: s.heading, ...(s.id ? { entryId: s.id } : {}), items: s.items.map((b) => String(b).trim()).filter(Boolean), bulleted: true };
     others.push(key);
   });
   const hidden = new Set(view.hiddenSections || []);

@@ -1577,7 +1577,9 @@ test("profiles: a content script gets the job's profile", async () => {
   const view = await send({ type: "getProfile" }, pageOf(url));
   assert.deepEqual(view.experience.map((e) => e.title), ["Data Intern"]);
   assert.ok(!("resumePdf" in view) && !("cv" in view) && !("answers" in view));
-  assert.equal((await send({ type: "getResumeFile", url }, pageOf(url))).base64, "RFM=", "DS's own resume");
+  const own = Buffer.from((await send({ type: "getResumeFile", url }, pageOf(url))).base64, "base64").toString("latin1");
+  assert.match(own, /Data Intern/, "DS's resume, built from DS's entries");
+  assert.doesNotMatch(own, /Product Intern/);
   // Extension pages: by profileId, else by url, else the active profile.
   assert.equal((await send({ type: "getProfile", profileId: "ds" }, extSender)).profileName, "DS");
   assert.equal((await send({ type: "getProfile", url }, extSender)).profileName, "DS");
@@ -1763,7 +1765,7 @@ test("profiles: a tailored resume from another profile isn't attached; the job's
   await send({ type: "setJobProfile", url, profileId: "ds" }, extSender);
   const file = await send({ type: "getResumeFile", url }, pageOf(url));
   assert.equal(file.tailored, false);
-  assert.equal(file.base64, "RFM=", "DS's own resume");
+  assert.match(Buffer.from(file.base64, "base64").toString("latin1"), /Data Intern/, "DS's resume, built from DS's entries");
   assert.match(file.note, /another profile/);
   assert.equal((await send({ type: "getArtifacts", url }, pageOf(url))).tailoredStale, true);
   // A tailored resume the user edited by hand stays theirs.
@@ -1847,4 +1849,52 @@ test("profiles: a content script's getProfile uses its jobUrl on the same site o
   assert.equal((await send({ type: "getProfile", url: "http://career4.successfactors.com/x" }, pageOf(page))).profileName, "Product", "not https: ignored");
   const view = await send({ type: "getProfile", url: job }, pageOf(page));
   assert.ok(!("resumePdf" in view) && !("cv" in view) && !("answers" in view));
+});
+
+// ---------- Tailored resumes as docs ----------
+const pdfLatin = (b64) => Buffer.from(b64, "base64").toString("latin1");
+
+test("resume-mode tailoring keeps a doc: the profile's entries, new bullets only", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  captureReply(JSON.stringify({ entries: [{ id: "exp:0", bullets: ["Built a ranking model in PyTorch", "Wrote Python data pipelines"] }], notes: [] }));
+  const art = await send({ type: "tailor", url: "https://jobs.lever.co/acme/d1", job: { title: "ML Intern", company: "Acme", description: "PyTorch" } });
+  const exp = art.tailoredDoc.sections.find((s) => s.key === "experience").entries;
+  assert.deepEqual(exp.map((e) => [e.fields.title, e.fields.company]), [["ML Intern", "IPick"], ["Tutor", "Kumon"]]);
+  assert.deepEqual(exp[0].bullets, ["Built a ranking model in PyTorch", "Wrote Python data pipelines"]);
+  assert.ok(art.tailoredTemplate);
+  assert.equal(art.tailoredSize, null);
+  assert.match(art.tailoredText, /- Built a ranking model in PyTorch/);
+});
+
+test("an edited tailored doc is saved as the user's: text and PDF follow it, a template change doesn't redraw it", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  const url = "https://jobs.lever.co/acme/d2";
+  captureReply(JSON.stringify({ entries: [{ id: "exp:0", bullets: ["Built a ranking model in PyTorch", "Wrote Python data pipelines"] }], notes: [] }));
+  const art = await send({ type: "tailor", url, job: { title: "ML Intern", company: "Acme", description: "PyTorch" } });
+  const doc = structuredClone(art.tailoredDoc);
+  doc.sections.find((s) => s.key === "experience").entries[0].bullets[0] = "Shipped a **ranking** model to 2M users";
+  const saved = await send({ type: "saveArtifacts", url, patch: { tailoredDoc: doc } });
+  assert.equal(saved.tailoredEdited, true);
+  assert.match(saved.tailoredText, /- Shipped a \*\*ranking\*\* model to 2M users/);
+  assert.match(pdfLatin(saved.tailoredPdf), /Shipped a/);
+  store.profiles.list[0].template = "jakes";
+  const file = await send({ type: "getResumeFile", url });
+  assert.equal(file.base64, saved.tailoredPdf);
+});
+
+test("an older tailored resume (text only) gains a doc when read; its PDF stays", async () => {
+  store.settings = SETTINGS;
+  store.profile = await withResumeText(structured());
+  const url = "https://jobs.lever.co/acme/d3";
+  const text = "Ann Lee\nann@example.com | 555-0100\n## Experience\n### ML Intern | IPick | 2025 - Present\n- Used C++ and __init__";
+  await send({ type: "saveArtifacts", url, patch: { tailoredText: text } });
+  const key = artKey(url);
+  const pdf = store[key].tailoredPdf;
+  delete store[key].tailoredDoc;
+  const art = await send({ type: "getArtifacts", url });
+  assert.ok(art.tailoredDoc);
+  assert.deepEqual(art.tailoredDoc.sections[0].entries[0].bullets, ["Used C++ and \\_\\_init\\_\\_"]);
+  assert.equal(store[key].tailoredPdf, pdf);
 });

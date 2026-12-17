@@ -3,7 +3,8 @@
 import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
 import { LETTER_DEFAULTS } from "./letter-templates.js";
 import { withCurrentModels } from "./models.js";
-import { KINDS, profileView, applyViewEdit, migrateToProfiles, mergeResumeIntoHistory, newId } from "./profiles.js";
+import { KINDS, profileView, applyViewEdit, migrateToProfiles, mergeResumeIntoHistory, newId, escapeHistoryMarks } from "./profiles.js";
+import { unrenderableChars } from "./pdf.js";
 
 export const DEFAULT_SETTINGS = {
   provider: "anthropic", // anthropic | openai | gemini
@@ -235,7 +236,7 @@ function normProfile(p) {
 function normProfiles(profiles) {
   const list = (profiles?.list || []).map(normProfile);
   const active = list.some((p) => p.id === profiles?.active) ? profiles.active : list[0]?.id;
-  return { active, list };
+  return profiles?.marksVersion ? { marksVersion: profiles.marksVersion, active, list } : { active, list };
 }
 
 // The profile with this id, else the active one.
@@ -273,7 +274,10 @@ async function readState({ docs = false } = {}) {
 // getDocuments first: its own older migration reads the old profile's resumePdf.
 async function ensureProfiles() {
   const { profiles } = await chrome.storage.local.get("profiles");
-  if (profiles?.list?.length) return;
+  if (profiles?.list?.length) {
+    if (profiles.marksVersion !== MARKS_VERSION) await ensureMarks();
+    return;
+  }
   await getDocuments();
   const settings = await getSettings();
   await withLock("profile", async () => {
@@ -281,7 +285,36 @@ async function ensureProfiles() {
     if (again) return; // migrated meanwhile
     const old = { ...(stored || {}), preferences: { ...structuredClone(DEFAULT_PROFILE.preferences), ...(stored?.preferences || {}) } };
     const m = migrateToProfiles(old, settings, documents);
-    await chrome.storage.local.set({ profile: m.base, profiles: m.profiles });
+    const done = withMarks(m.base, normProfiles(m.profiles), documents);
+    await chrome.storage.local.set({ profile: done.base, profiles: done.profiles });
+  });
+}
+
+// Resumes became built from entries, with formatting marks (marks.js). Once per profiles object
+// (an import of an older export runs it again for its own entries):
+// - text written before marks existed is made literal, so "*", "__" and "[" print as typed;
+// - a profile whose name or resume our PDF fonts can't draw keeps uploading the user's own PDF;
+// - profiles with entries show the one-time "now built from your profile" note.
+const MARKS_VERSION = 1;
+function withMarks(stored, profiles, documents) {
+  const esc = escapeHistoryMarks(stored || {}, profiles.list);
+  const base = baseOf(esc.base);
+  const list = esc.list.map((p) => {
+    const view = viewOf(base, { ...profiles, list: esc.list }, p, documents);
+    const name = [view.firstName, view.lastName].filter(Boolean).join(" ");
+    const next = { ...p };
+    if (unrenderableChars(name) || unrenderableChars(view.resumeText) > 5) next.ownPdf = true;
+    if (KINDS.some((k) => p.picks?.[k]?.length) && p.builtNoteSeen == null) next.builtNoteSeen = false;
+    return next;
+  });
+  return { base: esc.base, profiles: { marksVersion: MARKS_VERSION, active: profiles.active, list } };
+}
+async function ensureMarks() {
+  await withLock("profile", async () => {
+    const { stored, profiles, documents } = await readState({ docs: true });
+    if (!profiles || profiles.marksVersion === MARKS_VERSION) return;
+    const done = withMarks(stored, profiles, documents);
+    await chrome.storage.local.set({ profile: done.base, profiles: done.profiles });
   });
 }
 
@@ -350,6 +383,8 @@ export async function importData(data, { prepare = (p) => p } = {}) {
 // write of an older copy could undo a change made meanwhile).
 async function writeState(before, { base, profiles }) {
   const out = {};
+  // The migration flag stays with the profiles whoever rebuilt the object.
+  if (profiles && before.profiles?.marksVersion && !profiles.marksVersion) profiles = { marksVersion: before.profiles.marksVersion, ...profiles };
   if (base && !sameJSON(base, before.base)) out.profile = base;
   if (profiles && !sameJSON(profiles, before.profiles)) out.profiles = profiles;
   if (Object.keys(out).length) await chrome.storage.local.set(out);

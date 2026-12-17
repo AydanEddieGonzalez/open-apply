@@ -1098,13 +1098,16 @@ def two_profiles(ctx, sw, ext_id, check, app, base):
     pnl = ctx.new_page()
     pnl.goto(f"chrome-extension://{ext_id}/src/sidepanel/sidepanel.html?tabId={tid}")
     resume_name = lambda: job.eval_on_selector("input[name=resume]", "e => e.files[0]?.name || ''")
+    # The attached PDF's own text: a profile's resume is built from its entries, so its jobs say whose it is.
+    resume_text = lambda: job.eval_on_selector("input[name=resume]", "async e => e.files[0] ? await e.files[0].text() : ''")
+    is_ds = lambda t: "Data Engineer Intern" in t and "Product Analyst Intern" not in t
     status = lambda: pnl.inner_text("#apply-status")
     try:
         pnl.wait_for_selector("#profile-pick:not([hidden])", timeout=10000)
         check(pnl.eval_on_selector("#profile-select", "e => e.value") == "p-ds", "two profiles: the side panel on a Data Science job shows DS")
         pnl.click("#btn-fill")
         pnl.wait_for_selector("#checklist:not([hidden])", timeout=30000)
-        check(resume_name() == "DS_Resume.pdf", f"two profiles: Autofill attaches DS's resume ({resume_name()!r})")
+        check(is_ds(resume_text()), f"two profiles: Autofill attaches DS's resume ({resume_name()!r})")
         check(job.eval_on_selector("input[name=org]", "e => e.value") == "Northwind Traders", "two profiles: Current employer comes from the whole history, though DS leaves that job off")
         # Switch to Product, then Tailor: the prompt holds Product's jobs, not DS's own.
         pnl.select_option("#profile-select", "p-prod")
@@ -1127,7 +1130,7 @@ def two_profiles(ctx, sw, ext_id, check, app, base):
         pnl.wait_for_selector("#readd-resume:not([hidden])", timeout=5000)
         pnl.click("#readd-resume")
         pnl.wait_for_function("() => /another profile/.test(document.getElementById('apply-status').textContent)", timeout=10000)
-        check(resume_name() == "DS_Resume.pdf", f"two profiles: Re-add resume attaches DS's resume, not Product's tailored one ({resume_name()!r}, {status()!r})")
+        check(is_ds(resume_text()), f"two profiles: Re-add resume attaches DS's resume, not Product's tailored one ({resume_name()!r}, {status()!r})")
         cl = pnl.evaluate("(u) => chrome.runtime.sendMessage({ type: 'getCoverLetterFile', url: u })", ds_url + "/apply") or {}
         check(cl.get("ok") and cl.get("data") is None, f"two profiles: Product's cover letter isn't handed out for DS ({str(cl)[:80]})")
         pnl.wait_for_selector("#readd-cover:not([hidden])", timeout=5000)

@@ -787,7 +787,7 @@ function headingOf(e) {
   return { primary: f.title, secondary: f.company, dates, location: f.location, parts: [f.title, f.company].filter(Boolean) };
 }
 
-const LABEL_RE = /^([^:*_[\]]{1,40}):\s+(.+)$/;
+const LABEL_RE = /^([^:]{1,40}):\s+(.+)$/;
 
 function layoutDoc(doc, look, base, font) {
   const m = look.margins;
@@ -922,7 +922,8 @@ function layoutDoc(doc, look, base, font) {
       if (s.bulleted) bullet(it);
       else {
         const label = it.match(LABEL_RE);
-        para(label ? [{ text: W(label[1] + ": "), bold: true }, ...markRuns(label[2])] : markRuns(it));
+        // Skills lines are plain text (they're also what autofill and keyword matching read), never marks.
+        para(label ? [{ text: W(label[1] + ": "), bold: true }, { text: W(label[2]) }] : [{ text: W(it) }]);
       }
     }
   }
@@ -936,6 +937,17 @@ function layoutDoc(doc, look, base, font) {
  * font: one of the template's fonts, instead of its own. Returns { bytes, pages, size }.
  */
 export function renderResume(doc, { template, size = null, fit = true, title = "Resume", font = null } = {}) {
+  const { pages, size: s, family } = fitDoc(doc, { template, size, fit, font });
+  return { bytes: buildPdf(pages, title, family), pages: pages.length, size: s };
+}
+
+/** How a doc lays out in a template, without building the PDF: { pages, size, remaining }. */
+export function resumeDocInfo(doc, opts = {}) {
+  const { pages, size } = fitDoc(doc, opts);
+  return { pages: pages.length, size, remaining: pages.remaining };
+}
+
+function fitDoc(doc, { template, size = null, fit = true, font = null } = {}) {
   const { look } = resumeTemplate(template);
   const family = font || look.font;
   let s = size ?? look.size;
@@ -944,7 +956,7 @@ export function renderResume(doc, { template, size = null, fit = true, title = "
     s = Math.round((s - 0.5) * 2) / 2;
     pages = layoutDoc(doc, look, s, family);
   }
-  return { bytes: buildPdf(pages, title, family), pages: pages.length, size: s };
+  return { pages, size: s, family };
 }
 
 function buildPdf(pages, title, font) {

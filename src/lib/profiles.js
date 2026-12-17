@@ -11,6 +11,7 @@
 
 import { profileToResumeText, hasStructuredResume, sectionsFromParsed, keepOwnSkills } from "./resume.js";
 import { roleMatchers, relevance, userDegreeLevel } from "./jobs.js";
+import { escapeMarks } from "./marks.js";
 
 export const KINDS = ["education", "experience", "projects", "other"];
 
@@ -20,7 +21,10 @@ const EDU_FACTS = ["school", "degree", "major", "gpa", "gradMonth", "gradYear"];
 // View fields that are made from other data: never written back.
 const DERIVED = new Set(["resumeText", "cv", "resumePdf", "profileId", "profileName", "resumeMismatch", ...FACTS]);
 // View fields that belong to the profile, not the base.
-const OWN = new Set(["skills", "preferences", "extraContext", "letter", "template"]);
+// Resume document settings (the editor): summary, section order and hidden sections, a set size
+// (null: fit to one page), a font, uploading the user's own PDF instead, and the one-time "now built" note.
+const RESUME_OWN = ["summary", "sectionOrder", "hiddenSections", "resumeSize", "resumeFont", "ownPdf", "builtNoteSeen"];
+const OWN = new Set(["skills", "preferences", "extraContext", "letter", "template", ...RESUME_OWN]);
 // Contact fields a resume may fill when the base has them empty.
 const BASICS = ["firstName", "lastName", "email", "phone", "city", "state", "country", "linkedin", "github", "website"];
 
@@ -106,6 +110,13 @@ export function profileView(base = {}, profile = {}, { resumePdf = null } = {}) 
   view.extraContext = profile.notes || "";
   view.letter = clone(profile.letter ?? null);
   view.template = profile.template ?? null;
+  view.summary = profile.summary || "";
+  view.sectionOrder = clone(profile.sectionOrder ?? null);
+  view.hiddenSections = clone(arr(profile.hiddenSections));
+  view.resumeSize = profile.resumeSize ?? null;
+  view.resumeFont = profile.resumeFont ?? null; // one of the template's fonts; null: the template's own
+  view.ownPdf = !!profile.ownPdf;
+  view.builtNoteSeen = profile.builtNoteSeen ?? null;
   view.resumePdf = resumePdf;
   // Flat facts come from the whole history, so hiding a job never blanks "Current employer". With no
   // history of a kind, the base's own typed values stay.
@@ -207,7 +218,21 @@ export function applyViewEdit(base, profile, prevView, nextView, { onlyProfile =
   if (changed("extraContext")) p.notes = nextView.extraContext || "";
   if (changed("letter")) p.letter = clone(nextView.letter);
   if (changed("template")) p.template = nextView.template ?? null;
+  for (const k of RESUME_OWN) if (changed(k)) p[k] = clone(nextView[k]);
   return { base: b, profile: p };
+}
+
+/**
+ * Bullets written before formatting existed, made literal: a "*", "__" or "[" in them stays as
+ * typed (escapeMarks). The history's bullets and "other" items, and every profile's own wording.
+ */
+export function escapeHistoryMarks(base = {}, list = []) {
+  const esc = (xs) => arr(xs).map((x) => (typeof x === "string" ? escapeMarks(x) : x));
+  const b = { ...base };
+  for (const kind of ["education", "experience", "projects"]) if (Array.isArray(b[kind])) b[kind] = b[kind].map((e) => ({ ...e, bullets: esc(e.bullets) }));
+  if (Array.isArray(b.other)) b.other = b.other.map((o) => ({ ...o, items: esc(o.items) }));
+  const profiles = list.map((p) => (p.bullets ? { ...p, bullets: Object.fromEntries(Object.entries(p.bullets).map(([id, xs]) => [id, esc(xs)])) } : p));
+  return { base: b, list: profiles };
 }
 
 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
