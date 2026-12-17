@@ -45,7 +45,7 @@ import { escapeMarks, stripMarks } from "./lib/marks.js";
 import { resumeTemplate, defaultTemplateFor } from "./lib/resume-templates.js";
 import { getBuiltPdf, putBuiltPdf } from "./lib/pdf-store.js";
 import { detectResumeFont, fontSignature } from "./lib/fonts.js";
-import { pruneJobArtifacts } from "./lib/storage.js";
+import { pruneJobArtifacts, migrateJobKeys, mergeTrackerDuplicates } from "./lib/storage.js";
 import { resumeHash, resumeBodyHash } from "./lib/fit.js";
 import { cleanTailoredResume, resumeHead, withResumeHead, hasStructuredResume } from "./lib/resume.js";
 import { tailorEntries, lockedDoc, cvEntries, cvDoc, cvHash } from "./lib/tailor.js";
@@ -86,11 +86,20 @@ const CONTENT_FILES = [
   "src/content/content.js",
 ];
 
+// Per-job records and tracker rows saved under an older key of their job (its posting and its form
+// were apart before posting ids) become one, then old records nobody needs go.
+async function tidyJobRecords() {
+  await migrateJobKeys().catch(() => {});
+  const merged = await mergeTrackerDuplicates().catch(() => 0);
+  if (merged) broadcast({ type: "trackerChanged" });
+  await pruneJobArtifacts().catch(() => {});
+}
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   await setupPanels();
   if (details.reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("src/app/app.html#home") });
   removeSensitiveAnswers();
-  pruneJobArtifacts().catch(() => {});
+  tidyJobRecords();
   backfillGuideUsage().catch(() => {});
   resumeInboxCheck();
   resumeJobAlerts();
@@ -98,7 +107,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 chrome.runtime.onStartup.addListener(() => {
   setupPanels();
   removeSensitiveAnswers();
-  pruneJobArtifacts().catch(() => {});
+  tidyJobRecords();
   resumeInboxCheck();
   resumeJobAlerts();
 });

@@ -1,6 +1,6 @@
 // Thin wrappers over chrome.storage.local. Everything stays on the user's machine.
 
-import { STAGES, normalizeStatus, withHistory } from "./tracker.js";
+import { STAGES, normalizeStatus, withHistory, postingId, mergeDuplicateApps } from "./tracker.js";
 import { LETTER_DEFAULTS } from "./letter-templates.js";
 import { withCurrentModels } from "./models.js";
 import { KINDS, profileView, applyViewEdit, migrateToProfiles, mergeResumeIntoHistory, newId, escapeHistoryMarks } from "./profiles.js";
@@ -367,7 +367,8 @@ export async function exportData() {
 // prepare(old): the page's clean-up of an older export's flat profile (syncDerived).
 export async function importData(data, { prepare = (p) => p } = {}) {
   if (!data || typeof data !== "object") throw new Error("That file isn't an OpenApply export.");
-  if (Array.isArray(data.tracker)) await chrome.storage.local.set({ tracker: data.tracker });
+  // An export from before posting ids may hold one job as several rows: they become one here.
+  if (Array.isArray(data.tracker)) await chrome.storage.local.set({ tracker: mergeDuplicateApps(data.tracker, jobKey) || data.tracker });
   if (Array.isArray(data.documents)) await chrome.storage.local.set({ documents: data.documents });
   else if (data.profile?.resumePdf?.base64) {
     const docs = (await getDocuments()).map((d) => (d.kind === "resume" ? { ...d, isDefault: false } : d));
@@ -561,24 +562,65 @@ export async function deleteHistoryEntry(kind, id) {
 // ---- Per-job artifacts (tailored resume, cover letter), keyed by job key ----
 
 // Query params that identify the job itself (everything else, like utm_*, is dropped).
-const JOB_PARAMS = ["gh_jid", "jobid", "job_id", "jid", "jk", "pid", "posting_id", "req", "reqid", "requisitionid"];
+// "job" (Taleo's jobdetail.ftl?job=) and "id" (many careers pages) were missing, so every job on such
+// a page shared one key, and one job's fit score and tailored resume showed for another.
+const JOB_PARAMS = ["gh_jid", "jobid", "job_id", "jid", "jk", "pid", "posting_id", "req", "reqid", "requisitionid", "job", "id", "req_id", "job_req_id"];
 
-// One job can be reached at several addresses: Greenhouse serves the same board from boards. and
-// job-boards. (and redirects between them), and Workday adds a locale ("/en-US/") to some links but
-// not others. Each such pair gets one key, so the tracker row saved from one address is the row a
-// submit on the other moves.
+// One job, one key, whichever of its addresses a page is at: the posting, its form, a later step,
+// boards. or job-boards. on Greenhouse, Workday's /job/<place>/ or /details/ links, an embed on the
+// company's own site. Where the address shows the posting's own id on its site (postingId), the key
+// is built from that id; otherwise from the address (host, path without /apply, and id params).
+// Everything kept per job (fit score, tailored resume, letter, tracker row) goes by this key.
 export function jobKey(url) {
-  return keyOf(url, true);
+  return keyOf(url, true, true);
+}
+
+// The key before posting ids (Dec 2026): records saved under it are still read, and moved on save.
+export function pathJobKey(url) {
+  return keyOf(url, true, false);
 }
 
 // The key before hosts and locales were merged. Records saved under it are still read.
 function legacyJobKey(url) {
-  return keyOf(url, false);
+  return keyOf(url, false, false);
 }
 
-function keyOf(url, merge) {
+// The keys a job's record may be saved under, newest first.
+function jobKeys(url) {
+  return [...new Set([jobKey(url), pathJobKey(url), legacyJobKey(url)])].map((k) => "job:" + k);
+}
+
+// Keys built from a posting id use the job site's bare domain, which no job page is ever at, so a
+// key read back as an address ("https://" + key) gives the same key.
+const ID_KEY_HOST_RE = /^(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|smartrecruiters\.com|workable\.com)$/;
+const SR_FORM_RE = /^\/oneclick-ui\/company\/[^/]+\/publication\/([0-9a-f-]{36})/i;
+
+// postingId's ids as keys. Amazon, Microsoft, Google, and SuccessFactors keep their own keys below.
+function idKey(u) {
+  const host = u.hostname.toLowerCase();
+  if (ID_KEY_HOST_RE.test(host)) return host + u.pathname.replace(/\/$/, "");
+  // SmartRecruiters' form (and its /screening step) shows only its publication's id. The adapter
+  // gives the posting's address when the tab came from it (its jobUrl), so this is the fallback.
+  const sr = host === "jobs.smartrecruiters.com" && u.pathname.match(SR_FORM_RE)?.[1];
+  if (sr) return "smartrecruiters.com/publication/" + sr.toLowerCase();
+  const id = postingId(u.href);
+  const [site, a, b] = id.split(":");
+  if (site === "gh") return "greenhouse.io/jobs/" + a;
+  if (site === "lever") return "lever.co/" + a;
+  if (site === "ashby") return "ashbyhq.com/" + a;
+  if (site === "wd") return `myworkdayjobs.com/${a}/${b}`;
+  if (site === "sr") return "smartrecruiters.com/" + a;
+  if (site === "workable") return "workable.com/j/" + a;
+  if (site === "icims") return `${a}/jobs/${b}`;
+  if (site === "oracle") return `${a}/hcmUI/CandidateExperience/job/${b}`;
+  return "";
+}
+
+function keyOf(url, merge, byId) {
   try {
     const u = new URL(url);
+    const id = byId && idKey(u);
+    if (id) return id;
     const params = new Map([...u.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
     const host = merge ? u.host.replace(/^job-boards\.((eu\.)?greenhouse\.io)$/, "boards.$1") : u.host;
     // Greenhouse embeds (/embed/job_app?for=acme&token=123) are the same job as /acme/jobs/123.
@@ -613,56 +655,141 @@ function keyOf(url, merge) {
   }
 }
 
-// The record under the current key, or the one saved under the old key before hosts were merged.
+// One job's records saved under different keys (its posting and its form before posting ids, or
+// before hosts were merged) as one: the newest record's fields win, and the others fill what it lacks
+// (a fit score saved on the posting, a tailored resume made on the form). pageUrl stays the first one.
+export function mergeJobRecords(records) {
+  const list = records.filter(Boolean);
+  if (list.length <= 1) return list[0] || {};
+  const byTime = [...list].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+  const merged = Object.assign({}, ...byTime);
+  const pageUrl = list.map((r) => r.pageUrl).find(Boolean);
+  if (pageUrl) merged.pageUrl = pageUrl;
+  const job = mergeJobInfo(byTime.map((r) => r.job));
+  if (job) merged.job = job;
+  return merged;
+}
+
+// The scraped job info field by field, like background's mergeJob: a form page's empty description
+// never wipes the posting's (tailoring and the fit score need it). Non-empty values win, newer over
+// older, the longest description is kept, and what the job site's API said (fromApi) wins over pages.
+function mergeJobInfo(jobs) {
+  const list = jobs.filter((j) => j && typeof j === "object");
+  if (list.length <= 1) return list[0] || null;
+  const out = {};
+  for (const j of list) {
+    for (const [k, v] of Object.entries(j)) {
+      if (!v) continue;
+      if (k === "description" && String(v).length <= String(out.description || "").length) continue;
+      out[k] = v;
+    }
+  }
+  const api = list.filter((j) => j.fromApi).pop();
+  if (api) for (const k of ["title", "company", "location", "description"]) if (api[k]) out[k] = api[k];
+  return out;
+}
+
+// The job's record: the one under its key, merged with any saved under its older keys.
 async function readArtifacts(url) {
-  const key = "job:" + jobKey(url);
-  const old = "job:" + legacyJobKey(url);
-  const res = await chrome.storage.local.get(old === key ? key : [key, old]);
-  return res[key] || res[old] || {};
+  const keys = jobKeys(url);
+  const res = await chrome.storage.local.get(keys.length === 1 ? keys[0] : keys);
+  return mergeJobRecords(keys.map((k) => res[k]));
 }
 
 export async function getJobArtifacts(url) {
   return readArtifacts(url);
 }
 
-// A record found under the old key moves to the new one, and the old key is removed (otherwise
+// A record found under an old key moves to the new one, and the old keys are removed (otherwise
 // lists of every record, like Documents' "Tailored for jobs", show the job twice).
+// pageUrl: the first real address the job was saved from (its posting, usually). The key itself
+// may not be one (greenhouse.io/jobs/123), so Documents' "Open job posting" uses this.
 export function saveJobArtifacts(url, patch) {
-  const key = "job:" + jobKey(url);
-  const old = "job:" + legacyJobKey(url);
+  const [key, ...old] = jobKeys(url);
   return withLock(key, async () => {
     const current = await readArtifacts(url);
     const next = { ...current, ...patch, updatedAt: Date.now() };
+    if (!next.pageUrl && isPageUrl(url)) next.pageUrl = url;
     await chrome.storage.local.set({ [key]: next });
-    if (old !== key) await chrome.storage.local.remove(old);
+    if (old.length) await chrome.storage.local.remove(old);
     return next;
   });
 }
 
-// Every per-job record, as { "job:<key>": artifacts }. Reads only those keys: a plain get(null)
-// would also load the multi-megabyte jobs cache. getKeys() needs Chrome 130; older versions read everything.
-// A job saved under both its old and new key (moved before old keys were removed) is listed once,
-// under the new key, which is the record getJobArtifacts reads. The leftover old copy is removed.
-export async function getAllJobArtifacts() {
+// An address a person can open (not a key read back as one).
+function isPageUrl(url) {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) && !ID_KEY_HOST_RE.test(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+async function readAllJobRecords() {
   const area = chrome.storage.local;
-  let records;
   if (typeof area.getKeys !== "function") {
     const all = await area.get(null);
-    records = Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("job:")));
-  } else {
-    const keys = (await area.getKeys()).filter((k) => k.startsWith("job:"));
-    records = keys.length ? await area.get(keys) : {};
+    return Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("job:")));
   }
-  const out = {};
-  const leftovers = [];
-  for (const [k, v] of Object.entries(records)) {
+  const keys = (await area.getKeys()).filter((k) => k.startsWith("job:"));
+  return keys.length ? area.get(keys) : {};
+}
+
+// Stored keys by the key their job has now: { "job:<key>": ["job:<stored key>", ...] }.
+function groupJobRecords(records) {
+  const groups = new Map();
+  for (const k of Object.keys(records)) {
     const key = "job:" + jobKey("https://" + k.slice(4));
-    if (key === k) out[k] = v;
-    else if (key in records) leftovers.push(k);
-    else out[key] = out[key] || v;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(k);
   }
-  if (leftovers.length) await area.remove(leftovers).catch(() => {});
+  return groups;
+}
+
+// Every per-job record, as { "job:<key>": artifacts }. Reads only those keys: a plain get(null)
+// would also load the multi-megabyte jobs cache. getKeys() needs Chrome 130; older versions read everything.
+// A job saved under several keys (old ones from before hosts were merged or posting ids were used)
+// is listed once, under its key now, merged the way getJobArtifacts reads it.
+export async function getAllJobArtifacts() {
+  const records = await readAllJobRecords();
+  const out = {};
+  for (const [key, stored] of groupJobRecords(records)) out[key] = mergeJobRecords(stored.map((k) => records[k]));
   return out;
+}
+
+// On install and startup: records saved under old keys move to the key their job has now, merged
+// (a posting's record and its form's become one), each under its own lock. Their old key, read back
+// as an address, becomes pageUrl when they had none. Returns how many records moved.
+export async function migrateJobKeys() {
+  const area = chrome.storage.local;
+  let moved = 0;
+  for (const [key, stored] of groupJobRecords(await readAllJobRecords())) {
+    if (stored.length === 1 && stored[0] === key) continue;
+    await withLock(key, async () => {
+      const keys = [...new Set([key, ...stored])];
+      const res = await area.get(keys);
+      const recs = keys.filter((k) => res[k]).map((k) => (res[k].pageUrl || k === key ? res[k] : { ...res[k], pageUrl: "https://" + k.slice(4) }));
+      if (!recs.length) return;
+      await area.set({ [key]: mergeJobRecords(recs) });
+      const old = keys.filter((k) => k !== key && res[k]);
+      if (old.length) await area.remove(old);
+      moved += old.length;
+    });
+  }
+  return moved;
+}
+
+// Tracker rows that turn out to be one job under the key it has now (its posting saved, its form
+// filled, and its last step submitted, each under its own address before) become one row.
+export function mergeTrackerDuplicates() {
+  return withLock("tracker", async () => {
+    const merged = mergeDuplicateApps(await getTracker(), jobKey);
+    if (!merged) return 0;
+    const { tracker } = await chrome.storage.local.get("tracker");
+    await chrome.storage.local.set({ tracker: merged });
+    return (tracker || []).length - merged.length;
+  });
 }
 
 // Per-job records pile up (one per posting opened, tailored, or scored), so old ones go: a record
@@ -684,8 +811,7 @@ export async function pruneJobArtifacts({ now = Date.now() } = {}) {
   const keep = new Set();
   for (const url of [...tracker.map((a) => a.url), ...(queue.items || []).map((i) => i.url)]) {
     if (!url) continue;
-    keep.add("job:" + jobKey(url));
-    keep.add("job:" + legacyJobKey(url));
+    for (const k of jobKeys(url)) keep.add(k);
   }
   records = records || (await area.get(keys));
   const cutoff = now - JOB_RECORD_DAYS * 86400000;
@@ -1013,10 +1139,10 @@ export function setHiddenJobs(hiddenJobs) {
 // for a job with none). Like getJobArtifacts: the record under the current key first, else the one
 // saved under the old key.
 export async function getJobArtifactsMany(urls = []) {
-  const keys = new Map(urls.map((url) => [url, ["job:" + jobKey(url), "job:" + legacyJobKey(url)]]));
+  const keys = new Map(urls.map((url) => [url, jobKeys(url)]));
   const wanted = [...new Set([...keys.values()].flat())];
   const res = wanted.length ? await chrome.storage.local.get(wanted) : {};
   const out = {};
-  for (const [url, [key, old]] of keys) out[url] = res[key] || res[old] || {};
+  for (const [url, ks] of keys) out[url] = mergeJobRecords(ks.map((k) => res[k]));
   return out;
 }

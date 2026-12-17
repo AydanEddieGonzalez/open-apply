@@ -70,7 +70,7 @@ test("#4 jobKey keeps the params that identify a job", () => {
   const a = jobKey("https://boards.greenhouse.io/embed/job_app?for=acme&token=111");
   const b = jobKey("https://boards.greenhouse.io/embed/job_app?for=acme&token=222");
   assert.notEqual(a, b);
-  assert.equal(a, "boards.greenhouse.io/acme/jobs/111");
+  assert.equal(a, "greenhouse.io/jobs/111", "by the posting's id");
   assert.notEqual(jobKey("https://acme.com/careers?gh_jid=1"), jobKey("https://acme.com/careers?gh_jid=2"));
   assert.equal(jobKey("https://acme.com/careers?gh_jid=1&utm_source=x"), jobKey("https://acme.com/careers?gh_jid=1"));
   assert.equal(jobKey("https://jobs.lever.co/acme/abc?lever-source=x"), jobKey("https://jobs.lever.co/acme/abc/apply"));
@@ -523,30 +523,38 @@ test("records saved before Greenhouse hosts were merged are still read", async (
   assert.equal((await storageLib.getJobArtifacts(url)).tailoredText, "old");
   await storageLib.saveJobArtifacts(url, { coverLetter: "hi" });
   assert.deepEqual(
-    [data["job:boards.greenhouse.io/acme/jobs/9"].tailoredText, data["job:boards.greenhouse.io/acme/jobs/9"].coverLetter],
+    [data["job:greenhouse.io/jobs/9"].tailoredText, data["job:greenhouse.io/jobs/9"].coverLetter],
     ["old", "hi"],
     "the next save carries the old record over to the new key"
   );
   assert.equal(data["job:job-boards.greenhouse.io/acme/jobs/9"], undefined, "and removes the old one");
 });
 
-test("a job saved under both its old and new key is listed once", async () => {
+test("a job saved under several old keys is listed once, merged, and the move cleans up", async () => {
   const data = {
-    "job:job-boards.greenhouse.io/acme/jobs/9": { tailoredPdf: "old" },
-    "job:boards.greenhouse.io/acme/jobs/9": { tailoredPdf: "new" },
-    "job:wd5.myworkdayjobs.com/en-US/site/job/X_1": { coverLetterPdf: "only old" },
+    "job:job-boards.greenhouse.io/acme/jobs/9": { tailoredPdf: "old", match: { score: 70 }, updatedAt: 1 },
+    "job:boards.greenhouse.io/acme/jobs/9": { tailoredPdf: "new", updatedAt: 2 },
+    "job:acme.wd5.myworkdayjobs.com/en-US/site/job/NYC/X_R1": { coverLetterPdf: "posting", updatedAt: 1 },
+    "job:acme.wd5.myworkdayjobs.com/site/details/X_R1": { tailoredPdf: "details", updatedAt: 3 },
     "job:jobs.lever.co/acme/1": { tailoredPdf: "lever" },
     jobsCache: { big: true },
   };
   globalThis.chrome.storage.local.getKeys = async () => Object.keys(data);
   globalThis.chrome.storage.local.get = async (k) => Object.fromEntries([k].flat().filter((x) => x in data).map((x) => [x, structuredClone(data[x])]));
+  globalThis.chrome.storage.local.set = async (o) => Object.assign(data, structuredClone(o));
   globalThis.chrome.storage.local.remove = async (k) => [k].flat().forEach((x) => delete data[x]);
   const all = await storageLib.getAllJobArtifacts();
-  assert.deepEqual(Object.keys(all).sort(), ["job:boards.greenhouse.io/acme/jobs/9", "job:jobs.lever.co/acme/1", "job:wd5.myworkdayjobs.com/site/job/X_1"]);
-  assert.equal(all["job:boards.greenhouse.io/acme/jobs/9"].tailoredPdf, "new", "the record getJobArtifacts reads");
-  assert.equal(all["job:wd5.myworkdayjobs.com/site/job/X_1"].coverLetterPdf, "only old", "an old record with no new copy still shows");
-  assert.equal(data["job:job-boards.greenhouse.io/acme/jobs/9"], undefined, "the leftover copy is removed");
-  assert.ok(data["job:wd5.myworkdayjobs.com/en-US/site/job/X_1"], "a record only under its old key is kept");
+  assert.deepEqual(Object.keys(all).sort(), ["job:greenhouse.io/jobs/9", "job:jobs.lever.co/acme/1", "job:myworkdayjobs.com/acme/r1"]);
+  assert.equal(all["job:greenhouse.io/jobs/9"].tailoredPdf, "new", "the newest record's fields win");
+  assert.equal(all["job:greenhouse.io/jobs/9"].match.score, 70, "and the older one fills what it lacks");
+  assert.deepEqual([all["job:myworkdayjobs.com/acme/r1"].tailoredPdf, all["job:myworkdayjobs.com/acme/r1"].coverLetterPdf], ["details", "posting"], "Workday's /job/ and /details/ links are one job");
+  assert.ok(data["job:boards.greenhouse.io/acme/jobs/9"], "listing changes nothing");
+
+  assert.equal(await storageLib.migrateJobKeys(), 4);
+  assert.deepEqual(Object.keys(data).filter((k) => k.startsWith("job:")).sort(), ["job:greenhouse.io/jobs/9", "job:jobs.lever.co/acme/1", "job:myworkdayjobs.com/acme/r1"]);
+  assert.equal(data["job:greenhouse.io/jobs/9"].match.score, 70);
+  assert.equal(data["job:greenhouse.io/jobs/9"].pageUrl, "https://job-boards.greenhouse.io/acme/jobs/9", "an old key becomes the address to open");
+  assert.equal(await storageLib.migrateJobKeys(), 0, "nothing left to move");
   delete globalThis.chrome.storage.local.getKeys;
 });
 

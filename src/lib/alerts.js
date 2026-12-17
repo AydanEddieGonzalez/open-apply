@@ -2,13 +2,16 @@
 // background.js runs the check every 6 hours (checkJobAlerts); nothing here touches chrome.*.
 
 import { groupOpenings, matchesPrefs, relevance, roleMatchers, degreeFits } from "./jobs.js";
-import { jobKey } from "./storage.js";
+import { jobKey, pathJobKey } from "./storage.js";
 
 export const SEEN_CAP = 20000;
 
 // A job is remembered by its link, not its id: the same posting moves between ids when a list
 // starts carrying a followed company's job (the lists win the dedupe).
 export const seenKey = (j) => (j?.url ? jobKey(j.url) : j?.id) || "";
+// Seen before: under its key, or the address key seen lists kept before posting ids (Dec 2026),
+// so the update doesn't alert every job again.
+const wasSeen = (seen, j) => seen.has(seenKey(j)) || (!!j?.url && seen.has(pathJobKey(j.url)));
 const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 // New jobs worth an alert: unseen, not applied to, not hidden, one per role posted several times.
@@ -21,7 +24,7 @@ const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").
 // degreeLevel: the user's; a job requiring a higher degree never alerts (null: no filtering).
 export function newAlertJobs({ jobs = [], seen = new Set(), prefs = {}, isApplied = () => false, hidden = new Set(), knownSrcs = null, followedNames = [], srcOf = (j) => j.src, degreeLevel = null }) {
   const known = (j) => !knownSrcs || !srcOf(j) || knownSrcs.has(srcOf(j));
-  const fresh = groupOpenings(jobs.filter((j) => j?.id && known(j) && !seen.has(seenKey(j)) && !hidden.has(j.id) && !isApplied(j) && degreeFits(j, degreeLevel)));
+  const fresh = groupOpenings(jobs.filter((j) => j?.id && known(j) && !wasSeen(seen, j) && !hidden.has(j.id) && !isApplied(j) && degreeFits(j, degreeLevel)));
   const roles = roleMatchers(prefs);
   const names = new Set(followedNames.map(squash).filter(Boolean));
   const isFollowed = (j) => j.source === "followed" || names.has(squash(j.company));
