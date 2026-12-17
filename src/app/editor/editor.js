@@ -8,7 +8,7 @@
 // - "letter": a job's cover letter (saveArtifacts with coverLetter). Same preview.
 // Nothing here touches the page or chrome until openEditor runs, so node tests can import it.
 
-import { h, send as sendMessage, toast } from "../ui.js";
+import { h, send as sendMessage, toast, setChildren } from "../ui.js";
 import { getProfile, updateProfile, getJobArtifacts } from "../../lib/storage.js";
 import { resumeDoc } from "../../lib/resume-doc.js";
 import { RESUME_TEMPLATES, resumeTemplate } from "../../lib/resume-templates.js";
@@ -192,9 +192,9 @@ function shell({ title, fullWindow, onUndo, onRedo, beforeClose }) {
   }
   function pageChip({ pages, size }, sizeSet, onFit) {
     const one = pages === 1;
-    const fit = sizeSet && !one && h("button", { class: "btn small", onclick: onFit }, "Fit to one page");
-    const note = !one && !sizeSet && h("span", { class: "muted small" }, "Too long for one page even at the smallest size. Hide a section or trim bullets.");
-    chip.replaceChildren(h("span", { class: "ed-chip " + (one ? "good" : "warn") }, one ? "1 page" : `${pages} pages`), size ? h("span", { class: "muted small" }, `${size} pt`) : null, fit, note);
+    const fit = sizeSet && !one ? h("button", { class: "btn small", onclick: onFit }, "Fit to one page") : null;
+    const note = !one && !sizeSet ? h("span", { class: "muted small" }, "Too long for one page even at the smallest size. Hide a section or trim bullets.") : null;
+    setChildren(chip, h("span", { class: "ed-chip " + (one ? "good" : "warn") }, one ? "1 page" : `${pages} pages`), size ? h("span", { class: "muted small" }, `${size} pt`) : null, fit, note);
   }
   const setUndo = (canUndo, canRedo) => {
     undoBtn.disabled = !canUndo;

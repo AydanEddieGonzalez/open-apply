@@ -11,6 +11,11 @@ import { startAutopilot } from "../app/autopilot-start.js";
 import { statusLabel } from "../lib/queue-labels.js";
 import { openFeedbackDialog } from "../app/feedback-form.js";
 import { localNote, refreshAiLocal } from "../app/local-ai-ui.js";
+import { resumePaper, letterPaper } from "../app/paper.js";
+import { docFromText } from "../lib/resume-doc.js";
+import { resumeTemplate } from "../lib/resume-templates.js";
+import { templateOf } from "../lib/letter-templates.js";
+import { stripMarks } from "../lib/marks.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -399,14 +404,19 @@ async function loadArtifacts() {
   current.profile = profile;
   if (art.tailoredText) {
     $("tailored").hidden = false;
-    $("tailored-text").value = art.tailoredText;
+    // A sketch of the page in its template; a click opens the editor (as in Documents).
+    const look = resumeTemplate(art.tailoredTemplate || profile?.template || "modern").look;
+    const font = profile?.resumeFont && look.fonts.includes(profile.resumeFont) ? profile.resumeFont : look.font;
+    $("tailored-paper").replaceChildren(resumePaper(art.tailoredDoc || docFromText(art.tailoredText), look, font));
     const outdated = art.tailoredStale ? "Made from an older version of your resume. Tailor again to include your latest profile." : "";
     $("tailored-notes").textContent = [outdated, art.tailoredNotes].filter(Boolean).join("\n\n");
     $("tailored-local").replaceChildren(...(art.tailoredMadeBy === "chrome" ? [localNote({ newTab: true })] : []));
   } else $("tailored").hidden = true;
   if (art.coverLetter) {
     $("cover").hidden = false;
-    $("cover-text").value = art.coverLetter;
+    const lt = templateOf(art.coverLetterTemplate)?.look || {};
+    $("cover-paper").replaceChildren(letterPaper(art.coverLetter, { font: lt.font || "times", header: lt.header }));
+    current.coverText = art.coverLetter;
     $("cover-local").replaceChildren(...(art.coverLetterMadeBy === "chrome" ? [localNote({ newTab: true })] : []));
   } else $("cover").hidden = true;
   if (art.match) renderMatch(art.match);
@@ -693,28 +703,18 @@ $("btn-track").onclick = () =>
 // put into the form by itself afterwards: Re-add does that.
 const openEditorWindow = (kind) =>
   chrome.windows.create({ url: chrome.runtime.getURL(`src/app/app.html#edit/${kind}/${encodeURIComponent(current.url)}`), type: "popup", width: 1200, height: 860 });
-$("edit-tailored").onclick = () => openEditorWindow("tailored");
-$("edit-cover").onclick = () => openEditorWindow("letter");
+$("edit-tailored").onclick = $("tailored-paper").onclick = () => openEditorWindow("tailored");
+$("edit-cover").onclick = $("cover-paper").onclick = () => openEditorWindow("letter");
 
 // busy() shows any failure in the status line instead of dropping it silently.
-$("save-tailored").onclick = () =>
-  busy($("save-tailored"), "Saving…", async () => {
-    await send("saveArtifacts", { ...jobRef(), patch: { tailoredText: $("tailored-text").value } });
-    setStatus("Edits saved. The PDF was regenerated.", "ok");
-  });
 $("dl-tailored").onclick = () =>
   busy($("dl-tailored"), "Preparing…", async () => {
     const art = await send("getArtifacts", jobRef());
     if (art.tailoredPdf) download(art.tailoredPdf, `Resume_${slug(job().company)}.pdf`);
   });
-$("save-cover").onclick = () =>
-  busy($("save-cover"), "Saving…", async () => {
-    await send("saveArtifacts", { ...jobRef(), patch: { coverLetter: $("cover-text").value } });
-    setStatus("Edits saved.", "ok");
-  });
 $("copy-cover").onclick = () =>
   busy($("copy-cover"), "Copying…", async () => {
-    await navigator.clipboard.writeText($("cover-text").value);
+    await navigator.clipboard.writeText(String(current.coverText || "").split("\n").map(stripMarks).join("\n"));
     setStatus("Copied.", "ok");
   });
 $("dl-cover").onclick = () =>

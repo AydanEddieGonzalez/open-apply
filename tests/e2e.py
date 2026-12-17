@@ -3112,7 +3112,7 @@ def main():
             const realQuery = chrome.tabs.query.bind(chrome.tabs);
             chrome.tabs.query = (q) => q.active ? realQuery({ url: 'https://job-boards.greenhouse.io/acme/jobs/5' }) : realQuery(q);
             const realRuntimeSend = chrome.runtime.sendMessage.bind(chrome.runtime);
-            chrome.runtime.sendMessage = (m, ...a) => m?.type === 'saveArtifacts' ? Promise.resolve({ ok: false, error: 'Storage is full' }) : realRuntimeSend(m, ...a);
+            chrome.runtime.sendMessage = (m, ...a) => m?.type === 'getArtifacts' && window.__oaFail ? Promise.resolve({ ok: false, error: 'Storage is full' }) : realRuntimeSend(m, ...a);
             const realSend = chrome.tabs.sendMessage.bind(chrome.tabs);
             let failed = false;
             chrome.tabs.sendMessage = (id, m) => {
@@ -3124,10 +3124,10 @@ def main():
         sp.wait_for_timeout(2500)
         site = sp.inner_text("#site")
         check("Greenhouse" in site and sp.eval_on_selector("#unsupported", "e => e.hidden"), f"#44 side panel recovers a supported page with no content script ({site!r})")
-        sp.evaluate("() => document.getElementById('save-tailored').click()")
+        sp.evaluate("() => { window.__oaFail = true; document.getElementById('dl-tailored').click(); }")
         sp.wait_for_timeout(400)
         st = sp.inner_text("#apply-status")
-        check("Storage is full" in st, f"#45 a failed save shows in the side panel ({st!r})")
+        check("Storage is full" in st, f"#45 a failed action shows in the side panel ({st!r})")
         sp.close(); orphan.close()
 
         # ---------- Inbox check: Gmail feed -> local match -> AI -> tracker move, with undo ----------

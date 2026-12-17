@@ -2047,7 +2047,7 @@ function literalDoc(doc) {
     })),
   };
 }
-const RENDER_VERSION = 1; // bump when a template's drawing changes, so built PDFs are redrawn
+const RENDER_VERSION = 2; // bump when a template's drawing changes, so built PDFs are redrawn
 
 async function sha1(text) {
   const d = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
