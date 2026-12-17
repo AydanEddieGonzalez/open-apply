@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { tailorEntries, applyBullets, lockedResume, cvEntries, cvResume, cvHash } = await import("../src/lib/tailor.js");
+const { tailorEntries, applyBullets, lockedResume, lockedDoc, cvEntries, cvResume, cvDoc, cvHash } = await import("../src/lib/tailor.js");
 const { resumeLayoutInfo } = await import("../src/lib/pdf.js");
 const { profileToResumeText } = await import("../src/lib/resume.js");
 
@@ -178,4 +178,52 @@ test("a CV-built resume made before profiles keeps its hash after the migration 
   old.cv = { education: old.education, experience: [...exp, { title: "RA", company: "Lab", start: "2024", end: "2024", bullets: ["Trained models"] }], projects: [], skills: old.skills, other: [] };
   const m = migrateToProfiles(old, {}, []);
   assert.equal(cvHash(profileView(m.base, m.profiles.list[0])), cvHash(old));
+});
+
+// ---------- Formatting through tailoring (resume docs) ----------
+
+const marked = () => ({ ...base(1), experience: [{ ...job(0, 2), bullets: ["Built **churn** model", "Wrote *Python* jobs"] }] });
+
+test("a bullet keeps its marks when the AI's rewrite keeps the marked words", () => {
+  const out = applyBullets(marked(), [{ id: "exp:0", bullets: ["Built a churn model fast", "Wrote Python jobs"] }]);
+  assert.deepEqual(out.experience[0].bullets, ["Built a **churn** model fast", "Wrote *Python* jobs"]);
+});
+
+test("a rewrite without the marked words comes back unformatted", () => {
+  const out = applyBullets(marked(), [{ id: "exp:0", bullets: ["Built a retention model", "Wrote Go jobs"] }]);
+  assert.deepEqual(out.experience[0].bullets, ["Built a retention model", "Wrote Go jobs"]);
+});
+
+test("the AI never adds formatting, and its plain text stays literal", () => {
+  const out = applyBullets(marked(), [{ id: "exp:0", bullets: ["**Owned** the churn model", "Used C++ and __init__"] }]);
+  assert.deepEqual(out.experience[0].bullets, ["Owned the **churn** model", "Used C++ and \\_\\_init\\_\\_"]);
+});
+
+test("the AI is shown bullets without marks", () => {
+  assert.deepEqual(tailorEntries(marked())[0].bullets, ["Built churn model", "Wrote Python jobs"]);
+});
+
+test("lockedDoc keeps every entry's facts; only bullets change", () => {
+  const p = base(2);
+  const { doc } = lockedDoc(p, [{ id: "exp:0", bullets: ["A1", "A2", "A3"] }], { template: "modern" });
+  const exp = doc.sections.find((sec) => sec.key === "experience").entries;
+  assert.deepEqual(exp.map((e) => e.fields.title), ["Engineer 0", "Engineer 1"]);
+  assert.deepEqual(exp[0].bullets, ["A1", "A2", "A3"]);
+  assert.deepEqual(exp[1].bullets, p.experience[1].bullets);
+});
+
+test("cvDoc builds a one-page doc from the ranked CV entries", () => {
+  const cv = { ...base(6), skills: [{ label: "", items: ["SQL", "Python"] }] };
+  const ranked = cvEntries(cv).map((e) => ({ id: e.id, bullets: e.bullets }));
+  const { doc, used } = cvDoc({ view: base(1), cv, ranked, skills: ["SQL"], template: "modern" });
+  assert.ok(used.length > 0);
+  assert.equal(doc.sections[0].key, "education");
+  assert.equal(doc.sections.at(-1).key, "skills");
+  assert.deepEqual(doc.sections.at(-1).items, ["SQL"]);
+});
+
+test("an unchanged rewrite of a literal bullet keeps it as written", () => {
+  const p = { ...base(1), experience: [{ ...job(0, 1), bullets: ["Wrote \\_\\_init\\_\\_ and \\*args in C++"] }] };
+  const out = applyBullets(p, [{ id: "exp:0", bullets: ["Wrote __init__ and *args in C++"] }]);
+  assert.deepEqual(out.experience[0].bullets, ["Wrote \\_\\_init\\_\\_ and \\*args in C++"]);
 });

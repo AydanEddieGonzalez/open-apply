@@ -200,7 +200,7 @@ CANDIDATE'S OWN ANSWERS TO COMMON QUESTIONS (use them when a question asks the s
 ${savedAnswersText(profile.answers) || "(none)"}
 
 CANDIDATE RESUME
-${truncate(resumeText || profile.resumeText, 8000) || "(none)"}`,
+${truncate(aiText(resumeText || profile.resumeText), 8000) || "(none)"}`,
     prompt: `Answer these application questions for the candidate above. Today's date is ${today.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.
 
 Return JSON: {"answers": [{"id": "<question id>", "value": "<answer>"}]}
@@ -255,7 +255,7 @@ export function matchScorePrompt({ profile, job }) {
     system: "You are a blunt technical recruiter. Respond with JSON only, no prose. " + TRUTH_RULE,
     stable: `CANDIDATE
 ${facts.join("\n")}
-${truncate(profile.resumeText, 5000)}`,
+${truncate(aiText(profile.resumeText), 5000)}`,
     prompt: `Score how well the candidate above fits this job from 0-100.
 Return JSON: {"score": <int>, "verdict": "apply" | "stretch" | "skip", "strengths": [up to 3], "gaps": [up to 3]}
 Each strength or gap is at most 12 words. Judge only from what's written here.
@@ -447,11 +447,14 @@ export function trimPosting(s, n) {
 
 // The candidate's materials, first in a prompt: the same from one call to the next, so providers
 // reuse them (see complete() in llm.js).
+// Resume text for the AI: a **bold** pair and backslash escapes taken out (formatting is noise there).
+const aiText = (s) => String(s || "").replace(/(?<!\\)\*\*([^*\n]+?)(?<!\\)\*\*/g, "$1").replace(/\\([\\*_\[\]])/g, "$1");
+
 const candidateBlock = (profile, resumeText, n, label = "CANDIDATE RESUME") => `CANDIDATE PROFILE
 ${profileSummary(profile)}
 
 ${label}
-${truncate(resumeText || profile.resumeText, n) || "(none)"}`;
+${truncate(aiText(resumeText || profile.resumeText), n) || "(none)"}`;
 
 // Form questions for the prompt, compact. A very long option list (a country or school picker)
 // keeps the options that match the candidate's profile or saved answer, plus the first few, so it

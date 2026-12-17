@@ -16,6 +16,7 @@ const VIEWS = {
   tracker: () => import("./views/tracker.js"),
   documents: () => import("./views/documents.js"),
   profile: () => import("./views/profile.js"),
+  edit: () => import("./views/edit.js"),
 };
 
 const NAV = [

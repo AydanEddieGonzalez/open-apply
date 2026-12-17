@@ -2,6 +2,9 @@
 // Education, Projects, Skills). We generate the plain text the AI tailors from and the
 // PDF writer renders. Users never have to write this format themselves.
 
+import { resumeDoc, docToText } from "./resume-doc.js";
+import { escapeMarks } from "./marks.js";
+
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 const dates = (e) => [e.start, e.end].filter(Boolean).join(" - ");
@@ -23,40 +26,10 @@ export function entryLines(kind, e) {
   return ["### " + joinParts(e.title, e.company, dates(e)), ...bullets];
 }
 
+// The resume text for a profile view: its resume doc (summary, section order and hidden sections
+// included) written out by docToText.
 export function profileToResumeText(p) {
-  const lines = [];
-  const name = [p.firstName, p.lastName].filter(Boolean).join(" ");
-  if (name) lines.push(name);
-  const contact = [p.email, p.phone, [p.city, p.state].filter(Boolean).join(", "), p.linkedin, p.github, p.website]
-    .map((s) => (s || "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""))
-    .filter(Boolean);
-  if (contact.length) lines.push(contact.join(" | "));
-
-  if (p.education?.length) {
-    lines.push("## Education");
-    for (const e of p.education) lines.push(...entryLines("education", e));
-  }
-  if (p.experience?.length) {
-    lines.push("## Experience");
-    for (const e of p.experience) lines.push(...entryLines("experience", e));
-  }
-  if (p.projects?.length) {
-    lines.push("## Projects");
-    for (const e of p.projects) lines.push(...entryLines("projects", e));
-  }
-  if (p.skills?.length) {
-    lines.push("## Skills");
-    for (const g of p.skills) {
-      if (typeof g === "string") lines.push(g);
-      else if (g.items?.length) lines.push(g.label ? `${g.label}: ${g.items.join(", ")}` : g.items.join(", "));
-    }
-  }
-  for (const s of p.other || []) {
-    if (!s.heading || !s.items?.length) continue;
-    lines.push("## " + s.heading);
-    for (const b of s.items) if (b.trim()) lines.push("- " + b.trim());
-  }
-  return lines.join("\n");
+  return docToText(resumeDoc(p));
 }
 
 // Keep the flat autofill fields (school, degree, current title, ...) in step with the
@@ -136,21 +109,23 @@ export function cleanTailoredResume(out, masterText = "") {
 export function sectionsFromParsed(parsed = {}) {
   const arr = (x) => (Array.isArray(x) ? x : []);
   const bullets = (x) => arr(x).map(String).filter((s) => s.trim());
+  // A read resume's text is literal: a "*" or "__" in it never turns into formatting.
+  const lines = (x) => bullets(x).map(escapeMarks);
   return {
     education: arr(parsed.education).map((e) => ({
-      school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: bullets(e.bullets),
+      school: e.school || "", degree: e.degree || "", major: e.major || "", start: e.start || "", end: e.end || "", gpa: e.gpa || "", bullets: lines(e.bullets),
     })),
     experience: arr(parsed.experience).map((e) => ({
-      title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+      title: e.title || "", company: e.company || "", location: e.location || "", start: e.start || "", end: e.end || "", bullets: lines(e.bullets),
     })),
     projects: arr(parsed.projects).map((e) => ({
-      name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: bullets(e.bullets),
+      name: e.name || "", tech: e.tech || "", start: e.start || "", end: e.end || "", bullets: lines(e.bullets),
     })),
     skills: arr(parsed.skills)
       .map((g) => (typeof g === "string" ? { label: "", items: [g] } : { label: g.label || "", items: bullets(g.items) }))
       .filter((g) => g.items.length),
     other: arr(parsed.other)
-      .map((s) => ({ heading: s.heading || "", items: bullets(s.items) }))
+      .map((s) => ({ heading: s.heading || "", items: lines(s.items) }))
       .filter((s) => s.heading && s.items.length),
   };
 }

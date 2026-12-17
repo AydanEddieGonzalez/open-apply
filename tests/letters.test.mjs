@@ -169,3 +169,19 @@ test("an edited letter with only the name and the date keeps its header", () => 
   assert.match(s, /\/F2 20\.00 Tf \(Ann Lee\) Tj/, "drawn as the header, not as a paragraph");
   assert.equal(templateOf("missing").id, "modern");
 });
+
+test("a form's letter text has no formatting marks", () => {
+  assert.equal(letterBody("Dear X,\n\nI built **this** at [Acme](https://acme.io)."), "Dear X,\n\nI built this at Acme.");
+});
+
+test("a link in a letter paragraph becomes a PDF link", () => {
+  const pdf = new TextDecoder("latin1").decode(letterToPdf("Dear X,\n\nSee [my site](https://jo.dev) for more.\n\nBest,\n\nJo", { template: "classic" }));
+  assert.match(pdf, /\/Link/);
+  assert.match(pdf, /https:\/\/jo\.dev/);
+});
+
+test("the AI's letter text is kept literal: a star or underscore isn't formatting", () => {
+  const { text } = assembleLetter({ profile: { firstName: "Jo" }, job: { company: "Acme" }, out: { paragraphs: ["I rated 5 * 3 = 15 and used __init__ files.", "More."] }, options: { template: "classic" } });
+  assert.match(text, /5 \\\* 3/);
+  assert.match(letterBody(text), /5 \* 3 = 15 and used __init__ files/);
+});

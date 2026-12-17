@@ -689,6 +689,13 @@ $("btn-track").onclick = () =>
     setStatus("Saved to tracker.", "ok");
   });
 
+// Edit opens the dashboard's editor in its own window (the panel is too narrow). The new file isn't
+// put into the form by itself afterwards: Re-add does that.
+const openEditorWindow = (kind) =>
+  chrome.windows.create({ url: chrome.runtime.getURL(`src/app/app.html#edit/${kind}/${encodeURIComponent(current.url)}`), type: "popup", width: 1200, height: 860 });
+$("edit-tailored").onclick = () => openEditorWindow("tailored");
+$("edit-cover").onclick = () => openEditorWindow("letter");
+
 // busy() shows any failure in the status line instead of dropping it silently.
 $("save-tailored").onclick = () =>
   busy($("save-tailored"), "Saving…", async () => {

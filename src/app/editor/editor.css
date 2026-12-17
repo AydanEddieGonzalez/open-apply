@@ -1,0 +1,150 @@
+/* The resume editor (editor.js): blocks on the left, the PDF on the right. */
+
+.ed-dialog {
+  width: min(1280px, 96vw);
+  height: min(900px, 94vh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-card);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+.ed-dialog[open] { display: flex; flex-direction: column; }
+.ed-dialog::backdrop { background: rgba(16, 24, 32, 0.35); }
+.ed-dialog.ed-full { width: 100vw; height: 100vh; border-radius: 0; }
+
+.ed-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.ed-top h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+
+.ed-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.ed-fmts, .ed-undo, .ed-pickers { display: flex; align-items: center; gap: 4px; }
+.ed-pickers { margin-left: auto; gap: 8px; }
+.ed-pickers select, .ed-add {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.ed-fmt { min-width: 32px; height: 32px; font-weight: 600; }
+.ed-fmts .ed-fmt:nth-child(2) { font-style: italic; }
+.ed-fmts .ed-fmt:nth-child(3) { text-decoration: underline; }
+
+.ed-main { flex: 1; display: grid; grid-template-columns: minmax(380px, 1fr) minmax(380px, 1fr); min-height: 0; }
+.ed-blocks { overflow: auto; padding: 16px 20px 40px; display: flex; flex-direction: column; gap: 14px; }
+.ed-side { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--sunken); }
+.ed-chiprow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; }
+.ed-chip { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.ed-chip.good { background: var(--brand-soft); color: var(--brand-ink); }
+.ed-chip.warn { background: var(--need-soft); color: var(--need-ink); }
+.ed-chip.bad { background: var(--danger-soft); color: var(--danger); }
+.ed-frame { position: relative; flex: 1; min-height: 0; }
+.ed-pdf { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--sunken); }
+.ed-pdf.ed-loading { visibility: hidden; }
+
+.ed-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r);
+}
+.ed-name { font-weight: 700; font-size: 16px; }
+
+.ed-section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
+.ed-section.hidden { opacity: 0.6; }
+.ed-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ed-section.hidden .ed-section-head { margin-bottom: 0; }
+.ed-section-head h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.ed-tools { display: flex; align-items: center; gap: 2px; }
+
+.ed-entry { border-top: 1px solid var(--line); padding: 10px 0; }
+.ed-entry:first-of-type { border-top: 0; padding-top: 0; }
+.ed-entry-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ed-fields { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.ed-field { display: flex; flex-direction: column; gap: 2px; flex: 1 1 160px; font-size: 11px; color: var(--muted); }
+.ed-field.short { flex: 0 1 92px; }
+.ed-field input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.ed-bullets { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ed-bullets li { display: flex; align-items: flex-start; gap: 4px; }
+.ed-bullets li::before { content: "•"; color: var(--muted); padding: 5px 2px 0 2px; }
+.ed-x { opacity: 0; }
+.ed-bullets li:hover .ed-x, .ed-bullets li:focus-within .ed-x { opacity: 1; }
+
+.ed-rich {
+  flex: 1;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.ed-rich:hover { border-color: var(--line); }
+.ed-rich:focus { border-color: var(--focus); box-shadow: 0 0 0 3px rgba(47, 111, 224, 0.15); }
+.ed-rich.ed-empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
+.ed-rich a { color: var(--info-ink); }
+
+.ed-empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px; }
+
+@media (max-width: 860px) {
+  .ed-main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .ed-side { border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ed-rich:focus { box-shadow: none; }
+}
+
+/* Cover letters: the fixed header and sign-off, then the body's parts. */
+.ed-letter-fixed {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r);
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.ed-letter-block { display: flex; align-items: flex-start; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; }
+.ed-letter-lines { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ed-letter-line { display: flex; align-items: flex-start; gap: 6px; }
+.ed-letter-line.ed-row .ed-rich:first-child { flex: 0 0 36%; font-weight: 600; }
+.ed-dot { color: var(--muted); padding-top: 5px; }
+.ed-plain { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }

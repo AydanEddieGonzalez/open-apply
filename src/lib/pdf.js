@@ -6,6 +6,9 @@
 
 import { templateOf } from "./letter-templates.js";
 import { hasHeader } from "./letter.js";
+import { parseMarks, escapeMarks } from "./marks.js";
+import { readTtf, subsetTtf } from "./ttf.js";
+import { resumeTemplate } from "./resume-templates.js";
 
 // Glyph widths (1/1000 em) for WinAnsi codes 32..255, from the standard Adobe AFM files.
 // Helvetica.
@@ -53,13 +56,66 @@ const TIMES_B = [
   500, 500, 722, 444, 444, 444, 444, 444, 278, 278, 278, 278, 500, 556, 500, 500, 500, 500, 500, 570, 500, 556, 556, 556, 556, 500, 556, 500,
 ];
 
+// Times-Italic.
+const TIMES_I = [
+  250, 333, 420, 500, 500, 833, 778, 214, 333, 333, 500, 675, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333,
+  675, 675, 675, 500, 920, 611, 611, 667, 722, 611, 611, 722, 722, 333, 444, 667, 556, 833, 667, 722, 611, 722, 611, 500, 556, 722, 611, 833,
+  611, 556, 556, 389, 278, 389, 422, 500, 333, 500, 500, 444, 500, 444, 278, 500, 500, 278, 278, 444, 278, 722, 500, 500, 500, 500, 389, 389,
+  278, 500, 444, 667, 444, 444, 389, 400, 275, 400, 541, 350, 500, 350, 333, 500, 556, 889, 500, 500, 333, 1000, 500, 333, 944, 350, 556, 350,
+  350, 333, 333, 556, 556, 350, 500, 889, 333, 980, 389, 333, 667, 350, 389, 556, 250, 389, 500, 500, 500, 500, 275, 500, 333, 760, 276, 500,
+  675, 333, 760, 333, 400, 675, 300, 300, 333, 500, 523, 250, 333, 300, 310, 500, 750, 750, 750, 500, 611, 611, 611, 611, 611, 611, 889, 667,
+  611, 611, 611, 611, 333, 333, 333, 333, 722, 667, 722, 722, 722, 722, 722, 675, 722, 722, 722, 722, 722, 556, 611, 500, 500, 500, 500, 500,
+  500, 500, 667, 444, 444, 444, 444, 444, 278, 278, 278, 278, 500, 500, 500, 500, 500, 500, 500, 675, 500, 500, 500, 500, 500, 444, 500, 444,
+];
+// Times-BoldItalic.
+const TIMES_BI = [
+  250, 389, 555, 500, 500, 833, 778, 278, 333, 333, 500, 570, 250, 333, 250, 278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333,
+  570, 570, 570, 500, 832, 667, 667, 667, 722, 667, 667, 722, 778, 389, 500, 667, 611, 889, 722, 722, 611, 722, 667, 556, 611, 722, 667, 889,
+  667, 611, 611, 333, 278, 333, 570, 500, 333, 500, 500, 444, 500, 444, 333, 500, 556, 278, 278, 500, 278, 778, 556, 500, 500, 500, 389, 389,
+  278, 556, 444, 667, 500, 444, 389, 348, 220, 348, 570, 350, 500, 350, 333, 500, 500, 1000, 500, 500, 333, 1000, 556, 333, 944, 350, 611, 350,
+  350, 333, 333, 500, 500, 350, 500, 1000, 333, 1000, 389, 333, 722, 350, 389, 611, 250, 389, 500, 500, 500, 500, 220, 500, 333, 747, 266, 500,
+  606, 333, 747, 333, 400, 570, 300, 300, 333, 576, 500, 250, 333, 300, 300, 500, 750, 750, 750, 500, 667, 667, 667, 667, 667, 667, 944, 667,
+  667, 667, 667, 667, 389, 389, 389, 389, 722, 722, 722, 722, 722, 722, 722, 570, 722, 722, 722, 722, 722, 611, 611, 500, 500, 500, 500, 500,
+  500, 500, 722, 444, 444, 444, 444, 444, 278, 278, 278, 278, 500, 556, 500, 500, 500, 500, 500, 570, 500, 556, 556, 556, 556, 444, 500, 444,
+];
+
 // The standard PDF families a resume can be drawn in. Courier is fixed width (600 for every glyph).
 const FONTS = {
-  helvetica: { regular: "Helvetica", bold: "Helvetica-Bold", widths: HELV, boldWidths: HELV_B },
-  times: { regular: "Times-Roman", bold: "Times-Bold", widths: TIMES, boldWidths: TIMES_B },
-  courier: { regular: "Courier", bold: "Courier-Bold", widths: null, boldWidths: null },
+  helvetica: { regular: "Helvetica", bold: "Helvetica-Bold", italic: "Helvetica-Oblique", boldItalic: "Helvetica-BoldOblique", widths: HELV, boldWidths: HELV_B, italicWidths: HELV, boldItalicWidths: HELV_B },
+  times: { regular: "Times-Roman", bold: "Times-Bold", italic: "Times-Italic", boldItalic: "Times-BoldItalic", widths: TIMES, boldWidths: TIMES_B, italicWidths: TIMES_I, boldItalicWidths: TIMES_BI },
+  courier: { regular: "Courier", bold: "Courier-Bold", italic: "Courier-Oblique", boldItalic: "Courier-BoldOblique", widths: null, boldWidths: null, italicWidths: null, boldItalicWidths: null },
 };
 const fontOf = (font) => FONTS[font] || FONTS.helvetica;
+
+// Embedded TrueType families (registerFont): each style keeps its file and readTtf's info.
+const STYLE_WIDTHS = { regular: "widths", bold: "boldWidths", italic: "italicWidths", boldItalic: "boldItalicWidths" };
+
+/** Makes family usable wherever a font name is taken; style is regular, bold, italic or boldItalic. */
+export function registerFont(family, style, bytes) {
+  const info = readTtf(bytes);
+  const fam = (FONTS[family] ||= { embedded: {} });
+  fam[style] = info.postscriptName;
+  fam[STYLE_WIDTHS[style]] = info.widths.slice(32);
+  fam.embedded[style] = { bytes, info };
+}
+
+const BUNDLED = {
+  cmu: { regular: "src/fonts/cmunrm.ttf", bold: "src/fonts/cmunbx.ttf", italic: "src/fonts/cmunti.ttf", boldItalic: "src/fonts/cmunbi.ttf" },
+};
+let bundled = null;
+
+/** Registers the fonts shipped in src/fonts/ (CMU Serif as "cmu"); fetchBytes(path) -> Uint8Array. */
+export function loadBundledFonts(fetchBytes) {
+  bundled ||= (async () => {
+    for (const [family, files] of Object.entries(BUNDLED)) {
+      for (const [style, path] of Object.entries(files)) registerFont(family, style, await fetchBytes(path));
+    }
+  })().catch((e) => {
+    bundled = null;
+    throw e;
+  });
+  return bundled;
+}
 
 // Map common Unicode punctuation into WinAnsiEncoding bytes.
 const WIN_ANSI = {
@@ -133,19 +189,25 @@ export function unrenderableChars(text) {
   return n;
 }
 
-function charWidth(c, bold, font) {
+// A style is { bold, italic } (a run works too); the old boolean means bold.
+const styleOf = (style) => (style === true ? { bold: true } : style || {});
+function widthTable(f, st) {
+  const table = st.bold ? (st.italic ? f.boldItalicWidths : f.boldWidths) : st.italic ? f.italicWidths : f.widths;
+  return table === undefined ? (st.bold && f.boldWidths) || f.widths : table; // an embedded family missing a style
+}
+
+function charWidth(c, table) {
   const code = c.charCodeAt(0);
   if (code >= 0xff61 && code <= 0xffdc) return 500; // half-width forms
   if (code > 0xff) return 1000; // CJK: full width
-  const f = fontOf(font);
-  const table = bold ? f.boldWidths : f.widths;
   if (!table) return 600; // Courier
   return (code >= 32 && table[code - 32]) || table[0];
 }
 
-export function textWidth(s, size, bold = false, font = "helvetica") {
+export function textWidth(s, size, style = false, font = "helvetica") {
+  const table = widthTable(fontOf(font), styleOf(style));
   let w = 0;
-  for (const c of s) w += charWidth(c, bold, font);
+  for (const c of s) w += charWidth(c, table);
   return (w / 1000) * size;
 }
 
@@ -181,9 +243,134 @@ function wrap(text, size, maxWidth, bold = false, font = "helvetica") {
   return lines;
 }
 
+// Runs: { text, bold?, italic?, underline?, href? } (marks.js). Text in runs is already WinAnsi.
+const STYLE_KEYS = ["bold", "italic", "underline", "href", "size"];
+const sameStyle = (a, b) => STYLE_KEYS.every((k) => (a[k] || false) === (b[k] || false));
+function pushSeg(segs, text, style) {
+  if (!text) return;
+  const last = segs[segs.length - 1];
+  if (last && sameStyle(last, style)) last.text += text;
+  else {
+    const seg = { text };
+    for (const k of STYLE_KEYS) if (style[k]) seg[k] = style[k];
+    segs.push(seg);
+  }
+}
+
+// Text with marks as runs ready to draw; base styles every run (a bold table head).
+function markRuns(text, base = {}) {
+  return parseMarks(String(text || "")).map((r) => ({ ...base, ...r, text: toWinAnsi(r.text) }));
+}
+
+export function runsWidth(runs, size, font = "helvetica") {
+  return runs.reduce((w, r) => w + textWidth(r.text, r.size || size, r, font), 0);
+}
+
+// Splits a word (a list of runs) wider than the line into pieces that fit.
+function breakLongRuns(word, size, maxWidth, font) {
+  if (runsWidth(word, size, font) <= maxWidth) return [word];
+  const parts = [];
+  let cur = [];
+  let w = 0;
+  for (const r of word) {
+    for (const c of r.text) {
+      const cw = textWidth(c, r.size || size, r, font);
+      if (cur.length && w + cw > maxWidth) {
+        parts.push(cur);
+        cur = [];
+        w = 0;
+      }
+      pushSeg(cur, c, r);
+      w += cw;
+    }
+  }
+  if (cur.length) parts.push(cur);
+  return parts;
+}
+
+/**
+ * Wraps runs into lines (each a list of runs), breaking at whitespace like wrap(): runs of
+ * whitespace become one space, which keeps the style it was written in (an underline goes on
+ * under the space between two underlined words). firstWidth: a narrower first line.
+ */
+export function wrapRuns(runs, size, maxWidth, font = "helvetica", firstWidth = maxWidth) {
+  const words = [];
+  let cur = null;
+  let space = [];
+  for (const r of runs) {
+    for (const piece of r.text.split(/(\s+)/)) {
+      if (!piece) continue;
+      if (/^\s+$/.test(piece)) {
+        if (cur) {
+          words.push(cur);
+          cur = null;
+        }
+        if (words.length && !space.length) pushSeg(space, " ", r);
+      } else {
+        if (!cur) {
+          cur = { space, word: [] };
+          space = [];
+        }
+        pushSeg(cur.word, piece, r);
+      }
+    }
+  }
+  if (cur) words.push(cur);
+  const lines = [];
+  let line = [];
+  let w = 0;
+  for (const wd of words) {
+    breakLongRuns(wd.word, size, maxWidth, font).forEach((part, i) => {
+      const gap = i === 0 ? wd.space : [];
+      const pw = runsWidth(part, size, font);
+      const gw = runsWidth(gap, size, font);
+      if (line.length && w + gw + pw > (lines.length ? maxWidth : firstWidth)) {
+        lines.push(line);
+        line = [];
+        w = 0;
+      }
+      if (line.length) {
+        for (const g of gap) pushSeg(line, g.text, g);
+        w += gw;
+      }
+      for (const p of part) pushSeg(line, p.text, p);
+      w += pw;
+    });
+  }
+  if (line.length) lines.push(line);
+  return lines;
+}
+
+// One line of runs as a page op: a plain line stays the old text op, so plain text draws as before.
+function lineOp(x, y, size, runs, extra = {}) {
+  const only = runs[0];
+  if (runs.length === 1 && !only.italic && !only.underline && !only.href && !only.size) return { kind: "text", x, y, size, bold: !!only.bold, s: only.text, ...extra };
+  return { kind: "runs", x, y, size, runs, ...extra };
+}
+
 // layout() shadows textWidth and wrap with versions bound to its font.
 const textWidthIn = textWidth;
 const wrapIn = wrap;
+
+const latin1 = (bytes) => {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  return s;
+};
+// A subset font's name starts with six capital letters made from what it holds.
+function subsetTag(key) {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
+  let tag = "";
+  for (let i = 0; i < 6; i++) {
+    tag += String.fromCharCode(65 + (h % 26));
+    h = Math.floor(h / 26) || 0x9e3779b9 >>> i;
+  }
+  return tag;
+}
+
+// A link's address as printable ASCII (anything else percent-encoded) for a PDF string.
+const uriAscii = (u) => u.replace(/[^\x20-\x7e]/g, (c) => encodeURIComponent(c));
 
 function esc(s) {
   return s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
@@ -212,7 +399,7 @@ export function parseResume(text) {
       blocks.push({ type: "entry", parts });
     } else if (t.startsWith("## ")) blocks.push({ type: "section", text: t.slice(3).trim() });
     else if (/^[-*•]\s+/.test(t)) blocks.push({ type: "bullet", text: t.replace(/^[-*•]\s+/, "") });
-    else blocks.push({ type: "text", text: t.replace(/\*\*/g, "") });
+    else blocks.push({ type: "text", text: t });
   }
   return blocks;
 }
@@ -222,8 +409,10 @@ export function parseResume(text) {
  * Auto-shrinks font size (down to 8.5pt) to try to fit on one page; overflows to more pages if needed.
  * font: "helvetica" (default), "times", or "courier".
  */
-export function resumeToPdf(text, { title = "Resume", font = "helvetica" } = {}) {
-  const blocks = parseResume(text);
+export function resumeToPdf(text, { title = "Resume", font = "helvetica", marks = true } = {}) {
+  // marks: false for text written without formatting marks (pasted, whole-text tailoring, older
+  // resumes): its stars and underscores print as written.
+  const blocks = parseResume(text).map((b) => (!marks && (b.type === "bullet" || b.type === "text") ? { ...b, text: escapeMarks(b.text) } : b));
   for (let base = 10.5; base >= 8.5; base -= 0.5) {
     const pages = layout(blocks, base, font);
     if (pages.length === 1 || base <= 8.5) return buildPdf(pages, title, font);
@@ -287,6 +476,9 @@ function layoutLetter(header, parts, font, t, skills = []) {
   const text = (s, sz, { x = left, gray, spacing, bold = false } = {}) => page().push({ kind: "text", x, y: y - sz, size: sz, bold, s, gray, spacing });
   const lines = (s, sz, w = maxW, bold = false) => wrapIn(toWinAnsi(s), sz, w, bold, font);
   const rule = (x1 = left, x2 = right, gray = 0.78) => page().push({ kind: "line", x1, x2, y, gray });
+  // Body text keeps its marks: runLines wraps them, runs() draws one line.
+  const runLines = (s, sz, w = maxW, bold = false, first = w) => wrapRuns(markRuns(s, bold ? { bold: true } : {}), sz, w, font, first);
+  const runs = (line, sz, { x = left, gray } = {}) => page().push(lineOp(x, y - sz, sz, line, { gray }));
 
   if (header) drawHeader();
 
@@ -305,19 +497,21 @@ function layoutLetter(header, parts, font, t, skills = []) {
   return pages;
 
   function para(row, sz = size, opts = {}) {
-    for (const l of lines(row, sz, maxW, opts.bold)) {
+    const rowLines = opts.plain ? lines(row, sz, maxW, opts.bold).map((l) => [{ text: l, bold: opts.bold }]) : runLines(row, sz, maxW, opts.bold);
+    for (const l of rowLines) {
       const step = sz === size ? lh : sz * 1.3;
       ensure(step);
-      text(l, sz, opts);
+      if (opts.plain) text(l[0].text, sz, opts);
+      else runs(l, sz, opts);
       y -= step;
     }
   }
   function bulletBlock(rows) {
     for (const row of rows) {
-      lines(row.replace(/^[-•]\s+/, ""), size, maxW - 14).forEach((l, i) => {
+      runLines(row.replace(/^[-•]\s+/, ""), size, maxW - 14).forEach((l, i) => {
         ensure(lh);
         if (i === 0) text("\x95", size, { x: left + 2 });
-        text(l, size, { x: left + 14 });
+        runs(l, size, { x: left + 14 });
         y -= lh;
       });
     }
@@ -333,18 +527,18 @@ function layoutLetter(header, parts, font, t, skills = []) {
       const head = i === 0;
       const sz = head ? size - 1.5 : size;
       const gray = head ? 0.4 : undefined;
-      const la = lines(a, sz, w1, true);
-      const lb = lines(b, sz, w2, head);
+      const la = runLines(a, sz, w1, true);
+      const lb = runLines(b, sz, w2, head);
       const h = Math.max(la.length, lb.length) * sz * 1.3;
       ensure(h + 8);
       const y0 = y;
       for (const l of la) {
-        text(l, sz, { bold: true, gray });
+        runs(l, sz, { gray });
         y -= sz * 1.3;
       }
       y = y0;
       for (const l of lb) {
-        text(l, sz, { x: left + w1 + gap, bold: head, gray });
+        runs(l, sz, { x: left + w1 + gap, gray });
         y -= sz * 1.3;
       }
       y = y0 - h - 3;
@@ -368,15 +562,16 @@ function layoutLetter(header, parts, font, t, skills = []) {
     const [, lead, rest] = row.match(LEAD_RE);
     const prefix = toWinAnsi(lead + ": ");
     const pw = width(prefix, size, true);
-    // Words are kept as written; each is converted only to be measured and drawn.
-    const words = rest.split(/\s+/).filter(Boolean);
-    let first = "";
-    while (words.length && width(toWinAnsi(first ? first + " " + words[0] : words[0]), size) <= maxW - pw) first = first ? first + " " + words.shift() : words.shift();
+    const [first, ...more] = runLines(rest, size, maxW, false, maxW - pw);
     ensure(lh);
     text(prefix, size, { bold: true });
-    if (first) text(toWinAnsi(first), size, { x: left + pw });
+    if (first) runs(first, size, { x: left + pw });
     y -= lh;
-    if (words.length) para(words.join(" "));
+    for (const l of more) {
+      ensure(lh);
+      runs(l, size);
+      y -= lh;
+    }
   }
 
   function drawHeader() {
@@ -415,7 +610,7 @@ function layoutLetter(header, parts, font, t, skills = []) {
       rule();
       y -= 22;
     } else if (style === "minimal") {
-      para(header.name, 13, { bold: true });
+      para(header.name, 13, { bold: true, plain: true });
       for (const l of lines(contactLine, 9.5)) {
         text(l, 9.5, { gray: 0.4 });
         y -= 9.5 * 1.35;
@@ -496,6 +691,7 @@ function layout(blocks, base, font) {
     }
   };
   const textOp = (x, yy, size, bold, s) => page().push({ kind: "text", x, y: yy, size, bold, s });
+  const runLines = (text, maxWidth) => wrapRuns(markRuns(text), base, maxWidth, font);
 
   for (const b of blocks) {
     if (b.type === "name") {
@@ -540,23 +736,22 @@ function layout(blocks, base, font) {
       });
     } else if (b.type === "bullet") {
       const indent = 12;
-      const lines = wrap(toWinAnsi(b.text), base, maxW - indent);
-      lines.forEach((line, i) => {
+      runLines(b.text, maxW - indent).forEach((line, i) => {
         ensure(lh);
         if (i === 0) textOp(MARGIN_X + 2, y - base, base, false, "\x95");
-        textOp(MARGIN_X + indent, y - base, base, false, line);
+        page().push(lineOp(MARGIN_X + indent, y - base, base, line));
         y -= lh;
       });
     } else if (b.type === "text") {
-      for (const line of wrap(toWinAnsi(b.text), base, maxW)) {
+      for (const line of runLines(b.text, maxW)) {
         ensure(lh);
-        textOp(MARGIN_X, y - base, base, false, line);
+        page().push(lineOp(MARGIN_X, y - base, base, line));
         y -= lh;
       }
     } else if (b.type === "para") {
-      for (const line of wrap(toWinAnsi(b.text), base, maxW)) {
+      for (const line of runLines(b.text, maxW)) {
         ensure(lh);
-        textOp(MARGIN_X, y - base, base, false, line);
+        page().push(lineOp(MARGIN_X, y - base, base, line));
         y -= lh;
       }
       y -= lh * 0.7;
@@ -568,6 +763,204 @@ function layout(blocks, base, font) {
   return pages;
 }
 
+// Capitals at full size and lower-case letters as capitals at 80%, as one line of runs.
+function smallCaps(text, size, bold = false) {
+  const runs = [];
+  for (const part of String(text || "").match(/\p{Ll}+|[^\p{Ll}]+/gu) || []) {
+    const lower = /^\p{Ll}/u.test(part);
+    pushSeg(runs, toWinAnsi(lower ? part.toUpperCase() : part), { size: lower ? size * 0.8 : size, bold });
+  }
+  return runs;
+}
+
+// An entry's heading parts for the templates: what leads, what follows, dates, location.
+function headingOf(e) {
+  const f = e.fields || {};
+  const dates = [f.start, f.end].filter(Boolean).join(" - ");
+  if (e.heading) {
+    const parts = e.heading.length >= 3 ? e.heading.slice(0, -1) : e.heading;
+    return { primary: parts[0] || "", secondary: parts.slice(1).join(", "), dates: e.heading.length >= 3 ? e.heading[e.heading.length - 1] : "", location: "", parts };
+  }
+  if (e.kind === "education") {
+    const degree = [f.degree, f.major && (f.degree ? `in ${f.major}` : f.major)].filter(Boolean).join(" ");
+    return { primary: f.school || degree, secondary: f.school ? degree : "", dates, location: f.location, parts: [degree || f.school, degree ? f.school : ""].filter(Boolean) };
+  }
+  if (e.kind === "projects") return { primary: f.name, secondary: f.tech, dates, location: "", parts: [f.name, f.tech].filter(Boolean) };
+  return { primary: f.title, secondary: f.company, dates, location: f.location, parts: [f.title, f.company].filter(Boolean) };
+}
+
+const LABEL_RE = /^([^:]{1,40}):\s+(.+)$/;
+
+function layoutDoc(doc, look, base, font) {
+  const m = look.margins;
+  const left = m.x;
+  const right = PAGE_W - m.x;
+  const maxW = right - left;
+  const lh = base * (look.leading || 1.28);
+  const top = PAGE_H - m.top;
+  const pages = [[]];
+  let y = top;
+  const page = () => pages[pages.length - 1];
+  const ensure = (h) => {
+    if (y - h < m.bottom) {
+      pages.push([]);
+      y = top;
+    }
+  };
+  const W = toWinAnsi;
+  const width = (runs, size) => runsWidth(runs, size, font);
+  const linkStyle = (r) => (r.href && look.linkStyle === "underline" ? { ...r, underline: true } : r);
+  const put = (x, size, runs, extra) => runs.length && page().push(lineOp(x, y - size, size, runs.map(linkStyle), extra));
+  const rule = () => page().push({ kind: "line", x1: left, x2: right, y });
+  const centered = look.name !== "left";
+
+  // A line with runs on the left (wrapped) and runs on the right of its first line.
+  const row = (l, r, size) => {
+    const rw = r.length ? width(r, size) : 0;
+    const lines = wrapRuns(l, size, maxW - (rw ? rw + 12 : 0), font);
+    if (!lines.length) lines.push([]);
+    lines.forEach((line, i) => {
+      ensure(lh);
+      put(left, size, line);
+      if (i === 0 && rw) put(right - rw, size, r);
+      y -= lh;
+    });
+  };
+  const bullet = (text) => {
+    const indent = 12;
+    wrapRuns(markRuns(text), base, maxW - indent, font).forEach((line, i) => {
+      ensure(lh);
+      if (i === 0) put(left + 2, base, [{ text: "\x95" }]);
+      put(left + indent, base, line);
+      y -= lh;
+    });
+    y -= look.bulletGap || 0;
+  };
+  const para = (runs, size = base) => {
+    for (const line of wrapRuns(runs, size, maxW, font)) {
+      ensure(lh);
+      put(left, size, line);
+      y -= lh;
+    }
+  };
+
+  const { name = "", contact = [] } = doc.header || {};
+  if (name) {
+    const size = look.name === "centered-caps" ? base * 2.3 : base * (centered ? 1.9 : 2);
+    const runs = look.name === "centered-caps" ? smallCaps(name, size) : [{ text: W(name), bold: true }];
+    ensure(size);
+    put(centered ? (PAGE_W - width(runs, size)) / 2 : left, size, runs);
+    y -= size * 1.25;
+  }
+  if (contact.length) {
+    const size = base * 0.92;
+    const runs = [];
+    contact.forEach((c, i) => {
+      if (i) runs.push({ text: " | " });
+      runs.push(c.href ? { text: W(c.text), href: c.href } : { text: W(c.text) });
+    });
+    for (const line of wrapRuns(runs, size, maxW, font)) {
+      ensure(lh);
+      put(centered ? (PAGE_W - width(line, size)) / 2 : left, size, line);
+      y -= lh;
+    }
+    y -= base * 0.3;
+  }
+  if (doc.summary) {
+    y -= base * 0.2;
+    para(markRuns(doc.summary));
+    y -= base * 0.2;
+  }
+
+  for (const s of doc.sections || []) {
+    y -= base * 0.55;
+    const style = look.sectionTitle;
+    if (style === "smallcaps-rule") {
+      const size = base * 1.2;
+      ensure(size + 6 + lh * 2);
+      put(left, size, smallCaps(s.title, size));
+      y -= size + 2;
+      rule();
+      y -= base * 0.4;
+    } else if (style === "light") {
+      const size = base * 0.95;
+      ensure(size + 6 + lh * 2);
+      put(left, size, [{ text: W(s.title.toUpperCase()), bold: true }], { gray: 0.45, spacing: 1.2 });
+      y -= size + 6;
+    } else {
+      const caps = style === "rule";
+      const size = base * (caps ? 1.12 : 1.15);
+      ensure(size + 6 + lh * 2);
+      put(left, size, [{ text: W(caps ? s.title.toUpperCase() : s.title), bold: true }]);
+      y -= size + 3;
+      if (look.rule) {
+        rule();
+        y -= base * 0.45;
+      } else y -= base * 0.25;
+    }
+
+    for (const e of s.entries || []) {
+      const h = headingOf(e);
+      const dates = h.dates ? [{ text: W(h.dates) }] : [];
+      if (look.heading === "two-line") {
+        if (e.kind === "projects" && !e.heading) {
+          const l = [{ text: W(h.primary), bold: true }];
+          if (h.secondary) l.push({ text: W(" | " + h.secondary), italic: true });
+          row(l, dates, base);
+        } else {
+          row([{ text: W(h.primary), bold: true }], dates, base);
+          if (h.secondary || h.location) row(h.secondary ? [{ text: W(h.secondary), italic: true }] : [], h.location ? [{ text: W(h.location), italic: true }] : [], base);
+        }
+      } else {
+        const l = [{ text: W(h.parts.join(", ")), bold: true }];
+        if (h.location) l.push({ text: W(", " + h.location) });
+        row(l, dates, base);
+      }
+      if (e.fields?.gpa && !e.heading) bullet(`GPA: ${e.fields.gpa}`);
+      for (const b of e.bullets || []) bullet(b);
+      y -= look.entryGap || 0;
+    }
+    for (const it of s.items || []) {
+      if (s.bulleted) bullet(it);
+      else {
+        const label = it.match(LABEL_RE);
+        // Skills lines are plain text (they're also what autofill and keyword matching read), never marks.
+        para(label ? [{ text: W(label[1] + ": "), bold: true }, { text: W(label[2]) }] : [{ text: W(it) }]);
+      }
+    }
+  }
+  pages.remaining = Math.max(0, y - m.bottom);
+  return pages;
+}
+
+/**
+ * A resume doc (resume-doc.js) drawn in a template (resume-templates.js). With fit, the size steps
+ * down by 0.5 from the template's size (or the given one) to its floor until it's one page.
+ * font: one of the template's fonts, instead of its own. Returns { bytes, pages, size }.
+ */
+export function renderResume(doc, { template, size = null, fit = true, title = "Resume", font = null } = {}) {
+  const { pages, size: s, family } = fitDoc(doc, { template, size, fit, font });
+  return { bytes: buildPdf(pages, title, family), pages: pages.length, size: s };
+}
+
+/** How a doc lays out in a template, without building the PDF: { pages, size, remaining }. */
+export function resumeDocInfo(doc, opts = {}) {
+  const { pages, size } = fitDoc(doc, opts);
+  return { pages: pages.length, size, remaining: pages.remaining };
+}
+
+function fitDoc(doc, { template, size = null, fit = true, font = null } = {}) {
+  const { look } = resumeTemplate(template);
+  const family = font || look.font;
+  let s = size ?? look.size;
+  let pages = layoutDoc(doc, look, s, family);
+  while (fit && pages.length > 1 && s - 0.5 >= look.floor) {
+    s = Math.round((s - 0.5) * 2) / 2;
+    pages = layoutDoc(doc, look, s, family);
+  }
+  return { pages, size: s, family };
+}
+
 function buildPdf(pages, title, font) {
   const objs = [];
   const add = (s) => {
@@ -576,14 +969,41 @@ function buildPdf(pages, title, font) {
   };
   const catalogId = add(null);
   const pagesId = add(null);
-  const { regular, bold } = fontOf(font);
-  const fontR = add(`<< /Type /Font /Subtype /Type1 /BaseFont /${regular} /Encoding /WinAnsiEncoding >>`);
-  const fontB = add(`<< /Type /Font /Subtype /Type1 /BaseFont /${bold} /Encoding /WinAnsiEncoding >>`);
+  const fam = fontOf(font);
   const infoId = add(`<< /Title ${pdfTextString(title)} /Producer (OpenApply) >>`);
+  const allRuns = pages.flatMap((ops) => ops.filter((o) => o.kind === "runs").flatMap((o) => o.runs));
+  const resOf = (r) => (r.italic ? (r.bold ? "FBI" : "FI") : r.bold ? "F2" : "F1");
+  // The characters each font resource draws (an embedded font keeps only those glyphs).
+  const used = { F1: new Set(), F2: new Set(), FI: new Set(), FBI: new Set() };
+  for (const ops of pages) {
+    for (const o of ops) {
+      if (o.kind === "text") for (const c of o.s) used[o.bold ? "F2" : "F1"].add(c.charCodeAt(0));
+      if (o.kind === "runs") for (const r of o.runs) for (const c of r.text) used[resOf(r)].add(c.charCodeAt(0));
+    }
+  }
+  const STYLE_OF = { F1: "regular", F2: "bold", FI: "italic", FBI: "boldItalic" };
+  const type1 = (name) => add(`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`);
+  const embed = (res) => {
+    const style = STYLE_OF[res];
+    const e = fam.embedded[style] || (style === "boldItalic" && fam.embedded.bold) || fam.embedded.regular;
+    const gids = new Set([...used[res]].filter((c) => c <= 0xff).map((c) => e.info.gids[c]));
+    const sub = subsetTtf(e.bytes, gids);
+    const name = `${subsetTag([...gids].sort((a, b) => a - b).join(",") + res)}+${e.info.postscriptName}`;
+    const i = e.info;
+    const file = add(`<< /Length ${sub.length} /Length1 ${sub.length} >>\nstream\n${latin1(sub)}\nendstream`);
+    const desc = add(`<< /Type /FontDescriptor /FontName /${name} /Flags ${i.flags} /FontBBox [${i.bbox.join(" ")}] /ItalicAngle ${i.italicAngle} /Ascent ${i.ascent} /Descent ${i.descent} /CapHeight ${i.capHeight} /StemV 80 /FontFile2 ${file} 0 R >>`);
+    return add(`<< /Type /Font /Subtype /TrueType /BaseFont /${name} /FirstChar 32 /LastChar 255 /Widths [${i.widths.slice(32).join(" ")}] /Encoding /WinAnsiEncoding /FontDescriptor ${desc} 0 R >>`);
+  };
+  // Standard fonts: regular and bold always, italics only when used. Embedded: only what's used.
+  let baseRes = "";
+  for (const res of ["F1", "F2", "FI", "FBI"]) {
+    const needed = used[res].size > 0 || (!fam.embedded && (res === "F1" || res === "F2"));
+    if (needed) baseRes += ` /${res} ${fam.embedded ? embed(res) : type1(fam[STYLE_OF[res]])} 0 R`;
+  }
 
   // CJK text (a name in Chinese, Japanese, or Korean) uses PDF's standard CJK fonts, added only
   // when the document has some. Each run gets the font for its script (see cjkFamily).
-  const allText = pages.flatMap((ops) => ops.filter((o) => o.kind === "text").map((o) => o.s)).join("");
+  const allText = pages.flatMap((ops) => ops.filter((o) => o.kind === "text").map((o) => o.s)).join("") + allRuns.map((r) => r.text).join("");
   const hasKana = KANA_RE.test(allText);
   const cjkFonts = new Map(); // family -> { res: "F3" | "F4" | "F5", codes: Set }
   const runsOf = (s) => s.match(/[\u0000-ÿ]+|[ᄀ-ᇿ㄰-㆏가-힯]+|[^\u0000-ÿᄀ-ᇿ㄰-㆏가-힯]+/g) || [];
@@ -601,24 +1021,44 @@ function buildPdf(pages, title, font) {
     const toUni = add(`<< /Length ${cmap.length} >>\nstream\n${cmap}endstream`);
     entry.id = add(`<< /Type /Font /Subtype /Type0 /BaseFont /${f.name} /Encoding /${f.encoding} /DescendantFonts [${cid} 0 R] /ToUnicode ${toUni} 0 R >>`);
   }
-  const fontRes = [...cjkFonts.values()].map((e) => ` /${e.res} ${e.id} 0 R`).join("");
+  const fontRes = baseRes + [...cjkFonts.values()].map((e) => ` /${e.res} ${e.id} 0 R`).join("");
+  const shownRun = (s, res, size) => {
+    let out = "";
+    for (const run of runsOf(s)) {
+      out += run.charCodeAt(0) > 0xff
+        ? `/${cjkFonts.get(cjkFamily(run, hasKana)).res} ${size.toFixed(2)} Tf <${utf16Hex(run)}> Tj `
+        : `/${res} ${size.toFixed(2)} Tf (${esc(run)}) Tj `;
+    }
+    return out;
+  };
 
   const pageIds = [];
   for (const ops of pages) {
     let stream = "";
+    const annots = [];
     for (const op of ops) {
-      if (op.kind === "text") {
-        // One text object; Latin and CJK runs follow each other (each Tj moves the pen along).
+      if (op.kind === "text" || op.kind === "runs") {
+        // One text object; runs (Latin, CJK, each style) follow each other (each Tj moves the pen along).
         let shown = "";
-        for (const run of runsOf(op.s)) {
-          shown += run.charCodeAt(0) > 0xff
-            ? `/${cjkFonts.get(cjkFamily(run, hasKana)).res} ${op.size.toFixed(2)} Tf <${utf16Hex(run)}> Tj `
-            : `/${op.bold ? "F2" : "F1"} ${op.size.toFixed(2)} Tf (${esc(run)}) Tj `;
+        let deco = "";
+        if (op.kind === "text") shown = shownRun(op.s, op.bold ? "F2" : "F1", op.size);
+        else {
+          let x = op.x;
+          for (const r of op.runs) {
+            shown += shownRun(r.text, resOf(r), r.size || op.size);
+            const w = textWidth(r.text, r.size || op.size, r, font);
+            if (r.underline) {
+              const uy = (op.y - op.size * 0.12).toFixed(2);
+              deco += `${(op.size * 0.05).toFixed(2)} w ${op.gray ?? 0} G ${x.toFixed(2)} ${uy} m ${(x + w).toFixed(2)} ${uy} l S 0 G\n`;
+            }
+            if (r.href) annots.push(`<< /Type /Annot /Subtype /Link /Rect [${x.toFixed(2)} ${(op.y - op.size * 0.25).toFixed(2)} ${(x + w).toFixed(2)} ${(op.y + op.size * 0.85).toFixed(2)}] /Border [0 0 0] /A << /S /URI /URI (${esc(uriAscii(r.href))}) >> >>`);
+            x += w;
+          }
         }
         // Optional gray text (0 black .. 1 white) and letter spacing, reset at the end of the object.
         const pre = (op.gray != null ? `${op.gray} g ` : "") + (op.spacing ? `${op.spacing} Tc ` : "");
         const post = (op.spacing ? "0 Tc " : "") + (op.gray != null ? "0 g " : "");
-        stream += `BT ${pre}${op.x.toFixed(2)} ${op.y.toFixed(2)} Td ${shown}${post}ET\n`;
+        stream += `BT ${pre}${op.x.toFixed(2)} ${op.y.toFixed(2)} Td ${shown}${post}ET\n${deco}`;
       } else if (op.kind === "line") {
         stream += `0.6 w ${op.gray ?? 0.3} G ${op.x1} ${op.y.toFixed(2)} m ${op.x2} ${op.y.toFixed(2)} l S 0 G\n`;
       } else if (op.kind === "vline") {
@@ -629,7 +1069,9 @@ function buildPdf(pages, title, font) {
     pageIds.push(
       add(
         `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] ` +
-          `/Resources << /Font << /F1 ${fontR} 0 R /F2 ${fontB} 0 R${fontRes} >> >> /Contents ${contentId} 0 R >>`
+          `/Resources << /Font <<${fontRes} >> >> /Contents ${contentId} 0 R` +
+          (annots.length ? ` /Annots [${annots.join(" ")}]` : "") +
+          " >>"
       )
     );
   }

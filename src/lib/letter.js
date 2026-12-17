@@ -9,6 +9,7 @@
 // - a project block is its name, an optional link line, then what it shows
 
 import { resumeHead } from "./resume.js";
+import { escapeMarks, stripMarks } from "./marks.js";
 import { letterOptions, letterHeader, templateOf, TONES } from "./letter-templates.js";
 
 const KIND_ORDER = ["hiring-manager", "recruiter", "team"];
@@ -35,12 +36,16 @@ export function salutation(opts = {}) {
   return company ? `Dear ${company} Hiring Team,` : "Dear Hiring Manager,";
 }
 
-// A letter without its header (hasHeader, the same rule letterToPdf uses). For a form's cover
-// letter text box; works on hand-edited letters too.
+// A letter without its header (hasHeader, the same rule letterToPdf uses), as plain text (no
+// formatting marks). For a form's cover letter text box; works on hand-edited letters too.
 export function letterBody(text = "") {
   const parts = String(text).split(/\n\s*\n/);
-  return hasHeader(parts) ? parts.slice(1).join("\n\n").trim() : String(text).trim();
+  const body = hasHeader(parts) ? parts.slice(1).join("\n\n").trim() : String(text).trim();
+  return body.split("\n").map(stripMarks).join("\n");
 }
+
+// The AI's words as letter text: a **bold** pair it added is dropped, any other * _ [ stays literal.
+const literal = (s) => escapeMarks(String(s).replace(/\*\*([^*\n]+)\*\*/g, "$1"));
 
 export const DATE_RE = /^(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}$/;
 // The first block is the header when its second line is a contact line, or when the next block is
@@ -63,10 +68,10 @@ export function assembleLetter({ profile = {}, job = {}, contacts = [], out = {}
   const signOff = /^(best|sincerely|regards|best regards|kind regards|thanks|thank you|warmly|cheers),?(\s*\n[^\n]{0,60})?$/i;
   const clean = (x) => String(x || "").replace(/\s+/g, " ").trim();
   const cell = (x) => clean(x).replace(/\|/g, "/");
-  const paragraphs = (out.paragraphs || []).map((p) => String(p || "").trim()).filter((p) => p && !greeting.test(p) && !signOff.test(p));
-  const bullets = c.bullets ? (out.bullets || []).map((b) => clean(b).replace(/^[-•]\s*/, "")).filter(Boolean).slice(0, c.bullets[1]) : [];
-  const rows = c.rows ? (out.rows || []).map((r) => [cell(r?.need), cell(r?.proof)]).filter(([n, p]) => n && p).slice(0, c.rows[1]) : [];
-  const projects = c.projects ? (out.projects || []).map((p) => ({ name: clean(p?.name), link: realLink(p?.link, profile), text: clean(p?.text) })).filter((p) => p.name && p.text && realProject(p.name, profile)).slice(0, 2) : [];
+  const paragraphs = (out.paragraphs || []).map((p) => String(p || "").trim()).filter((p) => p && !greeting.test(p) && !signOff.test(p)).map(literal);
+  const bullets = c.bullets ? (out.bullets || []).map((b) => clean(b).replace(/^[-•]\s*/, "")).filter(Boolean).slice(0, c.bullets[1]).map(literal) : [];
+  const rows = c.rows ? (out.rows || []).map((r) => [cell(r?.need), cell(r?.proof)]).filter(([n, p]) => n && p).slice(0, c.rows[1]).map((r) => r.map(literal)) : [];
+  const projects = c.projects ? (out.projects || []).map((p) => ({ name: clean(p?.name), link: realLink(p?.link, profile), text: clean(p?.text) })).filter((p) => p.name && p.text && realProject(p.name, profile)).slice(0, 2).map((p) => ({ ...p, name: literal(p.name), text: literal(p.text) })) : [];
 
   const who = { job, contacts, salutationName: out.salutationName };
   const date = new Date(now).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });

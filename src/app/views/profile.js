@@ -15,6 +15,9 @@ import { localAiBox } from "../local-ai-ui.js";
 import { TEMPLATES, LENGTHS, TONES, letterOptions, savedLetterOptions } from "../../lib/letter-templates.js";
 import { modelChoices } from "../../lib/models.js";
 import { siteKey } from "../../lib/vault.js";
+import { unrenderableChars } from "../../lib/pdf.js";
+import { openEditor } from "../editor/editor.js";
+import { stripMarks, editableBullets, bulletsFromEditable } from "../../lib/marks.js";
 
 const SECTIONS = [
   ["profile", "Profile", "Edit autofill information", "pencil"],
@@ -240,12 +243,8 @@ function profileSection(ctx) {
         )
       )
     ),
-    h("div", { class: "card" },
-      cardHead("Resume", () => go("#documents")),
-      resume
-        ? docRow("resume", resume.name, `Last uploaded: ${fmtDate(resume.createdAt)}`, h("button", { class: "btn", onclick: () => window.open(base64ToBlobUrl(resume.base64), "_blank") }, "Preview resume"), true)
-        : docRow("resume", "No resume yet", "Upload a PDF to get started", h("button", { class: "btn primary", onclick: upload }, "Upload resume"))
-    ),
+    builtNoteCard(ctx),
+    resumeCard(ctx, resume, upload),
     h("div", { class: "card" },
       cardHead("Cover letter", () => go("#documents/cover")),
       docRow("cover", `${covers} uploaded cover letter${covers === 1 ? "" : "s"}`, "OpenApply also writes one per job from the job page", h("a", { class: "btn", href: "#documents/cover" }, "View cover letters")),
@@ -281,7 +280,8 @@ function profileSection(ctx) {
 // differently), so the PDF autofill uploads shows something else. Tailor makes one per job; Upload
 // reads a new one into this profile.
 function mismatchCard(ctx) {
-  if (!multiProfile() || !store.profile.resumeMismatch) return null;
+  // Only with "Upload my own PDF instead" on: otherwise autofill uploads the resume built from the entries.
+  if (!multiProfile() || !store.profile.resumeMismatch || !store.profile.ownPdf) return null;
   const upload = h("button", { class: "btn" }, "Upload");
   upload.onclick = () => uploadResumeFor({ profileId: store.profile.profileId }).then((ok) => ok && ctx.refresh());
   const tailor = h("button", { class: "btn primary", onclick: () => {
@@ -294,6 +294,48 @@ function mismatchCard(ctx) {
       h("strong", {}, "Your resume PDF doesn't match this profile's entries."),
       h("div", { class: "muted small" }, "Autofill still uploads it. Tailor one for a job, or upload a resume that matches.")),
     h("div", { class: "row" }, tailor, upload));
+}
+
+// The editor for the profile shown; the page is drawn again from what it saved.
+async function editResume(ctx) {
+  await openEditor({ kind: "profile", profileId: store.profile?.profileId }).catch((e) => toast(e.message, "err"));
+  await reloadProfiles({ view: true });
+  ctx.refresh();
+}
+
+// A name (or a lot of words) the PDF fonts can't draw: the resume can't be built, so the upload stays.
+const cantBuild = (p) => unrenderableChars([p.firstName, p.lastName].filter(Boolean).join(" ")) > 0 || unrenderableChars(p.resumeText) > 5;
+
+// Shown once to people whose resume was their uploaded PDF before resumes were built from entries.
+function builtNoteCard(ctx) {
+  const p = store.profile;
+  if (p.builtNoteSeen !== false || p.ownPdf) return null;
+  const seen = () => updateProfile({ builtNoteSeen: true }, "");
+  return h("div", { class: "card built-note", role: "status" },
+    icon("documents"),
+    h("div", { class: "grow" }, h("strong", {}, "Your resume is now built from your profile."), h("div", { class: "muted small" }, "Open the editor to check it.")),
+    h("div", { class: "row" },
+      h("button", { class: "btn", onclick: () => seen().then(() => ctx.refresh()) }, "Dismiss"),
+      h("button", { class: "btn primary", onclick: () => seen().then(() => editResume(ctx)) }, "Open editor")));
+}
+
+// The resume autofill uploads: built from this profile's entries in its template (Edit resume), or
+// the uploaded PDF with "Upload my own PDF instead" on.
+function resumeCard(ctx, resume, upload) {
+  const p = store.profile;
+  const locked = cantBuild(p);
+  const own = !!p.ownPdf || locked;
+  const uploaded = resume
+    ? docRow("resume", resume.name, `Uploaded ${fmtDate(resume.createdAt)}`, h("button", { class: "btn", onclick: () => window.open(base64ToBlobUrl(resume.base64), "_blank") }, "Preview"), own)
+    : docRow("resume", "No PDF uploaded", own ? "Upload one for autofill to use" : "Optional: OpenApply builds your resume from this profile", h("button", { class: own ? "btn primary" : "btn", onclick: upload }, "Upload resume"));
+  return h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Resume"), h("div", { class: "grow" }),
+      h("button", { class: "btn primary", disabled: own, title: own ? "Your own PDF is uploaded instead" : null, onclick: () => editResume(ctx) }, icon("pencil", "sm"), "Edit resume")),
+    h("p", { class: "muted small" }, own ? "Autofill uploads your own PDF." : "Autofill uploads a resume built from this profile, in its template. Edit the wording, order and look in the editor."),
+    h("div", { class: "own-pdf-row" },
+      h("div", { class: "grow" }, h("strong", {}, "Upload my own PDF instead"), locked ? h("div", { class: "muted small" }, "Your resume uses characters our PDF fonts can't draw, so we'll keep uploading your own PDF.") : null),
+      locked ? h("span", { class: "tag" }, "On") : toggleSwitch(!!p.ownPdf, (v) => updateProfile({ ownPdf: v }, "").then(() => ctx.refresh()), "Upload my own PDF instead")),
+    uploaded);
 }
 
 function cardHead(title, onEdit, ic = "pencil") {
@@ -329,7 +371,7 @@ function entriesCard(ctx, title, key, summary, fields) {
               h("strong", {}, main || "Untitled"),
               sub ? h("div", {}, sub) : null,
               h("div", { class: "muted small" }, [dates, extra].filter(Boolean).join(" · ")),
-              e.bullets?.length ? h("ul", { class: "bullets" }, e.bullets.map((b) => h("li", {}, b))) : null,
+              e.bullets?.length ? h("ul", { class: "bullets" }, e.bullets.map((b) => h("li", {}, stripMarks(b)))) : null,
               ownWording(ctx, e, own)
             ),
             h("div", { class: "entry-actions" },
@@ -475,7 +517,7 @@ function editEntry(ctx, key, title, fields, index) {
   const inputs = {};
   const body = h("div", { class: "form-grid" },
     fields.map(([k, label, kind]) => {
-      inputs[k] = kind === "lines" ? h("textarea", { rows: 6, value: (cur[k] || []).join("\n") }) : h("input", { value: cur[k] || "" });
+      inputs[k] = kind === "lines" ? h("textarea", { rows: 6, value: editableBullets(cur[k] || []).join("\n") }) : h("input", { value: cur[k] || "" });
       return field(label, inputs[k], kind === "lines" ? "full" : "");
     })
   );
@@ -502,7 +544,7 @@ function editEntry(ctx, key, title, fields, index) {
       onClick: async () => {
         // The entry keeps its id, so the edit changes it in the history instead of adding a copy.
         const entry = cur.id ? { id: cur.id } : {};
-        for (const [k, , kind] of fields) entry[k] = kind === "lines" ? inputs[k].value.split("\n").map((s) => s.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) : inputs[k].value.trim();
+        for (const [k, , kind] of fields) entry[k] = kind === "lines" ? bulletsFromEditable(inputs[k].value.split("\n").map((s) => s.replace(/^[-•*]\s*/, "").trim()).filter(Boolean), cur[k] || []) : inputs[k].value.trim();
         const list = [...(store.profile[key] || [])];
         if (index == null) list.unshift(entry);
         else list[index] = entry;
@@ -564,14 +606,14 @@ function otherCard(ctx) {
   const other = store.profile.other || [];
   return h("div", { class: "card" },
     cardHead("Other sections", () => {
-      const ta = h("textarea", { rows: 12, value: other.map((s) => `${s.heading}\n${s.items.map((i) => "- " + i).join("\n")}`).join("\n\n") });
+      const ta = h("textarea", { rows: 12, value: other.map((s) => `${s.heading}\n${editableBullets(s.items).map((i) => "- " + i).join("\n")}`).join("\n\n") });
       modal("Edit other sections", h("div", {}, h("p", { class: "muted small" }, "One section per block: a heading line, then bullet lines starting with \"-\"."), ta), [
         { label: "Cancel" },
         {
           label: "Save",
           primary: true,
           onClick: async () => {
-            const secs = ta.value.split(/\n\s*\n/).map((b) => b.split("\n").filter(Boolean)).filter((b) => b.length).map(([heading, ...items]) => ({ heading: heading.trim(), items: items.map((i) => i.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) }));
+            const secs = ta.value.split(/\n\s*\n/).map((b) => b.split("\n").filter(Boolean)).filter((b) => b.length).map(([heading, ...items]) => ({ heading: heading.trim(), items: bulletsFromEditable(items.map((i) => i.replace(/^[-•*]\s*/, "").trim()).filter(Boolean), other.flatMap((o) => o.items || [])) }));
             await updateProfile({ other: keepSectionIds(other, secs) });
             ctx.refresh();
           },
@@ -582,9 +624,9 @@ function otherCard(ctx) {
       // With more than one profile each section can move, leave this profile, or go everywhere.
       ? h("ul", { class: "entries" }, other.map((s, i) =>
           h("li", {},
-            h("div", { class: "grow" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((x) => h("li", {}, x)))),
+            h("div", { class: "grow" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((x) => h("li", {}, stripMarks(x))))),
             h("div", { class: "entry-actions" }, moveButtons(ctx, "other", other, i, s.heading), s.id ? entryMenu(ctx, "other", s, s.heading) : null))))
-      : other.map((s) => h("div", { class: "skill-group" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((i) => h("li", {}, i))))),
+      : other.map((s) => h("div", { class: "skill-group" }, h("strong", {}, s.heading), h("ul", { class: "bullets" }, s.items.map((i) => h("li", {}, stripMarks(i)))))),
     notHere(ctx, "other", (e) => e.heading)
   );
 }

@@ -391,3 +391,9 @@ test("addToHistory: a CV adds only what the history lacks, unpicked; reading it 
   assert.equal(twice.added, 0);
   assert.deepEqual(twice.base, once.base);
 });
+
+test("a blank school (just added) never blanks the school facts", () => {
+  const f = P.historyFacts({ education: [{ school: "State University", degree: "BS", major: "Math", end: "May 2026" }, { school: "", degree: "", end: "" }] });
+  assert.equal(f.school, "State University");
+  assert.equal(f.major, "Math");
+});
