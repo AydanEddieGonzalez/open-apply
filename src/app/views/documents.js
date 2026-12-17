@@ -269,17 +269,20 @@ export async function render(ctx, params) {
     uploadsBody.replaceChildren(h("div", { class: "doc-grid" }, newCard, ...shown.map((d) => docCard(d, ctx))));
   };
 
-  // Tailored for jobs: one card per job with its tailored resume and cover letter.
+  // Tailored for jobs: one row per job with its tailored resume and cover letter. The newest
+  // TAILOR_SHOWN show until "Show all"; a search always shows every match.
   const tailoredBody = h("div", {});
   const count = h("span", { class: "docs-count" });
   const drawTailored = () => {
     const shown = jobs.filter((j) => matches(j.company, j.title, j.host));
     count.textContent = shown.length === jobs.length ? String(jobs.length) : `${shown.length} of ${jobs.length}`;
+    const cut = !state.allTailored && !state.q.trim() && shown.length > TAILOR_SHOWN;
+    const more = cut ? h("button", { class: "set-action setting-row tailor-more", onclick: () => { state.allTailored = true; drawTailored(); } }, `Show all ${shown.length}`) : null;
     tailoredBody.replaceChildren(
       !jobs.length
         ? h("div", { class: "tailor-empty" }, icon("documents", "lg"), h("p", {}, "Nothing tailored yet. When you autofill a job, OpenApply tailors your resume for it and it shows up here."))
         : shown.length
-          ? h("div", { class: "tailor-grid" }, shown.map((j) => tailoredCard(j, ctx)))
+          ? h("div", { class: "card tailor-list" }, (cut ? shown.slice(0, TAILOR_SHOWN) : shown).map((j) => tailoredRow(j, ctx)), more)
           : h("p", { class: "muted" }, "No tailored documents match your search.")
     );
   };
@@ -403,8 +406,11 @@ function builtCard(v, ctx) {
         h("button", { class: "btn small ghost", disabled: !!v.ownPdf || !entries, onclick: () => pdf().then((b) => downloadBase64(b, fileName)).catch((e) => toast(e.message, "err")) }, "Download"))));
 }
 
-// One job's tailored documents: which job (logo, company, title), a button per file, and actions.
-function tailoredCard(j, ctx) {
+const TAILOR_SHOWN = 10;
+
+// One job's tailored documents on one line: logo, company · title, a chip per file (opens the
+// editor), when, and a menu with preview, download, the posting, and delete.
+function tailoredRow(j, ctx) {
   const { art } = j;
   const company = j.company || j.host || "Job";
   const slugCo = company.replace(/\W+/g, "_");
@@ -417,26 +423,22 @@ function tailoredCard(j, ctx) {
   const more = h("button", { class: "icon-btn", "aria-label": `Actions for ${company} documents` }, icon("kebab"));
   more.onclick = () =>
     menu(more, [
+      ...files.map((f) => ({ label: `Preview ${f.label.toLowerCase()}`, onClick: () => preview(f) })),
       ...files.map((f) => ({ label: `Download ${f.label.toLowerCase()}`, onClick: () => downloadBase64(f.base64, f.file) })),
       { label: "Open job posting", onClick: () => window.open(j.url, "_blank", "noopener") },
       ...files.map((f) => ({ label: `Delete ${f.label.toLowerCase()}`, danger: true, onClick: () => removeTailored(j, f, ctx) })),
     ]);
 
-  return h("article", { class: "tailor-card", "aria-label": `${company}${j.title ? ", " + j.title : ""}` },
-    h("div", { class: "tailor-head" },
-      companyLogo(company, "", { url: j.url, logo: !!j.company }),
-      h("div", { class: "tailor-text" },
-        h("div", { class: "tailor-co" }, company),
-        h("div", { class: "tailor-title" }, j.title || "Untitled job")
-      ),
-      more
-    ),
+  return h("article", { class: "tailor-row", "aria-label": `${company}${j.title ? ", " + j.title : ""}` },
+    companyLogo(company, "", { url: j.url, logo: !!j.company }),
+    h("div", { class: "tailor-text" },
+      h("span", { class: "tailor-co" }, company),
+      h("span", { class: "tailor-title" }, j.title || "Untitled job")),
     h("div", { class: "tailor-files" },
-      files.map((f) => h("span", { class: "tailor-file-wrap" },
-        h("button", { class: "tailor-file " + f.kind, title: `Preview the ${f.label.toLowerCase()}`, onclick: () => preview(f) }, icon("documents", "sm"), f.label),
-        h("button", { class: "link tailor-edit", "aria-label": `Edit the ${f.label.toLowerCase()} for ${company}`, onclick: () => editTailored(j, f, ctx) }, "Edit")))
-    ),
-    h("div", { class: "muted small" }, j.at ? `Tailored ${timeAgo(j.at)}` : "")
+      files.map((f) => h("button", { class: "tailor-file " + f.kind, "aria-label": `Edit the ${f.label.toLowerCase()} for ${company}`, onclick: () => editTailored(j, f, ctx) },
+        f.kind === "cover" ? "Letter" : f.label))),
+    h("span", { class: "tailor-when muted small", title: j.at ? new Date(j.at).toLocaleString() : "" }, j.at ? timeAgo(j.at) : ""),
+    more
   );
 }
 

@@ -2094,13 +2094,13 @@ def main():
         app.wait_for_timeout(500)
         yours_n, built_n = app.locator("section[aria-labelledby=docs-yours] .doc-card").count(), app.locator(".doc-card.built").count()
         check(yours_n == 2 and built_n == 1, f"your resumes: the built resume, then the New card and the upload ({yours_n} uploaded, {built_n} built)")
-        tailored = app.locator(".tailor-grid .tailor-card")
-        check(tailored.count() >= 2, f"tailored for jobs: one card per job ({tailored.count()})")
+        tailored = app.locator(".tailor-list .tailor-row")
+        check(tailored.count() >= 2, f"tailored for jobs: one row per job ({tailored.count()})")
         first = tailored.first
         check(first.locator(".tailor-file.resume").count() == 1 and first.locator(".tailor-title").inner_text().strip() != "",
-              "a tailored card shows the job title and its resume")
+              "a tailored row shows the job title and its resume")
         app.fill(".docs-top input[type=search]", "zzz-nothing")
-        check(app.locator(".tailor-card").count() == 0 and "No tailored documents match" in app.inner_text(".page"), "search filters the tailored section")
+        check(app.locator(".tailor-row").count() == 0 and "No tailored documents match" in app.inner_text(".page"), "search filters the tailored section")
         app.fill(".docs-top input[type=search]", "")
         # A second resume is only stored: it doesn't replace the profile or the default.
         parses_before = sum("Read the attached resume" in c for c in llm_calls)

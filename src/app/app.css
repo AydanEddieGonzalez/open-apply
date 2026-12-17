@@ -525,20 +525,20 @@ textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .docs-sec-head h2 { font-size: 1.25rem; letter-spacing: -0.01em; }
 .docs-sec-head + .docs-sec-sub { margin: -10px 0 18px; }
 .docs-count { font-size: 0.8125rem; font-weight: 600; color: var(--muted); background: var(--chip); border-radius: 999px; padding: 2px 10px; font-variant-numeric: tabular-nums; }
-.tailor-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
-.tailor-card {
-  display: flex; flex-direction: column; gap: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px;
-  box-shadow: var(--shadow); transition: border-color var(--t-ui) var(--ease), box-shadow var(--t-ui) var(--ease);
-}
-.tailor-card:hover { border-color: var(--line-strong); box-shadow: 0 6px 18px -10px rgba(16, 24, 32, 0.25); }
-.tailor-head { display: flex; align-items: center; gap: 12px; }
-.tailor-head .icon-btn { margin: -6px -6px 0 auto; align-self: flex-start; }
-.tailor-text { min-width: 0; flex: 1; }
-.tailor-co { font-weight: 650; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tailor-title { color: var(--muted); font-size: 0.875rem; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.tailor-files { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Tailored for jobs: one line per job, hairline-separated, inset like Settings' lists */
+.tailor-list { padding: 0 0 0 16px; overflow: hidden; }
+.tailor-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 10px 8px 0; border-top: 1px solid var(--line); }
+.tailor-row:first-child { border-top: 0; }
+.tailor-row .co-logo { width: 32px; height: 32px; font-size: 0.75rem; border-radius: 8px; }
+.tailor-text { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; overflow: hidden; white-space: nowrap; }
+.tailor-co { font-weight: 600; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.tailor-title { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tailor-title::before { content: "·"; margin-right: 8px; }
+.tailor-files { display: flex; gap: 6px; flex: none; width: 142px; }
+.tailor-when { flex: none; width: 84px; text-align: right; white-space: nowrap; }
+.set-action.tailor-more { border-top: 1px solid var(--line); color: var(--brand-ink); font-weight: 500; justify-content: center; padding: 12px 16px 12px 0; }
 .tailor-file {
-  display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 7px 14px 7px 11px; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer;
   transition: transform var(--t-press) var(--ease), filter var(--t-ui) var(--ease);
 }
 .tailor-file.resume { background: var(--brand-soft); color: var(--brand-ink); }
@@ -549,6 +549,7 @@ textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .tailor-empty { display: flex; align-items: center; gap: 14px; padding: 22px 20px; border: 1.5px dashed var(--line-strong); border-radius: var(--r-card); color: var(--muted); }
 .tailor-empty p { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .tailor-file:active { transform: none; } }
+@media (max-width: 700px) { .tailor-title { display: none; } .tailor-when { display: none; } }
 
 /* Profile */
 .profile-grid { display: grid; grid-template-columns: 430px minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -1164,8 +1165,6 @@ h1, .home-band h1, .jd-title, .stat-n, .brand, .profile-name, .streak-count, .sp
 /* Resume editor entry points (editor/editor.js) */
 .built-note { display: flex; align-items: center; gap: 14px; background: var(--brand-softer); border-color: var(--brand-soft); }
 .own-pdf-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 6px 0 4px; }
-.tailor-file-wrap { display: inline-flex; align-items: center; gap: 4px; }
-.tailor-edit { font-size: 12px; }
 .doc-card.built .doc-foot { flex-direction: column; align-items: stretch; gap: 8px; }
 .built-actions { gap: 4px; }
 .paper-btn:disabled { cursor: default; opacity: 0.7; }
