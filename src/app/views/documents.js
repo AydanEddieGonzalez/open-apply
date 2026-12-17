@@ -26,7 +26,8 @@ async function tailoredJobs() {
   for (const [k, art] of Object.entries(all)) {
     if (!art || (!art.tailoredPdf && !art.coverLetterPdf)) continue;
     const job = art.job || {};
-    const url = "https://" + k.slice(4);
+    // The address it was saved from: its key may be a posting id (greenhouse.io/jobs/123), no page.
+    const url = art.pageUrl || "https://" + k.slice(4);
     let host = "";
     try {
       host = new URL(url).host.replace(/^www\./, "");

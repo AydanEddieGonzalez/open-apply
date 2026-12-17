@@ -1491,7 +1491,7 @@ def main():
         size_before = page.eval_on_selector("#resume", "e => e.files[0]?.size || 0")
         att = sw.evaluate("""async () => {
             const [tab] = await chrome.tabs.query({url: "https://job-boards.greenhouse.io/*"});
-            const key = "job:boards.greenhouse.io/acme/jobs/1"; // job-boards. and boards. share one key
+            const key = "job:greenhouse.io/jobs/1"; // one key per Greenhouse job id, whatever the host
             const art = (await chrome.storage.local.get(key))[key] || {};
             await chrome.storage.local.set({[key]: {...art, tailoredPdf: btoa("%PDF-1.4 retailored " + "x".repeat(50))}});
             const cover = await chrome.tabs.sendMessage(tab.id, {type: "oa:attach", what: "cover"});

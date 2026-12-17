@@ -60,6 +60,12 @@ export function postingId(url) {
     return /^\d+$/.test(id) ? "gh:" + id : "";
   }
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ashbyJid = u.searchParams.get("ashby_jid") || "";
+  if (uuid.test(ashbyJid)) return "ashby:" + ashbyJid.toLowerCase(); // an Ashby job on the company's own page
+  // Oracle Recruiting Cloud: /job/<id> and /requisitions/preview/<id>, with or without a language
+  // (/en/sites/CX/...), and the form under /job/<id>/apply/... are one requisition.
+  const oracle = /\.oraclecloud\.com$/.test(host) && u.pathname.match(/\/hcmUI\/CandidateExperience\/(?:.*\/)?(?:job|requisitions\/preview)\/(\d+)(?:\/|$)/i)?.[1];
+  if (oracle) return `oracle:${host}:${oracle}`;
   if (/(^|\.)lever\.co$/.test(host)) return uuid.test(parts[1] || "") ? "lever:" + parts[1].toLowerCase() : "";
   if (host === "jobs.ashbyhq.com") return uuid.test(parts[1] || "") ? "ashby:" + parts[1].toLowerCase() : "";
   if (/\.myworkday(jobs|site)\.com$/.test(host)) {
@@ -205,6 +211,61 @@ export function pipelineStats(apps, now = Date.now()) {
   }
   return { applied, heard, interviews, offers, ghosted, responseRate: applied ? heard / applied : 0 };
 }
+
+// Rows that are one job (keyFn: storage's jobKey) as one row, or null when there are none. Rows used
+// to be kept per address, so one application could have a Saved row (its posting), another from
+// filling its form, and an Applied one from its last step. The row that got furthest leads (REACH: one
+// that went out over one only saved or archived, then the later stage, then the latest change). Its
+// status, profile, history, and AI checks stay; the others fill what it lacks. Contacts are joined,
+// notes kept once each, createdAt and appliedAt the earliest, url the first row's (usually the posting).
+export function mergeDuplicateApps(list = [], keyFn = (u) => u) {
+  const groups = new Map();
+  list.forEach((a, i) => {
+    const k = a?.url ? keyFn(a.url) : `#${i}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(a);
+  });
+  if ([...groups.values()].every((g) => g.length === 1)) return null;
+  return [...groups.values()].map((g) => (g.length === 1 ? g[0] : mergeApps(g)));
+}
+
+// How far an application got, for picking the row that leads. Archived is a row put away (often a
+// duplicate archived by hand), so it never leads one that's still going, even one only saved.
+const REACH = { Archived: -1, Saved: 0, Applied: 2, Screen: 3, Interviewing: 4, Rejected: 5, Offer: 6, Accepted: 7 };
+
+function mergeApps(group) {
+  const went = (a) => (APPLIED_STAGES.has(normalizeStatus(a.status)) || a.appliedAt ? 1 : 0);
+  const lead = [...group].sort((a, b) => went(b) - went(a) || REACH[normalizeStatus(b.status)] - REACH[normalizeStatus(a.status)] || (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  const byTime = [...group].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+  const merged = Object.assign({}, ...byTime.map(filled), filled(lead));
+  const all = (k) => group.flatMap((a) => (Array.isArray(a[k]) ? a[k] : []));
+  const nums = (k) => group.map((a) => a[k]).filter((v) => typeof v === "number");
+  const oldest = [...group].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))[0];
+  merged.url = oldest.url;
+  merged.status = lead.status;
+  if (nums("createdAt").length) merged.createdAt = Math.min(...nums("createdAt"));
+  if (nums("appliedAt").length) merged.appliedAt = Math.min(...nums("appliedAt"));
+  if (nums("updatedAt").length) merged.updatedAt = Math.max(...nums("updatedAt"));
+  if (nums("filledAt").length) merged.filledAt = Math.max(...nums("filledAt"));
+  // The lead row's history is the job's; another row's entries count only from before it starts
+  // (the Saved its posting got first), and a status twice in a row is kept once.
+  const spine = Array.isArray(lead.history) ? lead.history : [];
+  const start = spine.length ? Math.min(...spine.map((h) => h.at || 0)) : Infinity;
+  const earlier = group.filter((a) => a !== lead).flatMap((a) => (Array.isArray(a.history) ? a.history : [])).filter((h) => (h.at || 0) < start);
+  const history = [...earlier.sort((a, b) => (a.at || 0) - (b.at || 0)), ...spine].filter((h, i, arr) => i === 0 || normalizeStatus(h.status) !== normalizeStatus(arr[i - 1].status));
+  if (history.length || group.some((a) => "history" in a)) merged.history = history;
+  // AI checks point at entries in their own row's history (Undo pops the last one), so only the lead's.
+  if (lead.aiChecks) merged.aiChecks = lead.aiChecks;
+  else delete merged.aiChecks;
+  const seen = new Set();
+  const contacts = all("contacts").filter((c) => !c?.id || (!seen.has(c.id) && seen.add(c.id)));
+  if (contacts.length || group.some((a) => "contacts" in a)) merged.contacts = contacts;
+  const notes = [...new Set(group.map((a) => String(a.notes || "").trim()).filter(Boolean))];
+  if (notes.length) merged.notes = notes.join("\n\n");
+  return merged;
+}
+// A row's fields that hold something (an empty title never covers another row's).
+const filled = (a) => Object.fromEntries(Object.entries(a).filter(([, v]) => v !== "" && v != null));
 
 // History entry for a status change (kept on the tracker entry as app.history).
 // next.historyExtra (optional) is spread into the pushed entry, e.g. { ai: true }; it isn't saved on the app.
