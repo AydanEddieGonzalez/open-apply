@@ -975,7 +975,9 @@ function aiSettingsCard(ctx) {
     status.className = "key-status " + kind;
     status.replaceChildren(icon(kind === "ok" ? "checkCircle" : kind === "bad" ? "x" : "key", "sm"), text);
   };
-  const showStatus = () => (keyInputs[picked].value.trim() ? setStatus("ok", "Key saved") : setStatus("off", "No key yet"));
+  let localOn = false;
+  const showStatus = () => (keyInputs[picked].value.trim() ? setStatus("ok", "Key saved")
+    : setStatus("off", localOn ? "No key yet. Using Chrome's built-in AI" : "No key yet"));
 
   // Only these fields come from this card; everything else is the live settings, so a switch flipped
   // elsewhere since this page rendered is never reverted.
@@ -983,8 +985,12 @@ function aiSettingsCard(ctx) {
     models: { ...store.settings.models, [id]: modelInputs[id].value() || DEFAULT_SETTINGS.models[id] },
     fastModels: { ...store.settings.fastModels, [id]: fastInputs[id].value() },
   }, "Saved.");
-  const localHolder = h("div");
+  const localHolder = h("div", { class: "local-holder" });
   const drawLocal = () => localHolder.replaceChildren(store.settings.keys?.[store.settings.provider] ? "" : localAiBox({
+    onState: (state) => {
+      const on = state === "available";
+      if (on !== localOn) { localOn = on; showStatus(); }
+    },
     onChange: async (state) => {
       if (state !== "available") return;
       const pending = store.documents.find((d) => d.kind === "resume" && d.pendingImport);

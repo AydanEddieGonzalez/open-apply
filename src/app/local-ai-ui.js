@@ -33,19 +33,23 @@ export async function refreshAiLocal() {
 }
 
 const TEXT = {
-  unavailable: "Not available on this computer. It needs a recent desktop Chrome, 22 GB free, and a strong enough computer.",
-  downloadable: "No key? Chrome can run a smaller AI on this computer for free. Nothing is sent anywhere. It's less accurate than an API key.",
-  downloading: "Downloading Chrome's built-in AI…",
-  available: "On. Less accurate than an API key. Add a key above for better results.",
+  downloadable: "Free and private, less accurate than a key",
+  downloading: "Downloading…",
 };
 
-// Settings' box. onChange(state) after it changes (so the page can redraw what depends on it).
-export function localAiBox({ onChange = () => {} } = {}) {
-  const status = el("p", { class: "muted small" }, "Checking Chrome's built-in AI…");
+// Settings' row: only while there's something to do (Turn on, or the download under way). Once it's
+// on, or on a computer that can't run it, the row stays hidden. onState(state) on every check, and
+// onChange(state) after Turn on, so the page can redraw what depends on it.
+export function localAiBox({ onChange = () => {}, onState = () => {} } = {}) {
+  const status = el("div", { class: "set-sub" }, "");
   const btn = el("button", { class: "btn", type: "button", hidden: "" }, "Turn on");
-  const box = el("div", { class: "local-ai-box", "data-tour": "local-ai" }, el("h4", {}, "Chrome's built-in AI"), status, btn);
+  const box = el("div", { class: "setting-row local-ai-row", "data-tour": "local-ai", hidden: "" },
+    el("div", { class: "grow" }, el("strong", {}, "Use Chrome's built-in AI"), status), btn);
   const show = (state, pct) => {
-    status.textContent = state === "downloading" && pct != null ? `Downloading Chrome's built-in AI… ${pct}%` : TEXT[state] || TEXT.unavailable;
+    onState(state);
+    status.textContent = state === "downloading" && pct != null ? `Downloading… ${pct}%` : TEXT[state] || "";
+    if (state === "downloadable" || state === "downloading") box.removeAttribute("hidden");
+    else box.setAttribute("hidden", "");
     if (state === "downloadable") btn.removeAttribute("hidden");
     else btn.setAttribute("hidden", "");
   };
