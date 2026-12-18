@@ -976,8 +976,17 @@ function aiSettingsCard(ctx) {
     status.replaceChildren(icon(kind === "ok" ? "checkCircle" : kind === "bad" ? "x" : "key", "sm"), text);
   };
   let localOn = false;
-  const showStatus = () => (keyInputs[picked].value.trim() ? setStatus("ok", "Key saved")
-    : setStatus("off", localOn ? "No key yet. Using Chrome's built-in AI" : "No key yet"));
+  // Each provider's last check ({ key, kind, text }). The line shows the shown provider's only, so a
+  // check that finishes after a switch to another provider waits for a switch back, and one for a
+  // key since retyped is never shown.
+  const checked = {};
+  const showStatus = () => {
+    const typed = keyInputs[picked].value.trim();
+    if (typed !== (store.settings.keys?.[picked] || "")) return setStatus("off", typed ? "Saves when you leave the box" : "Removed when you leave the box");
+    if (!typed) return setStatus("off", localOn ? "No key yet. Using Chrome's built-in AI" : "No key yet");
+    const c = checked[picked];
+    return c?.key === typed ? setStatus(c.kind, c.text) : setStatus("ok", "Key saved");
+  };
 
   // Only these fields come from this card; everything else is the live settings, so a switch flipped
   // elsewhere since this page rendered is never reverted.
@@ -1002,16 +1011,21 @@ function aiSettingsCard(ctx) {
     if (key === (store.settings.keys?.[id] || "")) return;
     await saveSetting({ keys: { ...store.settings.keys, [id]: key } }, "");
     drawLocal();
+    delete checked[id];
     if (!key) return showStatus();
-    setStatus("off", "Checking…");
+    checked[id] = { key, kind: "off", text: "Checking…" };
+    showStatus();
+    // This provider's key, whichever tile is picked by the time it's checked.
     try {
-      await send("testKey");
-      setStatus("ok", "Key works");
+      await send("testKey", { provider: id });
+      if (checked[id]?.key === key) checked[id] = { key, kind: "ok", text: "Key works" };
     } catch (e) {
-      setStatus("bad", e.message || "That key didn't work");
-      return;
+      if (checked[id]?.key === key) checked[id] = { key, kind: "bad", text: e.message || "That key didn't work" };
+      return showStatus();
     }
-    // A resume uploaded before there was a key gets read now.
+    showStatus();
+    // A resume uploaded before there was a key gets read now (with the provider in use).
+    if (id !== store.settings.provider) return;
     const pending = store.documents.find((d) => d.kind === "resume" && d.pendingImport);
     if (pending) await importResume(pending).catch((e) => toast(e.message, "err"));
   };

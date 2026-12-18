@@ -2203,6 +2203,17 @@ def main():
         st = sw.evaluate("async () => (await chrome.storage.local.get('settings')).settings")
         check(st["keys"]["anthropic"] == "sk-ant-test2" and "Key works" in app.inner_text("#set-ai .key-status"), f"settings: a pasted key saves on leaving the box and is checked ({app.inner_text('#set-ai .key-status')!r})")
         app.fill("#key-anthropic", "sk-ant-test"); app.press("#key-anthropic", "Tab"); app.wait_for_timeout(1500)
+        # A key typed, then another provider's tile clicked: the key is checked as Anthropic's (it used
+        # to be tested as OpenAI's, which has none), and each pane shows only its own result.
+        app.fill("#key-anthropic", "sk-ant-test3")
+        check("Saves when you leave" in app.inner_text("#set-ai .key-status"), f"settings: a typed key isn't called saved before it is ({app.inner_text('#set-ai .key-status')!r})")
+        app.click("label[for=provider-openai]")
+        app.wait_for_timeout(2000)
+        check("No key yet" in app.inner_text("#set-ai .key-status"), f"settings: OpenAI's pane shows OpenAI's status, not Anthropic's check ({app.inner_text('#set-ai .key-status')!r})")
+        app.click("label[for=provider-anthropic]")
+        app.wait_for_function("() => /Key works|didn't|invalid|error/i.test(document.querySelector('#set-ai .key-status')?.textContent || '')", timeout=15000)
+        check("Key works" in app.inner_text("#set-ai .key-status"), f"settings: back on Anthropic, its key was checked as Anthropic's ({app.inner_text('#set-ai .key-status')!r})")
+        app.fill("#key-anthropic", "sk-ant-test"); app.press("#key-anthropic", "Tab"); app.wait_for_timeout(1500)
         app.click(".key-reveal >> visible=true")
         check(app.get_attribute("#key-anthropic", "type") == "text", "settings: Show reveals the key")
         app.click(".key-reveal >> visible=true")

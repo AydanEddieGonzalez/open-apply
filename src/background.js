@@ -452,8 +452,14 @@ const handlers = {
     }
     return saveJobArtifacts(url, { profileId });
   },
-  async testKey() {
-    const settings = await getSettings();
+  // provider: test that provider's key (Settings' key box it was typed in), not the one picked now:
+  // a key typed for one provider, then a click on another's tile, saved and tested both at once.
+  async testKey({ provider } = {}) {
+    let settings = await getSettings();
+    if (provider && provider !== settings.provider) {
+      if (!Object.hasOwn(settings.keys || {}, provider) && !Object.hasOwn(settings.models || {}, provider)) throw new Error("Unknown AI provider.");
+      settings = { ...settings, provider };
+    }
     // Chrome's built-in model would answer the ping, so "your key works" would be false.
     if (!settings.keys?.[settings.provider]) throw new Error("Add a key first, then test it.");
     const text = (await complete({ settings, system: "Reply with exactly: ok", prompt: "ping", maxTokens: 200, effort: "low" })).trim();
