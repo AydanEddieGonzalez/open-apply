@@ -22,7 +22,7 @@ const OA = globalThis.OA;
 const fake = (value, extra = {}) => ({ value, getAttribute: () => null, closest: () => null, ...extra });
 const SALT = "s1";
 const fp = (v) => OA.reportFingerprint(v, SALT);
-const META = { version: "0.2.0", host: "boards.greenhouse.io", path: "/acme/jobs/1", adapter: "greenhouse", generic: false, step: "", multiStep: false, reviewStep: false };
+const META = { version: "1.0.0", host: "boards.greenhouse.io", path: "/acme/jobs/1", adapter: "greenhouse", generic: false, step: "", multiStep: false, reviewStep: false };
 const outline = (fields, track = new Map()) => OA.formOutline(fields, { track, salt: SALT, meta: META });
 
 test("scrubs labels", () => {
@@ -46,7 +46,7 @@ test("statuses", () => {
   assert.deepEqual(o.fields.map((f) => f.status), ["filled", "changed", "prefilled", "missing"]);
   assert.equal(o.fields[0].label, "First Name");
   assert.equal(o.v, 1);
-  assert.equal(o.openapply, "0.2.0");
+  assert.equal(o.openapply, "1.0.0");
   assert.equal(o.adapter, "greenhouse");
 });
 

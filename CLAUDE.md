@@ -8,7 +8,7 @@ OpenApply is a Manifest V3 Chrome extension: an open-source, bring-your-own-API-
 
 It autofills job applications from a saved profile. It also tailors the resume per job with AI and uploads it as a PDF, answers custom questions with AI, writes cover letters, scores job fit, runs a queue of jobs (auto-apply), and tracks applications. AI providers: Anthropic, OpenAI, Gemini, called directly from the browser with the user's own key. There's no backend server.
 
-**Status:** v0.2.0. It's built and passes unit tests plus a Playwright e2e test against mock Greenhouse and Lever pages with a mocked Anthropic API. **It has not been tested yet against live job sites or with real API keys.** That's the top priority.
+**Status:** v1.0.0, the first Chrome Web Store release. Real applications have been filled out on live Greenhouse and Lever forms. Ashby, Workday, SmartRecruiters, Oracle, and SuccessFactors have had parts checked on live forms (see Known gaps). Amazon, Google, and Microsoft are still marked beta: their forms are behind a sign-in and have only been tested against made-up mocks. Unit tests plus a Playwright e2e test run against mock pages with a mocked Anthropic API.
 
 ## Non-negotiable product rules
 
@@ -476,7 +476,7 @@ To load it manually: open `chrome://extensions`, turn on Developer mode, use Loa
    - Outlines (green/purple/yellow) don't show inside shadow roots (`content.css` only styles the page). The side panel's "Show me" (`reveal`) does find fields in open shadow roots (it searches `OA.openRoots` and sets its outline inline there), but not in iframes.
    - Multi-step forms are filled one step at a time: the user presses Next, then Autofill again.
    - Only the Workable fixture and the first steps of Jobvite and Oracle were copied from live pages. The rest were built from known patterns (each header says which); re-check them against live sites.
-10. Chrome Web Store: the submission material is in place (`store/`, `docs/privacy.html`, `npm run package`). First listing goes in **Unlisted**, then Public once it holds up on real sites. Before submitting: put the owner's OpenApply contact email in `docs/privacy.html` (replacing `CONTACT_EMAIL`) and turn on GitHub Pages (branch `main`, folder `/docs`).
+10. Chrome Web Store: the submission material is in place (`store/`, `docs/privacy.html`, `npm run package`). It is listed **Public** from v1.0.0 (it held up on live Greenhouse and Lever applications). GitHub Pages (branch `main`, folder `/docs`) must be on: the listing links its privacy page. `npm run package` refuses while `docs/privacy.html` says `CONTACT_EMAIL`.
 
 ## Conventions
 - Plain modern JS, no TypeScript, no framework. 2-space indent, double quotes, semicolons.

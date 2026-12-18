@@ -204,4 +204,4 @@ https://aydaneddiegonzalez.github.io/open-apply/privacy.html
 
 ## Visibility
 
-Unlisted (switch to Public once it holds up on real job sites).
+Public.

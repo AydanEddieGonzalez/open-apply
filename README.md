@@ -16,7 +16,7 @@
 
 Jobs come from public community internship and new-grad lists (updated daily) and from companies you follow, read live from their public Greenhouse, Lever, and Ashby job boards. No account and no server.
 
-Built-in support: **Greenhouse, Lever, Ashby, Workday (beta)**. Other sites work in best-effort generic mode once you allow it.
+Built-in support: **Greenhouse, Lever, Ashby, Workday**. Other sites work in best-effort generic mode once you allow it.
 
 ## Install from the Chrome Web Store
 
@@ -74,7 +74,7 @@ The full privacy policy: [aydaneddiegonzalez.github.io/open-apply/privacy.html](
 | Greenhouse | ✅ | Classic, new boards, and embedded iframes |
 | Lever | ✅ | Waits for Lever's resume parser before filling |
 | Ashby | ✅ | Handles Ashby's Yes/No button questions |
-| Workday | 🧪 Beta | You sign in or create the account yourself. Fills each step, can advance in queue mode, always stops on Review. Repeating "Add work experience" sections depend on Workday's own resume parsing |
+| Workday | ✅ | You sign in or create the account yourself. Fills each step, can advance in queue mode, always stops on Review. Repeating "Add work experience" sections depend on Workday's own resume parsing |
 | Other sites | ⚙️ | Settings → Data → "Allow on all sites", then "Try OpenApply on this page" |
 
 LinkedIn Easy Apply isn't supported on purpose, since automating it violates LinkedIn's terms and can get accounts restricted.

@@ -363,7 +363,7 @@ async function refresh() {
   // The Now card's Continue / Submit depends on this page (last step or not): draw it again now.
   renderQueue();
   current.url = info.url || tab.url;
-  const labels = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday (beta)", generic: "Generic site" };
+  const labels = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workday: "Workday", generic: "Generic site" };
   const site = labels[info.adapter] || info.adapter;
   const where = info.step ? `${site} application · ${info.step}` : `${site} application`;
   $("site").textContent = info.isApplicationPage ? where : `${site} job posting`;
