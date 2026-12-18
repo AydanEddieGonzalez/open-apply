@@ -930,17 +930,44 @@ const handlers = {
 
   // ---------- Content script lifecycle ----------
   async contentReady({ url }, sender) {
-    const queue = await getQueue();
     const tabId = sender.tab?.id;
-    // Only the job the queue is still working on auto-runs (not one already filled or submitted).
-    const inQueue = queue.running && queue.tabId === tabId && queue.currentIndex >= 0 && queue.items[queue.currentIndex]?.status === "running";
     // An embedded form (a Greenhouse iframe on the company's site) makes the tab a job page too.
     if (sender.frameId && tabId != null && isSupportedHost(url)) {
       frameBadge(tabId);
       await setJobTab(tabId, true);
     }
+    // Only the job the queue is still working on auto-runs (not one already filled or submitted), and
+    // only on that job's pages (claimPage). An embedded form is judged by the page it's on.
+    const urls = sender.frameId ? [sender.tab?.url, url] : [url, sender.url];
+    let inQueue = false;
+    let parkedHere = false;
+    let strayed = false;
+    if (tabId != null) {
+      const before = await getQueue();
+      const mine = (q) => (q.running && q.tabId === tabId && q.currentIndex >= 0 && q.items[q.currentIndex]?.status === "running" ? q.items[q.currentIndex] : null);
+      if (mine(before) || parkedItem(before, sender)) {
+        await updateQueue((q) => {
+          const current = mine(q);
+          const parked = !current && parkedItem(q, sender);
+          const item = current || parked;
+          if (!item) return;
+          if (claimPage(item, urls)) {
+            inQueue = !!current;
+            parkedHere = !!parked;
+            if (current && item.strayed) {
+              delete item.strayed;
+              delete item.note;
+            }
+          } else if (current && !sender.frameId) {
+            strayed = !item.strayed;
+            item.strayed = true;
+            item.note = "Autopilot's tab went to another page, so it isn't filling. Go back to the job, or press Skip.";
+          }
+        });
+        if (strayed) broadcast({ type: "queueChanged" });
+      }
+    }
     // A tab opened with the dashboard's Apply fills too, but never submits ("apply" mode).
-    const parkedHere = tabId != null && !!parkedItem(queue, sender);
     const autoRun = inQueue || (tabId != null && (parkedHere || (await isApplyTab(tabId))) ? "apply" : false);
     return { autoRun };
   },
@@ -965,18 +992,28 @@ const handlers = {
   },
   // This tab is the current Autopilot job, still being worked on (running, or stopped for the user).
   // The side panel's Continue then resumes the run instead of filling one step by hand.
-  async queueRun(_msg, sender) {
+  // Asked right before each Next and Submit Autopilot presses (OA.clickInRun), so it's also the last
+  // check that the page is the job's. click: that press is about to happen; a page it loads (the next
+  // step, the site's thank-you page) is taken as the job's (openUntil).
+  async queueRun({ click = false } = {}, sender) {
     const q = await getQueue();
     const item = q.running && isQueueTab(q, sender) && q.items[q.currentIndex];
-    return !!item && (item.status === "running" || item.status === "review");
+    const ok = !!item && (item.status === "running" || item.status === "review") && onJobPage(item, [sender?.url, sender?.tab?.url]);
+    if (ok && click) await expectPage(sender, OPEN_MS);
+    return ok;
+  },
+  // The run (or a tab left open for the user) is about to move on to another page by itself: Apply
+  // leading to the job site, or a sign-in the user is doing (sign: up to 30 minutes). That page is
+  // taken as the job's even when its address shows another key.
+  async queueExpect({ sign = false } = {}, sender) {
+    await expectPage(sender, sign ? SIGN_IN_MS : OPEN_MS);
+    return { ok: true };
   },
   // Chrome's built-in model (no key) answered something or wrote the cover letter for this tab's
   // queue job: the run never submits it by itself (content.js asks right before Submit). Recorded on
   // the queue item, so it holds whatever the page's job title turns out to be.
   async queueHold(_msg, sender) {
-    const q = await getQueue();
-    const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
-    return !!item?.localAI;
+    return !!runItem(await getQueue(), sender)?.localAI;
   },
   // The user (or Autopilot) clicked Submit in this tab. Kept per tab so a confirmation on another
   // domain, where the form's page can't see its own note, still counts (see watchSubmitRedirect).
@@ -994,21 +1031,24 @@ const handlers = {
     const profileId = await resolveProfileId({ url, tabId: sender.tab?.id, job });
     await upsertApplication({ url, ...jobNames(job), status: "Applied", appliedAt: Date.now(), profileId }, { userMove: true });
     let queueChanged = false;
+    // A submit for another job in the run's tab (or a tab left open) is tracked, but isn't the queued job's.
+    let ours = false;
     const queue = await updateQueue((q) => {
-      const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
+      const item = runItem(q, sender, [url]);
+      ours = isCurrent(q, sender, item);
       if (item) {
         item.status = "applied";
         delete item.note;
         queueChanged = true;
       }
       // Submitted by hand while paused: that job is done, so the run goes on.
-      if (q.paused && isQueueTab(q, sender)) {
+      if (q.paused && ours) {
         q.paused = false;
         q.running = true;
         queueChanged = true;
       }
     });
-    const inQueue = isQueueTab(queue, sender);
+    const inQueue = ours && isQueueTab(queue, sender);
     if (inQueue) {
       clearQueueBadge(sender.tab.id);
       setTimeout(() => advanceQueue(), 2500);
@@ -1089,8 +1129,9 @@ const handlers = {
     const moveOn = !continuing && blocked > 0 && (await getSettings()).queueMoveOn;
     let parked = false;
     const queue = await updateQueue((q) => {
-      const current = isQueueTab(q, sender) && q.items[q.currentIndex];
-      const item = current || parkedItem(q, sender);
+      // Only the job's own pages: Autofill pressed on another job in the run's tab isn't the queued job.
+      const item = runItem(q, sender, [url]);
+      const current = isCurrent(q, sender, item) && item;
       if (item) {
         item.status = continuing ? "running" : "review";
         item.summary = summary;
@@ -1114,8 +1155,8 @@ const handlers = {
     const moveOn = (await getSettings()).queueMoveOn;
     let parked = false;
     const queue = await updateQueue((q) => {
-      const current = isQueueTab(q, sender) && q.items[q.currentIndex];
-      const item = current || parkedItem(q, sender);
+      const item = runItem(q, sender);
+      const current = isCurrent(q, sender, item) && item;
       if (item) {
         item.status = "error";
         item.error = String(error).slice(0, 300);
@@ -1134,7 +1175,8 @@ const handlers = {
     if (!(await getSettings()).queueMoveOn) return { parked: false };
     let parked = false;
     await updateQueue((q) => {
-      const current = isQueueTab(q, sender) && q.items[q.currentIndex];
+      const item = runItem(q, sender);
+      const current = isCurrent(q, sender, item) && item;
       if (current) {
         current.status = "review";
         parked = park(q, current, sender, note || "Left open in its own tab. Finish it there.");
@@ -1173,8 +1215,8 @@ const handlers = {
   // the toolbar icon gets a "!" on that tab. An empty note clears it.
   async queueNote({ note = "" }, sender) {
     const queue = await updateQueue((q) => {
-      const item = isQueueTab(q, sender) && q.items[q.currentIndex];
-      if (!item) return;
+      const item = runItem(q, sender);
+      if (!isCurrent(q, sender, item)) return;
       if (note) item.note = String(note).slice(0, 200);
       else delete item.note;
     });
@@ -1463,6 +1505,7 @@ export const CONTENT_MESSAGES = new Set([
   "queueRun",
   "queueNote",
   "queuePark",
+  "queueExpect",
   // Job-site accounts, for the page's own site only
   "vaultCreate",
   "vaultFind",
@@ -1554,6 +1597,10 @@ async function advanceQueueLocked() {
   queue.currentIndex = next;
   queue.items[next].status = "running";
   const url = queue.items[next].url;
+  // Its pages start with its link; whatever that link redirects to in the next minute is its too.
+  queue.items[next].pages = [jobKey(url)];
+  queue.items[next].openUntil = Date.now() + OPEN_MS;
+  delete queue.items[next].strayed;
 
   let tabId = queue.tabId;
   let tabAlive = false;
@@ -1651,19 +1698,64 @@ export function dropApplied(q, applied) {
 const isQueueTab = (queue, sender) => !!(queue.running || queue.paused) && queue.tabId != null && queue.tabId === sender?.tab?.id;
 // The page is the same job as one of refs (its posting, its form, or a later step of the form).
 function sameJob(url, refs) {
-  const key = jobKey(url);
-  return refs.filter(Boolean).some((ref) => {
-    const r = jobKey(ref);
-    return key === r || key.startsWith(r + "/") || r.startsWith(key + "/");
-  });
+  return keyMatches(jobKey(url), refs.filter(Boolean).map(jobKey));
 }
+function keyMatches(key, keys) {
+  return keys.some((r) => key === r || key.startsWith(r + "/") || r.startsWith(key + "/"));
+}
+
+// The pages an Autopilot job may run on. The run's tab is the run's, but not every page in it is the
+// job's: a "similar jobs" link clicked there, or another posting opened in it, must never be filled
+// (let alone submitted) as the queued job. Nor may a tab left open for the user fill whatever they
+// browse to next in it.
+// item.pages: the job keys of the pages this job has been on, its queued link first. item.openUntil:
+// until then a page with another key is taken as the job's too, for the moves the run makes itself
+// (the link redirecting, Apply leading to the job site, a sign-in coming back to the form). Once such
+// a page is taken, the window closes soon after (each hop of a redirect chain gets HOP_MS), so a page
+// opened later isn't.
+const OPEN_MS = 60000;
+const HOP_MS = 15000;
+const SIGN_IN_MS = 30 * 60 * 1000;
+const MAX_PAGES = 20;
+const pagesOf = (item) => (item.pages?.length ? item.pages : [jobKey(item.url)]);
+export function onJobPage(item, urls) {
+  const keys = pagesOf(item);
+  return urls.some((u) => /^https?:/.test(u || "") && keyMatches(jobKey(u), keys));
+}
+// Inside updateQueue: takes this page as the job's (and remembers it), or says it isn't the job's.
+export function claimPage(item, urls, now = Date.now()) {
+  const list = urls.filter((u) => /^https?:/.test(u || ""));
+  if (!list.length) return false;
+  const known = onJobPage(item, list);
+  if (!known && !(item.openUntil > now)) return false;
+  if (!known) item.openUntil = Math.min(item.openUntil, now + HOP_MS);
+  const [first, ...rest] = [...new Set([...pagesOf(item), ...list.map(jobKey)])];
+  item.pages = [first, ...rest.slice(-(MAX_PAGES - 1))];
+  return true;
+}
+// The Autopilot job a message from a page is about: the run's current job in its tab, or the job left
+// open in that tab, and only while the page is that job's. urls: the page's addresses.
+function runItem(q, sender, urls = []) {
+  const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
+  return item && onJobPage(item, [...urls, sender?.url, sender?.tab?.url]) ? item : null;
+}
+const isCurrent = (q, sender, item) => !!item && isQueueTab(q, sender) && item === q.items[q.currentIndex];
 // A job left open in its own tab ("move on when a job needs me") that this tab belongs to.
 // The queue job in this tab used Chrome's built-in model: hold it for review (queueHold).
 async function holdForLocalAI(sender) {
   if (sender?.tab?.id == null) return;
   await updateQueue((q) => {
-    const item = (isQueueTab(q, sender) && q.items[q.currentIndex]) || parkedItem(q, sender);
+    const item = runItem(q, sender);
     if (item) item.localAI = true;
+  });
+}
+// queueRun / queueExpect: the page asking is this job's, and it's about to move to another page by
+// itself (ms: how long that page may take to load).
+async function expectPage(sender, ms) {
+  if (sender?.tab?.id == null) return;
+  await updateQueue((q) => {
+    const item = runItem(q, sender);
+    if (item) item.openUntil = Math.max(item.openUntil || 0, Date.now() + ms);
   });
 }
 const parkedItem = (queue, sender) => (sender?.tab?.id == null ? null : queue.items.find((i) => i.parked?.tabId === sender.tab.id && i.status !== "applied") || null);

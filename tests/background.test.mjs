@@ -517,7 +517,7 @@ test("two answers saved at once both survive", async () => {
 test("a queue job waiting on sign-in says so and keeps running", async () => {
   store.queue = { items: items("https://a.myworkdayjobs.com/job/1"), running: false, currentIndex: -1, tabId: null };
   const q = await send({ type: "queueStart" });
-  const sender = { tab: { id: q.tabId } };
+  const sender = { tab: { id: q.tabId }, url: "https://a.myworkdayjobs.com/job/1" };
   await send({ type: "queueNote", note: "Waiting for you to sign in" }, sender);
   let item = (await send({ type: "getQueue" })).items[0];
   assert.equal(item.status, "running", "still running, so it resumes after sign-in");
@@ -749,8 +749,8 @@ test("features used before the walkthrough existed count as tried", async () => 
 test("a run moving on to the next step stays running, so a page load between steps resumes it", async () => {
   store.queue = { items: items("https://a.myworkdayjobs.com/job/1"), running: false, currentIndex: -1, tabId: null };
   const q = await send({ type: "queueStart" });
-  const sender = { tab: { id: q.tabId } };
   const url = "https://a.myworkdayjobs.com/job/1/apply";
+  const sender = { tab: { id: q.tabId }, url };
   await send({ type: "filled", url, job: {}, summary: { missing: [] }, continuing: true }, sender);
   assert.equal((await send({ type: "getQueue" })).items[0].status, "running");
   assert.equal((await send({ type: "contentReady", url }, sender)).autoRun, true, "the next page still auto-runs");
@@ -1167,10 +1167,10 @@ test("move on: a sign-in wait parks the job; an error does too; a closed parked 
   store.queue = { items: items("https://a.myworkdayjobs.com/job/1", "https://b.myworkdayjobs.com/job/2", "https://c.myworkdayjobs.com/job/3"), running: false, currentIndex: -1, tabId: null };
   let q = await send({ type: "queueStart" });
   const t1 = q.tabId;
-  assert.deepEqual(await send({ type: "queuePark", note: "Waiting for you to sign in." }, { tab: { id: t1 } }), { parked: true });
+  assert.deepEqual(await send({ type: "queuePark", note: "Waiting for you to sign in." }, { tab: { id: t1 }, url: "https://a.myworkdayjobs.com/job/1" }), { parked: true });
   assert.ok(await until(async () => (await send({ type: "getQueue" })).currentIndex === 1));
   q = await send({ type: "getQueue" });
-  await send({ type: "autoRunError", error: "Couldn't find the form" }, { tab: { id: q.tabId } });
+  await send({ type: "autoRunError", error: "Couldn't find the form" }, { tab: { id: q.tabId }, url: "https://b.myworkdayjobs.com/job/2" });
   assert.ok(await until(async () => (await send({ type: "getQueue" })).currentIndex === 2));
   q = await send({ type: "getQueue" });
   assert.equal(q.items[0].note, "Waiting for you to sign in.");
@@ -1397,9 +1397,10 @@ test("a submit the user makes while paused counts, and the run goes on", async (
 test("queueRun is false while paused, so a fill under way never steps or submits", async () => {
   store.queue = { items: items("https://jobs.lever.co/a/1"), running: false, currentIndex: -1, tabId: null };
   const { tabId } = await send({ type: "queueStart" });
-  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), true);
+  const page = { tab: { id: tabId }, url: "https://jobs.lever.co/a/1" };
+  assert.equal(await send({ type: "queueRun" }, page), true);
   await send({ type: "queueStop" });
-  assert.equal(await send({ type: "queueRun" }, { tab: { id: tabId } }), false);
+  assert.equal(await send({ type: "queueRun" }, page), false);
 });
 
 test("Pause tells the page to stop what it's doing (a long skills list, a section)", async () => {
@@ -1909,4 +1910,74 @@ test("an older tailored resume (text only) gains a doc when read; its PDF stays"
   assert.ok(art.tailoredDoc);
   assert.deepEqual(art.tailoredDoc.sections[0].entries[0].bullets, ["Used C++ and \\_\\_init\\_\\_"]);
   assert.equal(store[key].tailoredPdf, pdf);
+});
+
+// ---------- Autopilot's tab only runs the queued job ----------
+// A run's tab (or a tab left open for the user) is the run's, but a page in it that isn't the queued
+// job's (a "similar jobs" link, another posting) is never filled, stepped, or submitted as that job.
+const expire = (i = 0) => (store.queue.items[i].openUntil = 0); // the run's own moves are long over
+
+test("the run's tab doesn't fill, step, or submit a page that isn't the queued job's", async () => {
+  store.queue = { items: items("https://jobs.lever.co/acme/1"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const job = { tab: { id: q.tabId }, url: "https://jobs.lever.co/acme/1/apply" };
+  assert.equal((await send({ type: "contentReady", url: job.url }, job)).autoRun, true, "the job's form runs");
+  expire();
+  const other = { tab: { id: q.tabId }, url: "https://jobs.lever.co/acme/2" };
+  assert.equal((await send({ type: "contentReady", url: other.url }, other)).autoRun, false, "another job opened in the run's tab doesn't");
+  assert.match((await send({ type: "getQueue" })).items[0].note, /another page/, "Autopilot says why it stopped");
+  assert.equal(await send({ type: "queueRun", click: true }, other), false, "never steps or submits there");
+  await send({ type: "filled", url: other.url, job: { title: "Other" }, summary: { missing: [] } }, other);
+  let item = (await send({ type: "getQueue" })).items[0];
+  assert.deepEqual([item.status, item.title], ["running", undefined], "Autofill pressed there isn't the queued job's");
+  await send({ type: "submitted", url: other.url, job: { title: "Other", company: "Acme" } }, other);
+  const after = await send({ type: "getQueue" });
+  assert.deepEqual([after.items[0].status, after.currentIndex, after.running], ["running", 0, true], "a submit there doesn't count for the queued job");
+  assert.ok(store.tracker.some((a) => a.url === other.url && a.status === "Applied"), "but it's still tracked as its own job");
+  assert.equal((await send({ type: "contentReady", url: job.url }, job)).autoRun, true, "back on the job, it runs again");
+  item = (await send({ type: "getQueue" })).items[0];
+  assert.deepEqual([item.note, item.strayed], [undefined, undefined]);
+  assert.equal(await send({ type: "queueRun" }, job), true);
+});
+
+test("the run's own moves count as the job: the link's redirect, Apply, its clicks, and a sign-in", async () => {
+  store.queue = { items: items("https://acme.com/careers/swe"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const at = (url) => ({ tab: { id: q.tabId }, url });
+  const ready = async (url) => (await send({ type: "contentReady", url }, at(url))).autoRun;
+  // Right after the run opens the link, it may redirect to the job site.
+  assert.equal(await ready("https://boards.greenhouse.io/acme/jobs/9"), true, "the redirect is the job's");
+  assert.ok(store.queue.items[0].openUntil <= Date.now() + 15000, "after which the window closes soon");
+  expire();
+  assert.equal(await ready("https://boards.greenhouse.io/acme/jobs/9"), true, "a page it has been on stays the job's");
+  assert.equal(await ready("https://www.acme.com/apply/swe"), false, "a new address later isn't");
+  // Apply (queueExpect) or a Next / Submit press (queueRun click) from the job's page opens it again.
+  await send({ type: "queueExpect" }, at("https://boards.greenhouse.io/acme/jobs/9"));
+  assert.equal(await ready("https://www.acme.com/apply/swe"), true, "where Apply led is the job's");
+  expire();
+  await send({ type: "queueExpect" }, at("https://jobs.lever.co/elsewhere/3"));
+  assert.equal(store.queue.items[0].openUntil, 0, "a page that isn't the job's can't open it");
+  assert.equal(await send({ type: "queueRun", click: true }, at("https://www.acme.com/apply/swe")), true);
+  assert.equal(await ready("https://www.acme.com/thanks"), true, "the page its own click loads is the job's");
+  expire();
+  // A sign-in the user does: the page the site sends them back to may take a while.
+  await send({ type: "queueExpect", sign: true }, at("https://www.acme.com/apply/swe"));
+  assert.ok(store.queue.items[0].openUntil > Date.now() + 20 * 60 * 1000, "up to 30 minutes");
+  assert.equal(await ready("https://acme.icims.com/jobs/77/swe/candidate"), true);
+});
+
+test("a tab left open for the user fills only its own job, not one browsed to later", async () => {
+  store.settings = { ...SETTINGS, queueMoveOn: true };
+  store.queue = { items: items("https://a.myworkdayjobs.com/job/1", "https://b.myworkdayjobs.com/job/2"), running: false, currentIndex: -1, tabId: null };
+  const q = await send({ type: "queueStart" });
+  const parkedTab = q.tabId;
+  const page = (url) => ({ tab: { id: parkedTab }, url });
+  await send({ type: "filled", url: "https://a.myworkdayjobs.com/job/1", job: {}, summary: { missing: ["Phone*"] } }, page("https://a.myworkdayjobs.com/job/1"));
+  assert.ok(await until(async () => (await send({ type: "getQueue" })).currentIndex === 1));
+  expire(0);
+  const other = "https://c.myworkdayjobs.com/job/5";
+  assert.equal((await send({ type: "contentReady", url: other }, page(other))).autoRun, false, "another job in that tab isn't filled");
+  await send({ type: "submitted", url: other, job: {} }, page(other));
+  assert.equal((await send({ type: "getQueue" })).items[0].status, "review", "nor counted as the parked job");
+  assert.equal((await send({ type: "contentReady", url: "https://a.myworkdayjobs.com/job/1" }, page("https://a.myworkdayjobs.com/job/1"))).autoRun, "apply", "its own job still is");
 });
