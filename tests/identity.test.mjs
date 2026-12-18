@@ -11,7 +11,7 @@ globalThis.location = { host: "jobs.smartrecruiters.com", href: "https://jobs.sm
 const session = new Map();
 globalThis.sessionStorage = { getItem: (k) => (session.has(k) ? session.get(k) : null), setItem: (k, v) => session.set(k, String(v)) };
 globalThis.chrome = { storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } }, runtime: {} };
-for (const f of ["src/content/core.js", "src/content/sections.js", "src/content/adapters/smartrecruiters.js"]) new Function(fs.readFileSync(f, "utf8"))();
+for (const f of ["src/content/core.js", "src/content/sections.js", "src/content/adapters/smartrecruiters.js", "src/content/adapters/bigtech.js"]) new Function(fs.readFileSync(f, "utf8"))();
 const OA = globalThis.OA;
 const storage = await import("../src/lib/storage.js");
 const { jobKey, pathJobKey } = storage;
@@ -52,6 +52,11 @@ test("a posting, its form, and its later steps are one job", () => {
     `https://jobs.smartrecruiters.com/oneclick-ui/company/Veolia/publication/${SR_PUB}`,
     `https://jobs.smartrecruiters.com/oneclick-ui/company/Veolia/publication/${SR_PUB}/screening`,
   ], "SmartRecruiters' form and its screening step");
+  same([
+    "https://www.google.com/about/careers/applications/jobs/results/111222333-data-science-intern",
+    "https://www.google.com/about/careers/applications/jobs/results/111222333-data-science-intern?location=US",
+    "https://www.google.com/about/careers/applications/jobs/results/111222333",
+  ], "Google's posting, whatever slug or query follows its number");
 });
 
 test("different jobs keep different keys", () => {
@@ -76,6 +81,7 @@ test("a key read back as an address gives the same key", () => {
     "https://careers-acme.icims.com/jobs/1234/a/job",
     "https://x.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/25000123",
     "https://careers.acme.com/job?id=1",
+    "https://www.google.com/about/careers/applications/jobs/results/111222333-data-science-intern",
   ]) {
     const key = jobKey(url);
     assert.equal(jobKey("https://" + key), key, url);
@@ -181,4 +187,21 @@ test("SmartRecruiters: the form is kept under the posting it was opened from", (
   assert.equal(jobKey(sr.jobUrl()), jobKey(location.origin + posting));
   session.clear();
   assert.equal(sr.jobUrl(), "", "a form opened some other way keeps its own address");
+});
+
+test("Google: the form is kept under the posting it was opened from", () => {
+  const google = OA.adapters.find((a) => a.name === "google");
+  const saved = { ...location };
+  const posting = "/about/careers/applications/jobs/results/111222333-data-science-intern";
+  Object.assign(location, { host: "www.google.com", origin: "https://www.google.com", pathname: posting, href: "https://www.google.com" + posting, search: "" });
+  const link = { getAttribute: () => "./apply?jobId=CiUAL2Fck_TEST&loc=US&title=Data+Science+Intern" };
+  document.querySelector = (sel) => (sel.includes("apply-action-button") ? link : null);
+  assert.equal(google.jobUrl(), "", "the posting page is its own address");
+  Object.assign(location, { pathname: "/about/careers/applications/apply", search: "?jobId=CiUAL2Fck_TEST&loc=US", href: "https://www.google.com/about/careers/applications/apply?jobId=CiUAL2Fck_TEST&loc=US" });
+  document.querySelector = () => null;
+  assert.equal(google.jobUrl(), "https://www.google.com" + posting, "the form gives the posting's address");
+  assert.equal(jobKey(google.jobUrl()), jobKey("https://www.google.com" + posting));
+  Object.assign(location, { search: "?jobId=OTHER", href: "https://www.google.com/about/careers/applications/apply?jobId=OTHER" });
+  assert.equal(google.jobUrl(), "", "another job's form keeps its own address");
+  Object.assign(location, saved);
 });

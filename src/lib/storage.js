@@ -595,7 +595,7 @@ function jobKeys(url) {
 const ID_KEY_HOST_RE = /^(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|smartrecruiters\.com|workable\.com)$/;
 const SR_FORM_RE = /^\/oneclick-ui\/company\/[^/]+\/publication\/([0-9a-f-]{36})/i;
 
-// postingId's ids as keys. Amazon, Microsoft, Google, and SuccessFactors keep their own keys below.
+// postingId's ids as keys. Amazon, Microsoft, and SuccessFactors keep their own keys below.
 function idKey(u) {
   const host = u.hostname.toLowerCase();
   if (ID_KEY_HOST_RE.test(host)) return host + u.pathname.replace(/\/$/, "");
@@ -613,6 +613,9 @@ function idKey(u) {
   if (site === "workable") return "workable.com/j/" + a;
   if (site === "icims") return `${a}/jobs/${b}`;
   if (site === "oracle") return `${a}/hcmUI/CandidateExperience/job/${b}`;
+  // Google: the posting's number, whatever slug or query follows it. Its form has no number of its
+  // own (apply?jobId=<token>): the adapter gives the posting's address there (its jobUrl).
+  if (site === "google") return "www.google.com/about/careers/applications/jobs/results/" + a;
   return "";
 }
 
