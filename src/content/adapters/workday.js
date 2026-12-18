@@ -1,5 +1,5 @@
 // Workday: *.myworkdayjobs.com / *.myworkdaysite.com. Multi-step, account-gated, custom widgets.
-// Beta: fills the current step, can advance steps, and always stops on the Review step.
+// Fills the current step, can advance steps, and always stops on the Review step.
 OA.registerAdapter({
   name: "workday",
   multiStep: true,
