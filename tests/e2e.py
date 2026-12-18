@@ -2705,6 +2705,23 @@ def main():
         gh_frame = next(f for f in co.frames if "job-boards.greenhouse.io" in f.url)
         check(gh_frame.eval_on_selector("#first_name", "e => e.value") == "Aydan", "#17 iframe form filled")
         check(sum("Tailor" in c for c in llm_calls) - tailors_before <= 1, "#17 one fill, not two")
+        # The side panel's Submit asks each frame on its own (pageFrames) and confirms in one: here the
+        # Greenhouse iframe has the form; the company page (its newsletter form) never gets the press.
+        frames_pg = ctx.new_page(); frames_pg.goto(base + "#home"); frames_pg.wait_for_timeout(800)
+        sub = frames_pg.evaluate("""async () => {
+            const [tab] = await chrome.tabs.query({url: "https://raw.githubusercontent.com/careers"});
+            const frames = (await chrome.runtime.sendMessage({ type: "pageFrames", tabId: tab.id })).data;
+            const answers = await Promise.all(frames.map((frameId) => chrome.tabs.sendMessage(tab.id, { type: "oa:submit", confirm: false }, { frameId }).then((r) => r && { ...r, frameId }, () => null)));
+            const { pickSubmitFrame } = await import("/src/lib/submit-frame.js");
+            return { frames, answers, pick: pickSubmitFrame(answers) };
+        }""")
+        about_form = [a for a in sub["answers"] if a and (a.get("ready") or a.get("missing"))]
+        check(len(sub["frames"]) >= 2 and len(about_form) == 1 and about_form[0]["frameId"] != 0,
+              f"panel Submit: each frame is asked on its own, and only the iframe has a form to submit ({sub})")
+        check((sub["pick"].get("frame") or {}).get("frameId", about_form[0]["frameId"] if about_form else -1) == (about_form[0]["frameId"] if about_form else -2),
+              f"panel Submit: the press goes to the iframe's form ({sub['pick']})")
+        frames_pg.close()
+        check(co.eval_on_selector("#nl-email", "e => e.value") == "", "panel Submit: the company page's own form is never touched")
         co.close()
 
         # SmartRecruiters: every field in shadow roots. The resume goes into Easy Apply first (the site reads

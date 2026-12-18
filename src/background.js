@@ -286,6 +286,14 @@ function updateSessionMap(key, fn) {
   });
 }
 const setJobTab = (tabId, on) => updateSessionMap("jobTabs", (m) => (on ? (m[tabId] = true) : delete m[tabId]));
+// pageFrames: tabId -> the frame ids OpenApply's content script has run in (each frame says
+// contentReady once per page), newest last. The side panel's Submit asks each one on its own, so a
+// press reaches only the frame with the form (an embedded Greenhouse form, not the company's page).
+const MAX_FRAMES = 20;
+const notePageFrame = (tabId, frameId) =>
+  updateSessionMap("pageFrames", (m) => {
+    m[tabId] = [...(m[tabId] || []).filter((id) => id !== frameId), frameId].slice(-MAX_FRAMES);
+  });
 
 // Install, update, and browser start: no window-wide panel, one per open tab. (Per-tab options live
 // in the browser, so a worker waking up later doesn't need to redo this.)
@@ -321,6 +329,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   setJobTab(tabId, false);
   dropApplyTab(tabId);
+  updateSessionMap("pageFrames", (m) => delete m[tabId]);
   updateSessionMap("pendingSubmits", (m) => delete m[tabId]);
 });
 
@@ -939,6 +948,12 @@ const handlers = {
     return { ok: true };
   },
   // The tracker entry for this job, if any (the side panel's "You already applied" note).
+  // The frames of a tab OpenApply runs in (extension pages only), the top page always among them.
+  // A frame gone since is in the list too: a message to it just fails.
+  async pageFrames({ tabId }) {
+    const ids = (await getSessionMap("pageFrames"))[tabId] || [];
+    return ids.includes(0) ? ids : [0, ...ids];
+  },
   async trackedJob({ url }) {
     return (await getTracker()).find((a) => jobKey(a.url) === jobKey(url)) || null;
   },
@@ -1454,6 +1469,8 @@ export const CONTENT_MESSAGES = new Set([
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handler = handlers[msg?.type];
   if (!handler) return false;
+  // Every frame's content script says contentReady once per page: noted for the side panel's Submit.
+  if (msg.type === "contentReady" && sender?.tab?.id != null && Number.isInteger(sender.frameId)) notePageFrame(sender.tab.id, sender.frameId).catch(() => {});
   if (!CONTENT_MESSAGES.has(msg.type) && !isExtensionPage(sender)) {
     sendResponse({ ok: false, error: "Not allowed here." });
     return false;
