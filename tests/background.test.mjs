@@ -466,6 +466,18 @@ test("#30 the key test fails on an empty answer", async () => {
   assert.equal((await send({ type: "testKey" })).reply, "ok");
 });
 
+test("the key test checks the provider the key was typed for, not the one picked since", async () => {
+  // The Anthropic key was typed, then OpenAI's tile clicked: settings now say OpenAI, which has no key.
+  store.settings = { ...SETTINGS, provider: "openai", keys: { anthropic: "k", openai: "" }, models: { ...SETTINGS.models, openai: "gpt-6.2-sol" } };
+  const asked = [];
+  globalThis.fetch = async (url, init) => (asked.push([url, init.headers?.["x-api-key"]]), { ok: true, status: 200, json: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: "ok" }] }) });
+  assert.equal((await send({ type: "testKey", provider: "anthropic" }, extSender)).reply, "ok");
+  assert.match(asked[0][0], /anthropic\.com/, "Anthropic was asked, with its own key");
+  assert.equal(asked[0][1], "k");
+  await assert.rejects(send({ type: "testKey" }, extSender), /Add a key first/, "with no provider named, the picked one (OpenAI, no key)");
+  await assert.rejects(send({ type: "testKey", provider: "nope" }, extSender), /Unknown AI provider/);
+});
+
 test("#39 only real web links get into the queue", async () => {
   store.queue = { items: [], running: false, currentIndex: -1, tabId: null };
   const q = await send({ type: "queueSet", urls: ["https://", "javascript:alert(1)", "http://localhost", "https://jobs.lever.co/acme/1"], items: [{ url: "notaurl" }] });
