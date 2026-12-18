@@ -1037,6 +1037,8 @@ def big_tech(ctx, sw, check):
     check(got["r"] == 1 and got["fn"] == "Aydan" and got["em"] == "aydan@example.com" and got["sc"] == "UC Berkeley" and got["sp"] == "No", f"google: form filled, resume attached, sponsorship No ({got})")
     sub = msg("www.google.com", {"type": "oa:submit", "confirm": False})
     check(sub and sub.get("ok"), f"google: Submit is found ({str(sub)[:120]})")
+    gkeys = sw.evaluate("async () => Object.keys(await chrome.storage.local.get(null)).filter((k) => k.startsWith('job:www.google.com/'))")
+    check(gkeys == ["job:www.google.com/about/careers/applications/jobs/results/111222333"], f"google: the posting and its form are one job record, under the posting's number ({gkeys})")
     pg.close()
 
     # Microsoft: Apply is a button; Next to the questions step.

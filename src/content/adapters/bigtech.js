@@ -128,10 +128,24 @@
   // data-id; its h2 is the title, the "corporate_fare" icon's text the company (Google, YouTube, ...),
   // and divs with an h3 (About the job, Minimum qualifications, Responsibilities) the description.
   // Apply: .../applications/apply?jobId=<token>, after a Google sign-in. That page has no description,
-  // and its jobId isn't the posting's id, so the posting is kept in this tab's sessionStorage under the
-  // Apply link's jobId and read back on the form.
+  // and its jobId isn't the posting's id, so the posting (and its address) is kept in this tab's
+  // sessionStorage under the Apply link's jobId and read back on the form.
   const googleIcon = (name) => [...document.querySelectorAll("i.google-material-icons, i[class*='material-icons']")].find((i) => i.textContent.trim() === name);
   const googleKey = (jobId) => "oa-google-job:" + jobId;
+  const googlePostingKey = (jobId) => "oa-google-posting:" + jobId;
+  const googleApplyId = () => {
+    const apply = document.querySelector("#apply-action-button, a[aria-label='Apply'][href*='apply']");
+    return apply ? new URL(apply.getAttribute("href"), location.href).searchParams.get("jobId") : "";
+  };
+  const GOOGLE_POSTING_RE = /\/applications\/jobs\/results\/\d+/;
+  // On a posting page: remember its address as the job of the form its Apply link opens.
+  const noteGooglePosting = () => {
+    const jobId = GOOGLE_POSTING_RE.test(location.pathname) && googleApplyId();
+    if (!jobId) return;
+    try {
+      sessionStorage.setItem(googlePostingKey(jobId), location.origin + location.pathname);
+    } catch {}
+  };
 
   OA.registerAdapter({
     ...base,
@@ -159,14 +173,29 @@
       };
       const sections = [...box.querySelectorAll("div > h3:first-child")].map((h) => h.parentElement);
       const job = { title, company: iconText("corporate_fare") || "Google", description: sectionsText(sections), location: iconText("place") };
-      const apply = document.querySelector("#apply-action-button, a[aria-label='Apply'][href*='apply']");
-      const jobId = apply && new URL(apply.getAttribute("href"), location.href).searchParams.get("jobId");
+      const jobId = googleApplyId();
       if (jobId && title) {
         try {
           sessionStorage.setItem(googleKey(jobId), JSON.stringify(job));
         } catch {}
       }
+      noteGooglePosting();
       return job;
+    },
+
+    // The form's address names only its own token, so it's kept under the posting's address when the
+    // tab came from it: one record, fit score, and tracker row for both. A form opened some other way
+    // returns "" (its own address and key; already-applied matching falls back to company + title).
+    jobUrl() {
+      if (!this.onApplyPath()) {
+        noteGooglePosting();
+        return "";
+      }
+      try {
+        return sessionStorage.getItem(googlePostingKey(new URLSearchParams(location.search).get("jobId"))) || "";
+      } catch {
+        return "";
+      }
     },
 
     async goToApplication() {
