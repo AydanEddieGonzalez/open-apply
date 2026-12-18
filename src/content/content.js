@@ -1055,7 +1055,8 @@
         const btn = adapter.submitButton();
         if (!btn || !OA.isVisible(btn) || btn.disabled) return sendResponse({ ok: false, error: "Couldn't find the Submit button on this page. Click Submit on the page yourself." });
         btn.scrollIntoView({ behavior: "smooth", block: "center" });
-        if (!msg.confirm) return sendResponse({ ok: true, ready: true, company: (lastJob || adapter.getJob())?.company || "" });
+        // generic: an unknown site's form (the side panel prefers an adapter's when two frames are ready).
+        if (!msg.confirm) return sendResponse({ ok: true, ready: true, generic: !!OA.generic, company: (lastJob || adapter.getJob())?.company || "" });
         watchForSubmit(lastJob || adapter.getJob());
         await OA.sleep(300);
         btn.click(); // once: a second click could send the application twice

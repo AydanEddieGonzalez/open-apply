@@ -15,6 +15,7 @@ import { resumePreview, letterPreview, letterFont, resumeFontFor, fillPreview } 
 import { docFromText } from "../lib/resume-doc.js";
 import { sidebarSkills } from "../lib/letter-templates.js";
 import { stripMarks } from "../lib/marks.js";
+import { pickSubmitFrame } from "../lib/submit-frame.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (type, payload = {}) =>
@@ -242,6 +243,7 @@ $("check-toggle").onclick = () => {
 // only after a second press to confirm (submitFlow).
 let confirmUntil = 0; // the second press submits until then...
 let confirmTab = null; // ...in this tab only
+let confirmFrame = 0; // ...and in the frame whose form the first press found ready
 let confirmTimer = null;
 function setMode(mode) {
   current.mode = mode;
@@ -619,28 +621,41 @@ function resetConfirm() {
   confirmUntil = 0;
   clearTimeout(confirmTimer);
 }
+// Each frame OpenApply runs in is asked on its own (pickSubmitFrame), and the second press goes to the
+// one frame that was ready: a message to the whole tab reached every frame, and each that passed its
+// checks clicked its own Submit.
 async function submitFlow() {
   const tabId = current.tabId;
   const confirm = Date.now() < confirmUntil && confirmTab === tabId; // confirmed for this tab only
+  const frameId = confirmFrame;
   resetConfirm();
-  const res = await chrome.tabs.sendMessage(tabId, { type: "oa:submit", confirm });
-  if (current.tabId !== tabId) return;
-  if (!res?.ok) throw new Error(res?.error || "Couldn't submit this application.");
-  if (res.ready) {
-    confirmUntil = Date.now() + 8000;
-    confirmTab = tabId;
-    confirmTimer = setTimeout(() => {
-      confirmUntil = 0;
-      if (current.mode === "review") setMode("review");
-      renderQueue(); // the Now card's "Click again" goes back to Submit
-    }, 8000);
-    const ask = `Everything required is filled. Click again to send it${res.company ? ` to ${res.company}` : ""}.`;
-    setStatus(ask, "ok");
-    return ask;
+  if (confirm) {
+    const res = await chrome.tabs.sendMessage(tabId, { type: "oa:submit", confirm: true }, { frameId });
+    if (current.tabId !== tabId) return;
+    if (!res?.ok) throw new Error(res?.error || "Couldn't submit this application.");
+    const sent = "Submitted. Waiting for the site to confirm it…";
+    setStatus(sent, "ok");
+    return sent;
   }
-  const sent = "Submitted. Waiting for the site to confirm it…";
-  setStatus(sent, "ok");
-  return sent;
+  const frames = await send("pageFrames", { tabId }).catch(() => [0]);
+  const answers = await Promise.all(
+    frames.map((id) => chrome.tabs.sendMessage(tabId, { type: "oa:submit", confirm: false }, { frameId: id }).then((r) => (r ? { ...r, frameId: id } : null), () => null))
+  );
+  if (current.tabId !== tabId) return;
+  const pick = pickSubmitFrame(answers);
+  if (!pick.frame) throw new Error(pick.error);
+  const res = pick.frame;
+  confirmUntil = Date.now() + 8000;
+  confirmTab = tabId;
+  confirmFrame = res.frameId;
+  confirmTimer = setTimeout(() => {
+    confirmUntil = 0;
+    if (current.mode === "review") setMode("review");
+    renderQueue(); // the Now card's "Click again" goes back to Submit
+  }, 8000);
+  const ask = `Everything required is filled. Click again to send it${res.company ? ` to ${res.company}` : ""}.`;
+  setStatus(ask, "ok");
+  return ask;
 }
 
 $("btn-fill").onclick = () => {
